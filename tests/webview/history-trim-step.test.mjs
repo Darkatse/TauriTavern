@@ -15,6 +15,15 @@ window.jQuery.ajax = options => options.url?.startsWith('/api/tokenizers/openai/
     ? Promise.resolve({ token_counts: JSON.parse(options.data).map(() => 3) })
     : ajax(options);
 
+const NOTE = [{ identifier: 'note', name: 'Note', role: 'system', content: 'note' }];
+// A tool turn is inserted as one group, apart from the other injected prompts.
+const TOOL_TURN = [
+    {
+        identifier: 'call', name: 'Call', role: 'assistant', content: '',
+        fields: { tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'read_state', arguments: {} } }] },
+    },
+    { identifier: 'result', name: 'Result', role: 'tool', content: 'state', fields: { tool_call_id: 'call_1' } },
+];
 const EXAMPLE_DIALOGUES = [[{ content: 'example a' }], [{ content: 'example b' }], [{ content: 'example c' }]];
 
 /**
@@ -44,23 +53,23 @@ function rebuildRunSavedBeforeTheStep() {
  * Assembles a prompt for a chat of `chatLength` messages that outgrows the context.
  * @param {number} chatLength
  * @param {unknown} [historyTrimStep] - The User Settings step; left out, the saved default.
- * @param {number} [noteDepth] - Injects a one-token note into the chat at this depth.
+ * @param {number} [noteDepth] - Injects `entries` into the chat at this depth.
  * @param {number[]} [emptyNumbers] - Chat messages left empty, which are never sent.
  * @param {object} [macroContext] - The generation context, captured with `historyTrimStep` unless given.
- * @returns {Promise<{ history: number[], examples: string[] }>} Chat message numbers sent, oldest first, and example texts sent.
+ * @param {object[]} [entries] - The preset entries injected at `noteDepth`; left out, a one-token note.
+ * @returns {Promise<{ history: number[], examples: string[], entriesSent: number }>} Chat message numbers sent, oldest first, example texts sent, and how many injected entries were sent.
  */
-async function assemble(chatLength, historyTrimStep, noteDepth, emptyNumbers = [], macroContext = captureWithStep(historyTrimStep)) {
+async function assemble(chatLength, historyTrimStep, noteDepth, emptyNumbers = [], macroContext = captureWithStep(historyTrimStep), entries = NOTE) {
     const settings = openai.normalizeChatCompletionSettingsForPromptAssembly({
         chat_completion_source: 'moonshot', moonshot_model: 'kimi-k3',
         openai_max_context: 96, openai_max_tokens: 16,
     });
     const order = ['main', 'dialogueExamples', 'chatHistory'];
     if (noteDepth !== undefined) {
-        settings.prompts.push({
-            identifier: 'note', name: 'Note', system_prompt: false, role: 'system', content: 'note',
-            injection_position: 1, injection_depth: noteDepth, injection_order: 100,
-        });
-        order.push('note');
+        for (const entry of entries) {
+            settings.prompts.push({ ...entry, system_prompt: false, injection_position: 1, injection_depth: noteDepth, injection_order: 100 });
+            order.push(entry.identifier);
+        }
     }
     settings.prompt_order = [{
         character_id: 100001,
@@ -78,6 +87,7 @@ async function assemble(chatLength, historyTrimStep, noteDepth, emptyNumbers = [
     return {
         history: texts.filter(text => text.startsWith('message ')).map(text => Number(text.slice('message '.length))),
         examples: texts.filter(text => text.startsWith('example ')),
+        entriesSent: messages.filter(message => message.content === 'note' || message.tool_calls || message.role === 'tool').length,
     };
 }
 
@@ -131,18 +141,26 @@ test('an Agent Run saved before the step existed is rebuilt with the history it 
     }
 });
 
-test('a note injected where the budget runs out does not empty the history', async () => {
+test.each([
+    ['a note', NOTE],
+    ['a tool turn', TOOL_TURN],
+])('%s injected where the budget runs out does not empty the history', async (_, entries) => {
     const length = 230;
-    // The budget fits this many one-token messages; a note one message shallower is the last thing that fits.
+    // The budget fits this many one-token messages; entries a few messages shallower are the last thing that fits.
     const fits = (await assemble(length, 0)).history.length;
-    for (let depth = fits - 3; depth <= fits + 1; depth += 1) {
-        const natural = (await assemble(length, 0, depth)).history;
-        const { history } = await assemble(length, 20, depth);
+    let oldestThatFits = 0;
+    for (let depth = fits - 8; depth <= fits + 1; depth += 1) {
+        const { history: natural, entriesSent } = await assemble(length, 0, depth, [], captureWithStep(0), entries);
+        if (entriesSent === entries.length && natural[0] === length - depth) {
+            oldestThatFits += 1;
+        }
+        const { history } = await assemble(length, 20, depth, [], captureWithStep(20), entries);
         expect(history.length).toBeGreaterThan(0);
         expect(history.at(-1)).toBe(length - 1);
         expect(history).toEqual(Array.from({ length: history.length }, (_, offset) => history[0] + offset));
         expect(history[0] % 20 === 0 || history[0] === natural[0]).toBe(true);
     }
+    expect(oldestThatFits).toBeGreaterThan(0);
 });
 
 test('an empty newest message does not let the step empty the history', async () => {
