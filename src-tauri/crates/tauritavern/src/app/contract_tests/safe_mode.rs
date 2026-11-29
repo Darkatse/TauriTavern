@@ -11,25 +11,21 @@ use tt_ports::repositories::settings_repository::SettingsRepository;
 const FACTORY_USER_CSS: &[u8] = b"/* Put custom styles here. */\n";
 
 struct Fixture {
-    root: PathBuf,
     data: DataDirectory,
     settings: Arc<FileSettingsRepository>,
     sync_rules: Arc<SyncAutomationStore>,
     service: SafeModeService,
 }
 
-fn fixture(label: &str) -> Fixture {
-    let root = temp_root(label);
-    let data = DataDirectory::new(root.clone());
+fn fixture(root: &Path) -> Fixture {
+    let data = DataDirectory::new(root.to_path_buf());
     let settings = Arc::new(FileSettingsRepository::new(
         data.settings().to_path_buf(),
-        UserSettings {
-            data: json!({
-                "firstRun": true,
-                "extension_settings": { "disabledExtensions": ["memory"] },
-                "power_user": { "theme": "Default" },
-            }),
-        },
+        user_settings(json!({
+            "firstRun": true,
+            "extension_settings": { "disabledExtensions": ["memory"] },
+            "power_user": { "theme": "Default" },
+        })),
         TauriTavernSettings::default(),
         Arc::default(),
         4 * 1024 * 1024,
@@ -46,12 +42,11 @@ fn fixture(label: &str) -> Fixture {
             data.extension_sources().to_path_buf(),
             Arc::new(HttpClientPool::new("tauritavern-contract-test")),
         )),
-        Arc::new(FilesystemHostResourceStore::from_data_root(&root)),
+        Arc::new(FilesystemHostResourceStore::from_data_root(root)),
         sync_rules.clone(),
         FACTORY_USER_CSS.to_vec(),
     );
     Fixture {
-        root,
         data,
         settings,
         sync_rules,
@@ -71,24 +66,22 @@ fn has_safe_mode_copy(dir: &Path, name: &str) -> bool {
 
 #[tokio::test]
 async fn safe_mode_resets_the_customization_layer_and_keeps_content() {
+    let temp = tempfile::tempdir().expect("create temp dir");
     let Fixture {
-        root,
         data,
         settings,
         sync_rules,
         service,
-    } = fixture("safe-mode");
+    } = fixture(temp.path());
     settings
-        .save_user_settings(UserSettings {
-            data: json!({
-                "firstRun": false,
-                "username": "Alice",
-                "user_avatar": "alice.png",
-                "active_character": "Heavy.png",
-                "extension_settings": { "disabledExtensions": [], "Foo": { "blob": "x" } },
-                "power_user": { "theme": "Broken", "custom_css": "body { display: none }" },
-            }),
-        })
+        .save_user_settings(user_settings(json!({
+            "firstRun": false,
+            "username": "Alice",
+            "user_avatar": "alice.png",
+            "active_character": "Heavy.png",
+            "extension_settings": { "disabledExtensions": [], "Foo": { "blob": "x" } },
+            "power_user": { "theme": "Broken", "custom_css": "body { display: none }" },
+        })))
         .await
         .unwrap();
     let persona_state = std::fs::read(data.settings().join(PERSONA_STATE_FILE)).unwrap();
@@ -110,7 +103,7 @@ async fn safe_mode_resets_the_customization_layer_and_keeps_content() {
     native.request_proxy.enabled = true;
     native.dynamic_theme.enabled = true;
     settings.save_tauritavern_settings(&native).await.unwrap();
-    let user_css = root.join("_css").join("user.css");
+    let user_css = temp.path().join("_css").join("user.css");
     std::fs::create_dir_all(user_css.parent().unwrap()).unwrap();
     std::fs::write(&user_css, "body { display: none }").unwrap();
     let mut rule = sync_rules.load_or_create_rule().await.unwrap().rule;
@@ -121,13 +114,17 @@ async fn safe_mode_resets_the_customization_layer_and_keeps_content() {
 
     assert!(report.auto_upload_paused);
     let [snapshot] = settings.get_snapshots().await.unwrap().try_into().unwrap();
-    let snapshot = settings.load_snapshot(&snapshot.name).await.unwrap().data;
+    let snapshot = settings.load_snapshot(&snapshot.name).await.unwrap();
     assert_eq!(
-        snapshot["power_user"]["custom_css"],
-        "body { display: none }"
+        snapshot
+            .get::<String>(&["power_user", "custom_css"])
+            .unwrap()
+            .as_deref(),
+        Some("body { display: none }")
     );
 
-    let reset = settings.load_user_settings().await.unwrap().settings.data;
+    let reset = settings.load_user_settings().await.unwrap().settings;
+    let reset = serde_json::to_value(reset).unwrap();
     assert_eq!(reset["firstRun"], false);
     assert_eq!(
         reset["extension_settings"]["disabledExtensions"],
@@ -153,18 +150,14 @@ async fn safe_mode_resets_the_customization_layer_and_keeps_content() {
     assert_eq!(std::fs::read(&user_css).unwrap(), FACTORY_USER_CSS);
     assert!(has_safe_mode_copy(user_css.parent().unwrap(), "user.css"));
     assert!(!sync_rules.load_or_create_rule().await.unwrap().rule.enabled);
-
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[tokio::test]
 async fn safe_mode_replaces_chat_backup_limits_that_would_fail_startup_with_none() {
+    let temp = tempfile::tempdir().expect("create temp dir");
     let Fixture {
-        root,
-        settings,
-        service,
-        ..
-    } = fixture("safe-mode-invalid-limits");
+        settings, service, ..
+    } = fixture(temp.path());
     let native = TauriTavernSettings {
         chat_backups: ChatBackupSettings {
             max_total_bytes: -2,
@@ -189,5 +182,4 @@ async fn safe_mode_replaces_chat_backup_limits_that_would_fail_startup_with_none
         ],
         [-1; 3]
     );
-    std::fs::remove_dir_all(root).unwrap();
 }

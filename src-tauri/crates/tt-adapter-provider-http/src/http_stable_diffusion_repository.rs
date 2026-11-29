@@ -12,12 +12,12 @@ use tokio::sync::watch;
 use tokio::time::{Duration, sleep};
 use url::Url;
 
-use crate::workers_ai_endpoint::workers_ai_run_url;
 use crate::workers_ai_models::{fetch_workers_ai_models, workers_ai_model_name};
 use tt_adapter_http::{HttpClientPool, HttpClientProfile, upstream};
 use tt_domain::errors::DomainError;
 use tt_domain::models::endpoint_url::append_endpoint_path;
 use tt_domain::models::filename::sanitize_filename;
+use tt_domain::models::workers_ai::WorkersAiAccount;
 use tt_ports::repositories::stable_diffusion_repository::{
     SdRouteCredentials, SdRouteRequest, SdRouteResponse, SdRouteResponseKind,
     StableDiffusionRepository,
@@ -134,8 +134,11 @@ fn empty(status: u16) -> SdRouteResponse {
     }
 }
 
-fn http_client(http_clients: &Arc<HttpClientPool>) -> Result<reqwest::Client, DomainError> {
-    http_clients.client(HttpClientProfile::ImageGeneration)
+fn user_endpoint_client(
+    http_clients: &HttpClientPool,
+    url: &str,
+) -> Result<reqwest::Client, DomainError> {
+    http_clients.user_endpoint_client(HttpClientProfile::ImageGeneration, url)
 }
 
 fn require_string(body: &Value, key: &str) -> Result<String, DomainError> {
@@ -245,7 +248,7 @@ async fn webui_ping(
     let auth = optional_string(body, "auth");
     let options_url = append_endpoint_path(&url, "sdapi/v1/options")?;
 
-    let client = http_client(http_clients)?;
+    let client = user_endpoint_client(http_clients, &url)?;
     let response = client
         .get(options_url)
         .header(reqwest::header::AUTHORIZATION, basic_auth_header(&auth))
@@ -268,7 +271,7 @@ async fn webui_upscalers(
 ) -> Result<SdRouteResponse, DomainError> {
     let url = require_string(body, "url")?;
     let auth = optional_string(body, "auth");
-    let client = http_client(http_clients)?;
+    let client = user_endpoint_client(http_clients, &url)?;
 
     let upscalers_url = append_endpoint_path(&url, "sdapi/v1/upscalers")?;
     let latent_url = append_endpoint_path(&url, "sdapi/v1/latent-upscale-modes")?;
@@ -318,7 +321,7 @@ async fn webui_sdnext_upscalers(
 ) -> Result<SdRouteResponse, DomainError> {
     let url = require_string(body, "url")?;
     let auth = optional_string(body, "auth");
-    let client = http_client(http_clients)?;
+    let client = user_endpoint_client(http_clients, &url)?;
 
     let upscalers_url = append_endpoint_path(&url, "sdapi/v1/upscalers")?;
 
@@ -366,7 +369,7 @@ async fn webui_vaes(
 ) -> Result<SdRouteResponse, DomainError> {
     let url = require_string(body, "url")?;
     let auth = optional_string(body, "auth");
-    let client = http_client(http_clients)?;
+    let client = user_endpoint_client(http_clients, &url)?;
 
     let auto_url = append_endpoint_path(&url, "sdapi/v1/sd-vae")?;
     let forge_url = append_endpoint_path(&url, "sdapi/v1/sd-modules")?;
@@ -413,7 +416,7 @@ async fn webui_samplers(
 ) -> Result<SdRouteResponse, DomainError> {
     let url = require_string(body, "url")?;
     let auth = optional_string(body, "auth");
-    let client = http_client(http_clients)?;
+    let client = user_endpoint_client(http_clients, &url)?;
 
     let samplers_url = append_endpoint_path(&url, "sdapi/v1/samplers")?;
 
@@ -445,7 +448,7 @@ async fn webui_schedulers(
 ) -> Result<SdRouteResponse, DomainError> {
     let url = require_string(body, "url")?;
     let auth = optional_string(body, "auth");
-    let client = http_client(http_clients)?;
+    let client = user_endpoint_client(http_clients, &url)?;
 
     let schedulers_url = append_endpoint_path(&url, "sdapi/v1/schedulers")?;
 
@@ -477,7 +480,7 @@ async fn webui_models(
 ) -> Result<SdRouteResponse, DomainError> {
     let url = require_string(body, "url")?;
     let auth = optional_string(body, "auth");
-    let client = http_client(http_clients)?;
+    let client = user_endpoint_client(http_clients, &url)?;
 
     let models_url = append_endpoint_path(&url, "sdapi/v1/sd-models")?;
 
@@ -512,7 +515,7 @@ async fn webui_get_model(
 ) -> Result<SdRouteResponse, DomainError> {
     let url = require_string(body, "url")?;
     let auth = optional_string(body, "auth");
-    let client = http_client(http_clients)?;
+    let client = user_endpoint_client(http_clients, &url)?;
 
     let options_url = append_endpoint_path(&url, "sdapi/v1/options")?;
 
@@ -543,7 +546,7 @@ async fn webui_set_model(
     let url = require_string(body, "url")?;
     let auth = optional_string(body, "auth");
     let model = require_string(body, "model")?;
-    let client = http_client(http_clients)?;
+    let client = user_endpoint_client(http_clients, &url)?;
 
     let options_url = append_endpoint_path(&url, "sdapi/v1/options")?;
 
@@ -612,7 +615,7 @@ async fn webui_generate(
 ) -> Result<SdRouteResponse, DomainError> {
     let url = require_string(&body, "url")?;
     let auth = optional_string(&body, "auth");
-    let client = http_client(http_clients)?;
+    let client = user_endpoint_client(http_clients, &url)?;
 
     // Forge compatibility: try to remove forge_additional_modules if remote is not Forge.
     if let Ok(options_url) = append_endpoint_path(&url, "sdapi/v1/options") {
@@ -685,7 +688,7 @@ async fn comfy_ping(
     let url = require_string(body, "url")?;
     let target = append_endpoint_path(&url, "system_stats")?;
 
-    let client = http_client(http_clients)?;
+    let client = user_endpoint_client(http_clients, &url)?;
     let response = client
         .get(target)
         .send()
@@ -708,7 +711,7 @@ async fn comfy_object_info(
     let url = require_string(body, "url")?;
     let target = append_endpoint_path(&url, "object_info")?;
 
-    let client = http_client(http_clients)?;
+    let client = user_endpoint_client(http_clients, &url)?;
     let response = client
         .get(target)
         .send()
@@ -852,7 +855,7 @@ async fn comfy_generate(
     let prompt_url = append_endpoint_path(&url, "prompt")?;
     let interrupt_url = append_endpoint_path(&url, "interrupt")?;
 
-    let client = http_client(http_clients)?;
+    let client = user_endpoint_client(http_clients, &url)?;
 
     let prompt_request = client
         .post(prompt_url)
@@ -1210,7 +1213,7 @@ async fn sdcpp_ping(
     let url = require_string(body, "url")?;
     let target = append_endpoint_path(&url, "v1/images/generations")?;
 
-    let client = http_client(http_clients)?;
+    let client = user_endpoint_client(http_clients, &url)?;
     let response = client
         .request(reqwest::Method::OPTIONS, target)
         .send()
@@ -1233,7 +1236,7 @@ async fn sdcpp_models(
     let url = require_string(body, "url")?;
     let target = append_endpoint_path(&url, "v1/models")?;
 
-    let client = http_client(http_clients)?;
+    let client = user_endpoint_client(http_clients, &url)?;
     let response = client
         .get(target)
         .send()
@@ -1298,7 +1301,7 @@ async fn sdcpp_generate(
         payload.insert("clip_skip".to_string(), clip_skip);
     }
 
-    let client = http_client(http_clients)?;
+    let client = user_endpoint_client(http_clients, &url)?;
     let request = client
         .post(target)
         .header(reqwest::header::CONTENT_TYPE, "application/json")
@@ -1341,6 +1344,16 @@ fn workers_ai_api_key(request: &SdRouteRequest) -> Result<&str, SdRouteResponse>
         }
         SdRouteCredentials::None => Err(text(400, "Cloudflare Workers AI API key is required")),
     }
+}
+
+fn workers_ai_account(request: &SdRouteRequest) -> Result<WorkersAiAccount, SdRouteResponse> {
+    let account_id = request
+        .body
+        .get("account_id")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    WorkersAiAccount::parse(account_id)
+        .map_err(|_| text(400, "Cloudflare Workers AI account ID is required"))
 }
 
 fn required_body_string_response(
@@ -1448,17 +1461,13 @@ async fn workers_ai_models(
         Ok(api_key) => api_key,
         Err(response) => return Ok(response),
     };
-    let account_id = match required_body_string_response(
-        &request.body,
-        "account_id",
-        "Cloudflare Workers AI account ID is required",
-    ) {
-        Ok(account_id) => account_id,
+    let account = match workers_ai_account(request) {
+        Ok(account) => account,
         Err(response) => return Ok(response),
     };
 
     let client = http_clients.client(HttpClientProfile::ProviderMetadata)?;
-    let models = fetch_workers_ai_models(&client, api_key, &account_id, "Text-to-Image", 1000)
+    let models = fetch_workers_ai_models(&client, api_key, &account, "Text-to-Image", 1000)
         .await?
         .into_iter()
         .map(|model| {
@@ -1479,12 +1488,8 @@ async fn workers_ai_generate(
         Ok(api_key) => api_key,
         Err(response) => return Ok(response),
     };
-    let account_id = match required_body_string_response(
-        &request.body,
-        "account_id",
-        "Cloudflare Workers AI account ID is required",
-    ) {
-        Ok(account_id) => account_id,
+    let account = match workers_ai_account(request) {
+        Ok(account) => account,
         Err(response) => return Ok(response),
     };
     let model = match required_body_string_response(
@@ -1524,8 +1529,8 @@ async fn workers_ai_generate(
     maybe_insert_number(&mut payload, "guidance", &request.body, "scale")?;
     maybe_insert_nonnegative_number(&mut payload, "seed", &request.body, "seed")?;
 
-    let target = workers_ai_run_url(&account_id, &model)?;
-    let client = http_client(http_clients)?;
+    let target = account.ai_url(&format!("run/{}", model.trim_start_matches('/')))?;
+    let client = http_clients.client(HttpClientProfile::ImageGeneration)?;
     let mut builder = client
         .post(target)
         .header(reqwest::header::AUTHORIZATION, format!("Bearer {api_key}"));
@@ -1597,7 +1602,7 @@ async fn drawthings_ping(
     let url = require_string(body, "url")?;
     let target = append_endpoint_path(&url, "")?;
 
-    let client = http_client(http_clients)?;
+    let client = user_endpoint_client(http_clients, &url)?;
     let response = client
         .head(target)
         .send()
@@ -1621,7 +1626,7 @@ async fn drawthings_get_field(
     let url = require_string(body, "url")?;
     let target = append_endpoint_path(&url, "")?;
 
-    let client = http_client(http_clients)?;
+    let client = user_endpoint_client(http_clients, &url)?;
     let response = client
         .get(target)
         .send()
@@ -1655,7 +1660,7 @@ async fn drawthings_generate(
         map.remove("auth");
     }
 
-    let client = http_client(http_clients)?;
+    let client = user_endpoint_client(http_clients, &url)?;
     let request = client
         .post(target)
         .header(reqwest::header::CONTENT_TYPE, "application/json")
@@ -1691,6 +1696,33 @@ async fn drawthings_generate(
 mod tests {
     use super::optional_nonnegative_number_value;
     use serde_json::json;
+    use tt_domain::models::endpoint_url::http_origin;
+    use tt_ports::repositories::stable_diffusion_repository::{
+        SdRouteCredentials, SdRouteRequest, StableDiffusionRepository,
+    };
+    use tt_ports::user_endpoint_access::UserEndpointGrantRuntime;
+
+    #[tokio::test]
+    async fn servers_the_page_names_need_approval() {
+        let temp = tempfile::tempdir().expect("create temp dir");
+        let repository = super::HttpStableDiffusionRepository::new(
+            super::Arc::new(super::HttpClientPool::new("TauriTavern/test")),
+            temp.path().to_path_buf(),
+        );
+        for path in ["ping", "comfy/ping", "sdcpp/ping", "drawthings/ping"] {
+            let (_cancel, cancel) = super::watch::channel(false);
+            let request = SdRouteRequest {
+                path: path.to_string(),
+                body: json!({ "url": "http://127.0.0.1:9" }),
+                credentials: SdRouteCredentials::None,
+            };
+            let error = repository.handle(request, cancel).await.unwrap_err();
+            assert!(
+                error.to_string().contains("requires approval"),
+                "{path}: {error}"
+            );
+        }
+    }
 
     #[tokio::test]
     async fn comfy_generation_queries_only_its_prompt_and_returns_the_image() {
@@ -1744,6 +1776,7 @@ mod tests {
         });
 
         let pool = super::Arc::new(super::HttpClientPool::new("TauriTavern/test"));
+        pool.allow_user_endpoints(&[http_origin(&url.parse().unwrap()).unwrap()]);
         let (_cancel, cancel) = super::watch::channel(false);
         let result = super::comfy_generate(&pool, &json!({ "url": url, "prompt": "{}" }), cancel)
             .await
@@ -1760,15 +1793,18 @@ mod tests {
     async fn comfy_workflow_save_replaces_file_and_preserves_directory_on_failure() {
         use std::io::Read;
 
-        let root =
-            std::env::temp_dir().join(format!("tauritavern-workflow-{}", uuid::Uuid::new_v4()));
+        let temp = tempfile::tempdir().expect("create temp dir");
         let body = json!({ "file_name": "workflow.json", "workflow": "old" });
-        super::comfy_save_workflow(&root, &body).await.unwrap();
-        let target = root.join("workflow.json");
+        super::comfy_save_workflow(temp.path(), &body)
+            .await
+            .unwrap();
+        let target = temp.path().join("workflow.json");
         let mut old_file = std::fs::File::open(&target).unwrap();
 
         let body = json!({ "file_name": "workflow.json", "workflow": "new" });
-        super::comfy_save_workflow(&root, &body).await.unwrap();
+        super::comfy_save_workflow(temp.path(), &body)
+            .await
+            .unwrap();
         let mut old_contents = String::new();
         old_file.read_to_string(&mut old_contents).unwrap();
         assert_eq!(old_contents, "old");
@@ -1777,10 +1813,11 @@ mod tests {
 
         tokio::fs::remove_file(&target).await.unwrap();
         tokio::fs::create_dir(&target).await.unwrap();
-        super::comfy_save_workflow(&root, &body).await.unwrap_err();
+        super::comfy_save_workflow(temp.path(), &body)
+            .await
+            .unwrap_err();
         assert!(target.is_dir());
-        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
-        tokio::fs::remove_dir_all(root).await.unwrap();
+        assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 1);
     }
 
     #[test]

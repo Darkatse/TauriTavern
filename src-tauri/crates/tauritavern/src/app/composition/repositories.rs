@@ -3,18 +3,22 @@ use std::sync::Arc;
 
 use crate::app::startup_profile::initial_tauritavern_settings;
 use crate::infrastructure::apis::github_update_repository::GitHubUpdateRepository;
-use crate::infrastructure::assets::read_resource_json;
+use crate::infrastructure::assets::read_resource_document;
 use crate::infrastructure::builtin_skills::materialize_builtin_skills;
-use crate::infrastructure::logging::llm_api_logs::LoggingChatCompletionRepository;
+use crate::infrastructure::logging::llm_api_logs::{
+    LoggingChatCompletionRepository, LoggingTextCompletionRepository,
+};
 use crate::infrastructure::repositories::file_content_repository::FileContentRepository;
 use crate::infrastructure::repositories::file_preset_repository::FilePresetRepository;
 use tt_adapter_extension::FileExtensionRepository;
 use tt_adapter_media::{
     FileAvatarRepository, FileBackgroundRepository, FileImageMetadataRepository,
+    MediaAvatarImageProcessor,
 };
 use tt_adapter_provider_http::{
-    HttpChatCompletionRepository, HttpEmbeddingRepository, HttpProviderMetadataRepository,
-    HttpSearxngSearchRepository, HttpStableDiffusionRepository, HttpTranslateRepository,
+    HttpChatCompletionRepository, HttpCorsProxyRepository, HttpEmbeddingRepository,
+    HttpHordeRepository, HttpProviderMetadataRepository, HttpSearxngSearchRepository,
+    HttpStableDiffusionRepository, HttpTextCompletionRepository, HttpTranslateRepository,
     HttpTtsRepository,
 };
 use tt_adapter_storage_core::{
@@ -32,7 +36,7 @@ use tt_adapter_storage_userdata::{FileSkillRepository, FileSpriteRepository};
 use tt_adapter_tokenization::MiktikTokenizerRepository;
 use tt_adapter_vector::{CandleLocalEmbeddingRepository, RedbVectorRepository};
 use tt_domain::errors::DomainError;
-use tt_domain::models::settings::{ChatBackupSettings, UserSettings};
+use tt_domain::models::settings::ChatBackupSettings;
 use tt_ports::repositories::agent_invocation_repository::AgentInvocationRepository;
 use tt_ports::repositories::agent_profile_repository::AgentProfileRepository;
 use tt_ports::repositories::agent_profile_storage_health_repository::AgentProfileStorageHealthRepository;
@@ -47,11 +51,13 @@ use tt_ports::repositories::chat_commit_repository::ChatCommitRepository;
 use tt_ports::repositories::chat_completion_repository::ChatCompletionRepository;
 use tt_ports::repositories::chat_repository::ChatRepository;
 use tt_ports::repositories::content_repository::ContentRepository;
+use tt_ports::repositories::cors_proxy_repository::CorsProxyRepository;
 use tt_ports::repositories::extension_repository::ExtensionRepository;
 use tt_ports::repositories::extension_store_repository::ExtensionStoreRepository;
 use tt_ports::repositories::grant_repository::GrantRepository;
 use tt_ports::repositories::group_chat_repository::GroupChatRepository;
 use tt_ports::repositories::group_repository::GroupRepository;
+use tt_ports::repositories::horde_repository::HordeRepository;
 use tt_ports::repositories::image_metadata_repository::ImageMetadataRepository;
 use tt_ports::repositories::llm_connection_repository::LlmConnectionRepository;
 use tt_ports::repositories::mcp_server_repository::McpServerRepository;
@@ -65,6 +71,7 @@ use tt_ports::repositories::settings_repository::SettingsRepository;
 use tt_ports::repositories::skill_repository::SkillRepository;
 use tt_ports::repositories::sprite_repository::SpriteRepository;
 use tt_ports::repositories::stable_diffusion_repository::StableDiffusionRepository;
+use tt_ports::repositories::text_completion_repository::TextCompletionRepository;
 use tt_ports::repositories::theme_repository::ThemeRepository;
 use tt_ports::repositories::tokenizer_repository::TokenizerRepository;
 use tt_ports::repositories::translate_repository::TranslateRepository;
@@ -119,9 +126,12 @@ pub(in crate::app::composition) struct AppRepositories {
     pub(in crate::app::composition) mcp_server_repository: Arc<dyn McpServerRepository>,
     pub(in crate::app::composition) workspace_repository: Arc<dyn WorkspaceRepository>,
     pub(in crate::app::composition) chat_completion_repository: Arc<dyn ChatCompletionRepository>,
+    pub(in crate::app::composition) text_completion_repository: Arc<dyn TextCompletionRepository>,
+    pub(in crate::app::composition) horde_repository: Arc<dyn HordeRepository>,
     pub(in crate::app::composition) provider_metadata_repository:
         Arc<dyn ProviderMetadataRepository>,
     pub(in crate::app::composition) searxng_search_repository: Arc<dyn SearxngSearchRepository>,
+    pub(in crate::app::composition) cors_proxy_repository: Arc<dyn CorsProxyRepository>,
     pub(in crate::app::composition) tokenizer_repository: Arc<dyn TokenizerRepository>,
     pub(in crate::app::composition) stable_diffusion_repository: Arc<dyn StableDiffusionRepository>,
     pub(in crate::app::composition) translate_repository: Arc<dyn TranslateRepository>,
@@ -138,8 +148,8 @@ pub(in crate::app::composition) async fn settings_repository(
     data_directory: &DataDirectory,
 ) -> Result<Arc<FileSettingsRepository>, DomainError> {
     let bundled_resources = environment.bundled_resources.clone();
-    let default_user_settings: UserSettings = tokio::task::spawn_blocking(move || {
-        read_resource_json(bundled_resources.as_ref(), "default/content/settings.json")
+    let default_user_settings = tokio::task::spawn_blocking(move || {
+        read_resource_document(bundled_resources.as_ref(), "default/content/settings.json")
     })
     .await
     .map_err(|error| {
@@ -221,6 +231,7 @@ pub(super) async fn build(
             data_directory.characters().to_path_buf(),
             data_directory.chats().to_path_buf(),
             data_directory.default_avatar().to_path_buf(),
+            Arc::new(MediaAvatarImageProcessor),
             chat_aliases,
             file_chat_repository.clone(),
         ));
@@ -344,11 +355,22 @@ pub(super) async fn build(
             Arc::new(HttpChatCompletionRepository::new(http_client_pool.clone())),
             environment.llm_api_log_store.clone(),
         ));
+    let text_completion_repository: Arc<dyn TextCompletionRepository> =
+        Arc::new(LoggingTextCompletionRepository::new(
+            Arc::new(HttpTextCompletionRepository::new(http_client_pool.clone())),
+            environment.llm_api_log_store.clone(),
+        ));
+    let horde_repository: Arc<dyn HordeRepository> = Arc::new(HttpHordeRepository::new(
+        http_client_pool.clone(),
+        crate::product::HORDE_CLIENT_AGENT,
+    ));
     let provider_metadata_repository: Arc<dyn ProviderMetadataRepository> = Arc::new(
         HttpProviderMetadataRepository::new(http_client_pool.clone()),
     );
     let searxng_search_repository: Arc<dyn SearxngSearchRepository> =
         Arc::new(HttpSearxngSearchRepository::new(http_client_pool.clone()));
+    let cors_proxy_repository: Arc<dyn CorsProxyRepository> =
+        Arc::new(HttpCorsProxyRepository::new(http_client_pool.clone()));
 
     let tokenizer_cache_dir = data_root.join("_cache").join("tokenizers");
     let tokenizer_repository: Arc<dyn TokenizerRepository> = Arc::new(
@@ -383,10 +405,12 @@ pub(super) async fn build(
         vector_root.join("tauritavern-v1.redb"),
     ));
     let remote_embedding_repository: Arc<dyn RemoteEmbeddingRepository> =
-        Arc::new(HttpEmbeddingRepository::new(http_client_pool));
-    let local_embedding_repository: Arc<dyn LocalEmbeddingRepository> = Arc::new(
-        CandleLocalEmbeddingRepository::new(data_root.join("_cache").join("embedding-models")),
-    );
+        Arc::new(HttpEmbeddingRepository::new(http_client_pool.clone()));
+    let local_embedding_repository: Arc<dyn LocalEmbeddingRepository> =
+        Arc::new(CandleLocalEmbeddingRepository::new(
+            data_root.join("_cache").join("embedding-models"),
+            http_client_pool,
+        ));
 
     Ok(AppRepositories {
         character_repository,
@@ -424,8 +448,11 @@ pub(super) async fn build(
         mcp_server_repository,
         workspace_repository,
         chat_completion_repository,
+        text_completion_repository,
+        horde_repository,
         provider_metadata_repository,
         searxng_search_repository,
+        cors_proxy_repository,
         tokenizer_repository,
         stable_diffusion_repository,
         translate_repository,

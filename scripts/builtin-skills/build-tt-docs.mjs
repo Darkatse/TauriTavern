@@ -20,7 +20,7 @@ const GROUPS = [
             ['API/Macros.md', 'Macros through `SillyTavern.getContext().macros`: registering macros and evaluating text against the live context or a captured one.'],
             ['API/ChatSurface.md', 'ChatSurface: how chat messages are rendered and virtualized, the renderer participants that JS-Slash-Runner and LittleWhiteBox register, and its errors and events.'],
             ['API/Layout.md', '`api.layout`: the content viewport, system bar areas, and screen capture.'],
-            ['API/Extension.md', '`api.extension.store`: the key-value and blob storage extensions use for their data.'],
+            ['API/Extension.md', '`api.extension.store`: the key-value and blob storage extensions use for their data; the limits of WebView localStorage and IndexedDB, and where users review and clear them.'],
             ['API/Migration.md', 'How an extension can use TauriTavern\'s optional chat APIs (finding the last message, search, storage, history) instead of scanning `getContext().chat`.'],
             ['API/LlmConnections.md', '`api.llmConnections`: saved model connections that Agent profiles and Model Targets refer to.'],
             ['API/Agent.md', 'The Agent API: runs, Sessions, run history, profiles, tool catalogs, and registering extension tools.'],
@@ -39,9 +39,13 @@ const GROUPS = [
     {
         title: 'Features and platforms',
         documents: [
+            ['CurrentState/NativeApiFormats.md', 'How chat completion payloads and responses translate to provider-native formats (Responses, Claude, Gemini).'],
+            ['CurrentState/TextCompletion.md', 'Text completion for self-hosted servers and cloud services: supported types, routes, prompt/stream handling, error shapes, cancellation and iOS policy.'],
+            ['CurrentState/Horde.md', 'AI Horde, the crowdsourced network used as a main API: routes, host-side task polling, cancellation, error shapes and iOS policy.'],
             ['CurrentState/ThirdPartyExtensions.md', 'Third-party extensions: install and update rules, local and global folders and which wins, supported compatibility, what is not supported (such as server plugins), and regression checks.'],
             ['CurrentState/EmbeddedRuntime.md', 'The embedded runtime that manages message iframes for JS-Slash-Runner and LittleWhiteBox: its modes, how it runs, and how to debug it.'],
             ['CurrentState/LoggingObservability.md', 'Where logs go, how errors reach the user as notifications, and the developer observability tools.'],
+            ['CurrentState/RequestInspector.md', 'The Request Inspector: how an LLM request is recorded, how the structured view and readable text are derived from the record, and the request preview before sending.'],
             ['CurrentState/UserEndpointAccess.md', 'Native approval for custom API endpoints (custom URL, reverse proxy) and import download sources: when it asks, pre-approved sources, where approvals are stored, and what cancelling does.'],
             ['CurrentState/Sync.md', 'LAN Sync and TT-Sync: what data syncs, which settings sections sync independently, discovery and pairing, and automatic sync.'],
             ['CurrentState/SafeMode.md', 'Safe mode: how it is entered, what it resets and what it keeps, and how to restore the previous settings from a snapshot.'],
@@ -60,7 +64,7 @@ function skillText() {
     const lines = [
         '---',
         'name: tt-docs',
-        'description: TauriTavern\'s own documentation for this version — the page API (window.__TAURITAVERN__.api), frontend structure, extension support, chat rendering, logs, custom endpoints, sync, data directory, updates, iOS and mobile limits, and the in-app assistant. Open its index when another TauriTavern skill points here, or when you need the exact behavior of a TauriTavern API or feature.',
+        'description: TauriTavern\'s own documentation for this version — the page API (window.__TAURITAVERN__.api), frontend structure, extension support, chat rendering, text completion, logs, custom endpoints, sync, data directory, updates, iOS and mobile limits, and the in-app assistant. Open its index when another TauriTavern skill points here, or when you need the exact behavior of a TauriTavern API or feature.',
         'license: AGPL-3.0',
         '---',
         '',

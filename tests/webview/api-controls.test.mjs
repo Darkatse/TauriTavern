@@ -7,6 +7,9 @@ await startHost();
 await load('script.js');
 const $ = window.jQuery;
 const script = (await load('script.js'));
+const hostAvailability = await load('tauri/main/adapters/st/host-availability.js');
+hostAvailability.chatCompletionSources.install('all');
+hostAvailability.textCompletionTypes.install('all');
 const kai = (await load('scripts/kai-settings.js'));
 const textgen = (await load('scripts/textgen-settings.js'));
 const power = (await load('scripts/power-user.js'));
@@ -27,7 +30,14 @@ test('preset selection preserves legal context ranges and reports adjusted value
     expect(textgen.textgenerationwebui_settings.rep_pen_range).toBe(32768);
     expect(textgen.textgenerationwebui_settings.dry_penalty_last_n).toBe(32768);
     $('#max_context_unlocked').prop('checked', false).trigger('change');
-    $('#settings_preset').val('0').trigger('change');
+    const presetsParent = $('#kobold_api-presets').parent();
+    const parkedPresets = $('#kobold_api-presets').detach();
+    try {
+        parkedPresets.find('#settings_preset').val('0').trigger('change');
+    } finally {
+        presetsParent.prepend(parkedPresets);
+    }
+    expect(kai.kai_settings.preset_settings).toBe('Long');
     expect(kai.kai_settings.rep_pen_range).toBe(32768);
     expect(script.max_context).toBe(65536);
     expect($('.toast-warning').length).toBe(0);
@@ -75,6 +85,66 @@ test('a saved key rejects on refresh failure and clears the input to avoid a dup
     };
     await expect(secrets.writeSecret('api_key_openai', 'TEST-ONLY', 'Test key')).rejects.toThrow(/refresh API key state/);
     expect($('#api_key_openai').val()).toBe('');
+});
+
+test('Connection Manager text completion uses quiet errors, profile api_type and host main-api availability', async () => {
+    const { CONNECT_API_MAP, initDefaultSlashCommands } = (await load('scripts/slash-commands.js'));
+    if (Object.keys(CONNECT_API_MAP).length === 0) {
+        initDefaultSlashCommands();
+    }
+    const { ConnectionManagerRequestService } = (await load('scripts/extensions/shared.js'));
+    const { TextCompletionService } = (await load('scripts/custom-request.js'));
+    const { extension_settings } = (await load('scripts/extensions.js'));
+    const previousFetch = window.fetch;
+    const previousProfiles = extension_settings.connectionManager.profiles;
+    const previousType = textgen.textgenerationwebui_settings.type;
+    const previousOllamaModel = textgen.textgenerationwebui_settings.ollama_model;
+    const previousIosPolicy = window.__TAURITAVERN__.iosPolicy;
+    let seenBody;
+
+    try {
+        extension_settings.connectionManager.profiles = [
+            { id: 'cm-tc', name: 'CM TC', mode: 'tc', api: 'koboldcpp', 'api-url': 'http://127.0.0.1:5001' },
+            { id: 'cm-cc', name: 'CM CC', mode: 'cc', api: 'openai' },
+        ];
+        window.fetch = async (url, options) => {
+            expect(url).toBe('/api/backends/text-completions/generate');
+            seenBody = JSON.parse(options.body);
+            return window.Response.json({ error: true, status: 401, response: 'Invalid API key' });
+        };
+
+        let thrown;
+        try {
+            await ConnectionManagerRequestService.sendRequest('cm-tc', [{ role: 'user', content: 'Hi' }], 16, { includePreset: false });
+        } catch (error) {
+            thrown = error;
+        }
+        expect(thrown?.cause?.message).toBe('Invalid API key');
+        expect(seenBody?.type).toBe('quiet');
+
+        textgen.textgenerationwebui_settings.type = textgen.textgen_types.OLLAMA;
+        textgen.textgenerationwebui_settings.ollama_model = '';
+        const payload = TextCompletionService.presetToGeneratePayload(
+            { genamt: 32, temp: 0.5 },
+            {},
+            { api_type: textgen.textgen_types.KOBOLDCPP, api_server: 'http://127.0.0.1:5001', prompt: 'Hi' },
+        );
+        expect(payload.api_type).toBe(textgen.textgen_types.KOBOLDCPP);
+
+        window.__TAURITAVERN__.iosPolicy = {
+            scope: 'ios',
+            profile: 'ios_external_beta',
+            capabilities: { llm: { text_completions: { enabled: false } } },
+            overridden_capabilities: [],
+        };
+        expect(ConnectionManagerRequestService.getSupportedProfiles().map(profile => profile.id)).toEqual(['cm-cc']);
+    } finally {
+        window.fetch = previousFetch;
+        extension_settings.connectionManager.profiles = previousProfiles;
+        textgen.textgenerationwebui_settings.type = previousType;
+        textgen.textgenerationwebui_settings.ollama_model = previousOllamaModel;
+        window.__TAURITAVERN__.iosPolicy = previousIosPolicy;
+    }
 });
 
 afterAll(() => {

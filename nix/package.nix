@@ -24,7 +24,7 @@
 
 rustPlatform.buildRustPackage (finalAttrs: {
   pname = "tauritavern";
-  version = "2.4.0";
+  version = "2.5.0";
 
   inherit src;
 
@@ -42,7 +42,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
       ;
     pnpm = pnpm_11;
     fetcherVersion = 3;
-    hash = "sha256-l+F8Euyhw5sDXPolAPPB3I81mOB63mTOUmZlxuCRhj4=";
+    hash = "sha256-tcvfqo4TCi3lq82JOfnmrlwTjWv8tfXxjUqWcG3MXHY=";
   };
 
   nativeBuildInputs = [

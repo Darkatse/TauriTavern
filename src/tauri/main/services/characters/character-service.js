@@ -1,8 +1,7 @@
 // @ts-check
 
+import { commandErrorStatus } from '../../../../scripts/util/command-error-utils.js';
 import {
-    assertCharacterAvatarFileName,
-    characterAvatarFileNameFromStem,
     characterStemFromAvatarFileName,
     hasCharacterAvatarIdentity,
 } from './character-identity.js';
@@ -18,12 +17,9 @@ import {
 export function createCharacterService({ safeInvoke }) {
     // The index holds identities only; card data is always read from the backend.
     /** @type {Map<string, CharacterIdentity>} */
-    const identityByAvatar = new Map();
-    /** @type {Map<string, CharacterIdentity>} */
     const identityByName = new Map();
     /** @type {Map<string, CharacterIdentity>} */
     const identityById = new Map();
-    let indexed = false;
 
     /** @param {any} input */
     function normalizeExtensions(input) {
@@ -213,12 +209,6 @@ export function createCharacterService({ safeInvoke }) {
             && Object.prototype.hasOwnProperty.call(body, fieldName));
     }
 
-    /** @param {unknown} error */
-    function isNotFoundError(error) {
-        const message = error instanceof Error ? error.message : String(error || '');
-        return /^\s*(not found:|entity not found:)/i.test(message);
-    }
-
     /** @param {any} character */
     function getCharacterId(character) {
         if (!character || typeof character !== 'object') {
@@ -250,9 +240,6 @@ export function createCharacterService({ safeInvoke }) {
             avatar: character?.avatar ? String(character.avatar) : '',
             name: character?.name ? String(character.name) : '',
         };
-        if (identity.avatar) {
-            identityByAvatar.set(identity.avatar, identity);
-        }
         if (identity.name) {
             identityByName.set(identity.name, identity);
         }
@@ -263,10 +250,8 @@ export function createCharacterService({ safeInvoke }) {
     }
 
     function invalidateCharacterCache() {
-        identityByAvatar.clear();
         identityByName.clear();
         identityById.clear();
-        indexed = false;
     }
 
     /** Reads the shallow character list and indexes it. */
@@ -275,14 +260,7 @@ export function createCharacterService({ safeInvoke }) {
         const normalized = Array.isArray(characters) ? characters.map(normalizeCharacter) : [];
         invalidateCharacterCache();
         normalized.forEach(indexCharacter);
-        indexed = true;
         return normalized;
-    }
-
-    async function ensureCharacterIndex() {
-        if (!indexed) {
-            await getAllCharacters();
-        }
     }
 
     /**
@@ -351,7 +329,7 @@ export function createCharacterService({ safeInvoke }) {
         try {
             character = await safeInvoke('get_character', { name: characterId });
         } catch (error) {
-            if (isNotFoundError(error)) {
+            if (commandErrorStatus(error) === 404) {
                 return null;
             }
             throw error;
@@ -381,39 +359,13 @@ export function createCharacterService({ safeInvoke }) {
         return readCharacterById(characterId);
     }
 
-    /** @param {any} characterId */
-    function findAvatarByCharacterId(characterId) {
-        const key = String(characterId || '');
-        if (!key) {
-            return '';
-        }
-
-        const avatar = identityByName.get(key)?.avatar || identityById.get(key)?.avatar;
-        if (avatar) {
-            return avatar;
-        }
-
-        try {
-            const avatarFileName = assertCharacterAvatarFileName(key, 'characterId');
-            if (identityByAvatar.has(avatarFileName)) {
-                return avatarFileName;
-            }
-        } catch {
-            // characterId is normally a storage stem; exact avatar filenames are accepted for callers that already have one.
-        }
-
-        return characterAvatarFileNameFromStem(key);
-    }
-
     return {
         normalizeCharacter,
         normalizeExtensions,
         getAllCharacters,
-        ensureCharacterIndex,
         invalidateCharacterCache,
         resolveCharacterId,
         resolveExistingCharacterId,
         getSingleCharacter,
-        findAvatarByCharacterId,
     };
 }
