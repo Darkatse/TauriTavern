@@ -62,9 +62,9 @@ const host = installWebHost({
 | `get_sillytavern_settings`、`get_personas` | `/api/settings/get`，转为 TT 的形状 |
 | `read_secret_state` | `/api/secrets/read`，连接按钮刷新密钥状态 |
 | `get_character` | `/api/characters/get`，见“角色” |
-| `get_bootstrap_metadata` | `/api/characters/all`、`/api/groups/all`、`/api/avatars/get`、`/api/secrets/read` |
+| `get_bootstrap_metadata` | `/api/characters/all`、`/api/groups/all`、`/api/avatars/get`、`/api/secrets/read`；ST 实现全部聊天补全来源与文本补全类型，`available_chat_completion_sources` 与 `available_text_completion_types` 为 `'all'` |
 | `get_character_chats_by_id` | `/api/characters/chats`，结果须为数组，没有聊天时为 `[]`；ST 这时返回的 `{ error: true }` 会被拒绝 |
-| `get_chat_payload_path`；`plugin:fs\|open`、`plugin:fs\|fstat`、`plugin:fs\|read`；`plugin:resources\|close` | `/api/chats/get`，见"聊天读取" |
+| `open_chat_payload_jsonl`、`read_bytes`、`plugin:resources\|close` | `/api/chats/get`，见"聊天读取" |
 | `list_active_agent_runs` | 返回空集合，浏览器宿主不拥有原生 Agent Run |
 | `get_all_backgrounds`、`get_background_folders`、`get_all_background_metadata` | `/api/backgrounds/all`、`/api/backgrounds/folders`、`/api/image-metadata/all` |
 | `get_extensions` | `GET /api/extensions/discover`，把 ST 的 `type` 转回原生 `extension_type` |
@@ -87,9 +87,13 @@ const host = installWebHost({
 | `merge_character_card_data` | `/api/characters/merge-attributes`，随后读取更新后的 DTO |
 | `generate_chat_completion` | `/api/backends/chat-completions/generate`，非流式 JSON 响应 |
 | `get_chat_completions_status` | `/api/backends/chat-completions/status`，连接与模型列表 |
-| `start_chat_completion_stream`、`read_chat_completion_stream`、`close_chat_completion_stream` | 同一生成端点的 SSE 流，转为 `afterSeq` 会话 |
-| `cancel_chat_completion_generation` | 确认接收；非流式请求同步完成，没有可取消的请求 |
+| `get_text_completions_status` | `/api/backends/text-completions/status`，响应头 `x-supports-tokenization` 转为结果的 `supports_tokenization` |
+| `get_text_completions_props` | `/api/backends/text-completions/props` |
+| `generate_text_completion` | `/api/backends/text-completions/generate`，非流式 JSON 响应；ST 以 200 返回的 `{ error: true }` 会被拒绝 |
+| `start_chat_completion_stream`、`start_text_completion_stream`、`read_generation_stream`、`close_generation_stream` | 各自生成端点的 SSE 流，转为 `afterSeq` 会话 |
+| `cancel_generation` | 确认接收；非流式请求同步完成，没有可取消的请求 |
 | `chat_history_generation_started`、`chat_history_generation_finished` | 确认接收；Session 的聊天写入即记录，不建立原生历史仓库 |
+| `get_generation_notification_state` | 读取 `store` 的 `generation_notifications_enabled`，`backgroundShowsProgressUi` 为 `false` |
 | `get_notification_permission_state` | `denied`：预览不拥有原生系统通知能力 |
 | `get_window_snapshot` | `null`：视口由浏览器管理 |
 | `devlog_append_frontend_logs` | 确认接收；日志留在前端采集器里，浏览器里没有原生日志文件 |
@@ -109,11 +113,11 @@ const host = installWebHost({
 
 **聊天提交**。完整 payload 编码为 JSONL；metadata 提交只替换 header 的 `chat_metadata`；metadata extension 替换对应命名空间，`null` 删除它。TT 在已有 integrity 时要求新值完全匹配，省略也拒绝，不匹配返回 `{ BadRequest: 'integrity' }`。完整 payload 的 `force` 原样传给 ST，metadata 提交用 `false`；不强制保存时，ST 会拒绝覆盖首行已损坏的聊天文件。
 
-**聊天读取**。后端返回的消息记录编码成 JSONL，再经 `plugin:fs` 那组命令读取；每次读取的响应末尾带 8 字节大端长度，与原生相同。ST 用空对象 `{}` 表示聊天不存在：`allowNotFound` 为真时返回空路径，否则以 `{ NotFound }` 拒绝。
+**聊天读取**。后端返回的消息记录编码成 JSONL，作为字节资源经 `read_bytes` 读取，分块与原生相同。ST 用空对象 `{}` 表示聊天不存在：`allowNotFound` 为真时返回 `null`，否则以 `{ NotFound }` 拒绝。
 
 **角色**。`get_bootstrap_metadata` 保留后端给出的 `shallow` 标记，浅卡片的 `json_data` 为 `null`。`get_character` 与编辑后的回读得到完整卡片，`json_data` 是 ST 返回的原始卡片文本。ST 读卡失败时仍返回 200 和一个不含 `json_data` 的空壳，Web Host 把它当作错误。完整卡片更新转回 ST 的文本表单，保留 `json_data` 中的其他字段；头像文件与裁剪不在范围内。
 
-**TT 设置**。读取时合并默认值与 `store` 文档里的设置，新增字段由默认值补上。更新遵循 Rust DTO 的 `Option` 语义：未提供或为 `null` 的普通字段保留；嵌套段落按字段更新，数组替换。`request_proxy` 是完整 DTO，整段替换；`updates.startup_popup.dismissed_release_token` 允许 `null` 清除。更新在同一任务里读取、合并并保存。
+**TT 设置**。读取时合并默认值与 `store` 文档里的设置，新增字段由默认值补上。更新遵循 Rust 更新 DTO 的 `Option` 语义：未提供或为 `null` 的普通字段保留；嵌套段落按字段更新，数组替换。`allow_keys_exposure` 与 `request_proxy` 只经各自的命令修改，不在更新 DTO 里，更新时忽略。更新在同一任务里读取、合并并保存。
 
 **系统扩展**。启动时写下的状态（MCP 注册、扩展存储条目）保存在 `store` 文档里，之后的启动读到的与原生相同；技能列表是全新安装的结果。工具声明确认接收；真正使用这些能力时才拒绝。
 

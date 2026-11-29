@@ -58,12 +58,13 @@ pub(super) fn mock_app(
             c::extension_store_commands::append_extension_store_commit_chunk,
             c::extension_store_commands::finish_extension_store_commit,
             c::agent_commands::list_agent_profiles,
+            c::agent_commands::load_agent_profile,
             c::skill_commands::list_skills,
             c::mcp_commands::list_mcp_servers,
             c::mcp_commands::create_mcp_server,
             c::character_commands::get_character_chats_by_id,
             c::character_commands::get_character,
-            c::chat_commands::get_chat_payload_path,
+            c::chat_commands::open_chat_payload_jsonl,
             c::agent_commands::list_active_agent_runs,
             c::agent_session_commands::load_agent_session_profile,
             c::agent_session_commands::list_agent_sessions,
@@ -242,6 +243,10 @@ impl LanServerEvents for Detached {
 #[async_trait]
 impl PairingApproval for Detached {
     async fn request(&self, _request: LanPairingApprovalRequest) -> Result<bool, DomainError> {
+        Err(unreachable_in_replay("LAN pairing"))
+    }
+
+    async fn claim(&self, _request_id: &str) -> Result<LanPairingApprovalRequest, DomainError> {
         Err(unreachable_in_replay("LAN pairing"))
     }
 

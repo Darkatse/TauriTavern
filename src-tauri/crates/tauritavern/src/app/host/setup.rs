@@ -26,7 +26,6 @@ pub(super) fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Erro
     // 1. Publish runtime paths first. Every later host/app subsystem must derive
     // paths from this snapshot rather than resolving independently.
     let runtime_paths = super::runtime_paths::install(app, &app_handle)?;
-    super::observability::purge_old_logs(&runtime_paths);
 
     // 2. Publish lightweight host services that do not depend on user settings.
     // AppState construction later reuses the same HTTP pool via managed state.
@@ -60,8 +59,7 @@ pub(super) fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Erro
 
     // 4. Resource state must be managed before the first webview can request
     // browser-visible assets.
-    let host_resource_service =
-        super::resources::install_runtime_resources(app, &app_handle, &runtime_paths)?;
+    let host_resource_service = super::resources::install_runtime_resources(app, &runtime_paths);
     let _main_window = super::window::create_main_window(app, host_resource_service)?;
 
     #[cfg(all(desktop, not(windows)))]

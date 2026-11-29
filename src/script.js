@@ -25,6 +25,7 @@ import {
 import { createBlockContent } from './scripts/tauri/message/block-content.js';
 import { splitMessageBlocks } from './scripts/tauri/message/message-blocks.js';
 import { getCodeHighlightCoordinator } from './scripts/tauri/perf/code-highlight-coordinator.js';
+import { installModalSelectionRelease } from './scripts/tauri/perf/modal-selection.js';
 import { ChatSurfaceForeignChildError } from './tauri/main/adapters/chat-surface/chat-dom-adapter.js';
 import { assertRequiredChatSurfaceParticipants, ChatSurfaceMissingParticipantError } from './tauri/main/services/chat-surface/capability-gate.js';
 import { installChatSurfaceRuntime } from './tauri/main/services/chat-surface/install.js';
@@ -34,6 +35,7 @@ import {
 } from './tauri/main/services/chat-surface/chat-virtualization-state.js';
 import { initDrawers, getTopLevelDrawerPanel, isTopLevelDrawerOpen, setTopLevelDrawerOpen, toggleInlineDrawer } from './scripts/drawers.js';
 import { initializeCodeMirrorEditor } from './scripts/tauri/codemirror-editor.js';
+import { getListThumbnailUrl, initializeListThumbnails } from './scripts/tauri/list-thumbnails.js';
 import { getStreamingRenderInterval, normalizeStreamingFps } from './scripts/tauri/perf/streaming-render-policy.js';
 import {
     CHAT_COMMIT_REASON,
@@ -51,17 +53,19 @@ import {
     saveCharacterChatMetadata,
 } from './scripts/chat-payload-transport.js';
 import { getActiveChatSnapshot } from './tauri/main/adapters/st/active-chat-ref.js';
+import { chatCompletionSources, textCompletionTypes } from './tauri/main/adapters/st/host-availability.js';
 import { composeAuthorsNote, extension_prompt_roles, extension_prompt_types, isWorldInfoInjection } from './scripts/extension-prompts.js';
 import {
     ChatInputFocusIntent,
     focusChatInput,
     installChatInputFocusKeeper,
+    installChatInputYield,
 } from './scripts/chat-input-focus.js';
 import { getActiveIosPolicyCapabilities } from './scripts/tauritavern/ios-policy.js';
 import { applyIosPolicyUiProjection } from './scripts/tauritavern/ios-policy-ui.js';
 import {
-    createEmptyLegacyMcpGenerationContext,
     createLegacyMcpGenerationContext,
+    createUnavailableLegacyMcpGenerationContext,
     LegacyMcpOutcomeUnknownError,
 } from './scripts/tauritavern/legacy-mcp-tools.js';
 import { applyOutputPatches, buildOutputRevisionRequest } from './scripts/tauritavern/legacy-output-revision.js';
@@ -94,6 +98,7 @@ import {
 } from './scripts/tauri/agent-import-postprocess.js';
 import { StagedFile } from './tauri/main/services/files/staged-file.js';
 import { isRemoteSource } from './tauri/main/kernel/remote-source.js';
+import { buildThumbnailUrl } from './tauri/main/context/asset-path-helpers.js';
 import {
     captureSettingsSaveState,
     isSettingsConflictError,
@@ -197,6 +202,7 @@ import {
 } from './scripts/power-user.js';
 
 import {
+    CHAT_MESSAGE_ID,
     setOpenAIMessageExamples,
     setOpenAIMessages,
     setupChatCompletionPromptManager,
@@ -313,7 +319,7 @@ import {
     tag_import_setting,
     applyCharacterTagsToMessageDivs,
 } from './scripts/tags.js';
-import { checkOpenRouterAuth, initSecrets, primeSecretStateSnapshot, readSecretState, resolveSecretKey, secret_state } from './scripts/secrets.js';
+import { initSecrets, primeSecretStateSnapshot, readSecretState, resolveSecretKey, secret_state } from './scripts/secrets.js';
 import { markdownExclusionExt } from './scripts/showdown-exclusion.js';
 import { markdownUnderscoreExt } from './scripts/showdown-underscore.js';
 import { NOTE_MODULE_NAME, initAuthorsNote, setFloatingPrompt, shouldWIAddPrompt } from './scripts/authors-note.js';
@@ -331,8 +337,8 @@ import {
     getInstructStoppingSequences,
     getInstructMacroValues,
 } from './scripts/instruct-mode.js';
-import { initLocales, t, translate } from './scripts/i18n.js';
-import { captureTokenCacheSaveState, getFriendlyTokenizerName, getTokenCount, getTokenCountAsync, initTokenizers, saveTokenCache, warmTokenizerCache } from './scripts/tokenizers.js';
+import { getCurrentLocale, initLocales, t, translate } from './scripts/i18n.js';
+import { getFriendlyTokenizerName, getTokenCount, getTokenCountAsync, initTokenizers, saveTokenCache, warmTokenizerCache } from './scripts/tokenizers.js';
 import {
     user_avatar,
     primeUserAvatarsSnapshot,
@@ -1181,6 +1187,7 @@ async function firstLoadInit() {
         addDOMPurifyHooks();
         reloadMarkdownProcessor();
         applyBrowserFixes();
+        installModalSelectionRelease();
 
         // Ensure bridge/interceptors are installed before first /api/* calls.
         setStage('core', t`Starting: connecting to the backend…`);
@@ -1191,6 +1198,7 @@ async function firstLoadInit() {
         initializeChatVirtualization(tauriTavernSettings);
         initializeColdSwipes(tauriTavernSettings);
         initializeCodeMirrorEditor(tauriTavernSettings);
+        initializeListThumbnails(tauriTavernSettings);
 
         const tokenResponse = await fetch('/csrf-token');
         if (!tokenResponse.ok) {
@@ -1219,6 +1227,8 @@ async function firstLoadInit() {
         } else if (window.__TAURITAVERN__ && typeof window.__TAURITAVERN__ === 'object') {
             window.__TAURITAVERN__.iosPolicy = bootstrapMetadata.ios_policy;
         }
+        chatCompletionSources.install(bootstrapMetadata.available_chat_completion_sources);
+        textCompletionTypes.install(bootstrapMetadata.available_text_completion_types);
         applyIosPolicyUiProjection();
         const extensionsEnabled = Boolean(settingsSnapshot?.enable_extensions)
             && settingsSnapshot?.result != 'file not find'
@@ -1244,7 +1254,6 @@ async function firstLoadInit() {
         await initSystemMessages();
         await applySettingsSnapshot(settingsSnapshot);
         void prefetchBackgrounds();
-        await checkOpenRouterAuth();
         syncMobileImmersiveFullscreenUi();
         initKeyboard();
         initDrawers();
@@ -1634,7 +1643,7 @@ async function getHiddenBlock(hidden) {
 function getCharacterBlock(item, id) {
     let this_avatar = default_avatar;
     if (item.avatar != 'none') {
-        this_avatar = getThumbnailUrl('avatar', item.avatar);
+        this_avatar = getListThumbnailUrl('avatar', item.avatar);
     }
     // Populate the template
     const template = $('#character_template .character_select').clone();
@@ -2789,6 +2798,41 @@ export function createStreamingMessageFormatter() {
 }
 
 /**
+ * Creates the writer of one streaming message's preview. Each write formats a version of the message text with
+ * {@link createStreamingMessageFormatter} and writes the blocks that changed into the message's `.mes_text` as
+ * transient content. A message that is not mounted is not written.
+ * @returns {(messageId: number, text: string) => void}
+ */
+export function createStreamingMesTextWriter() {
+    const format = createStreamingMessageFormatter();
+    const content = createBlockContent();
+    return (messageId, text) => {
+        const element = chatSurface.getMessageElement(messageId);
+        if (!element) {
+            return;
+        }
+        const { name, is_system, is_user } = chat[messageId];
+        writeStreamingMesText(element, content, format(text, name, is_system, is_user, messageId), {
+            fadeIn: power_user.stream_fade_in,
+        });
+    };
+}
+
+/**
+ * Closes the emphasis, quotes and code fences a streaming text leaves open, so its preview renders them closed.
+ * @param {string} text Display text of an unfinished reply.
+ * @returns {string}
+ */
+export function balanceStreamingMarkup(text) {
+    for (const mark of ['*', '"', '```', '~~~']) {
+        if (isOdd(countOccurrences(text, mark))) {
+            text = text.trimEnd() + (mark.length > 1 ? '\n' : '') + mark;
+        }
+    }
+    return text;
+}
+
+/**
  * Creates an Image element for the given API/model icon.
  * The image references the matching SVG file from `/img/` and includes a tooltip with API and model info.
  * The caller is responsible for appending the image to the DOM and optionally calling `SVGInject` on it.
@@ -2847,26 +2891,17 @@ function insertSVGIcon(mes, extra) {
  * @param {object} message Message object
  * @param {object} [options={}] Optional arguments
  * @param {boolean} [options.rerenderMessage=true] Whether to re-render the message content (inside <c>.mes_text</c>)
- * @param {boolean} [options.transient=false] Whether to defer decorators and embedded runtimes until final content
  */
-export function updateMessageBlock(messageId, message, { rerenderMessage = true, transient = false } = {}) {
-    if (rerenderMessage) chatSurface.setContentTransient(message, transient);
+export function updateMessageBlock(messageId, message, { rerenderMessage = true } = {}) {
     const messageElement = chatElement.find(`[mesid="${messageId}"]`);
     if (messageElement.length === 0) {
         return;
     }
     if (rerenderMessage) {
-        const replace = transient
-            ? replaceTransientMesTextHtmlWithRuntimePolicy
-            : replaceMesTextHtmlWithRuntimePolicy;
-        replace(
+        replaceMesTextHtmlWithRuntimePolicy(
             /** @type {HTMLElement} */ (messageElement[0]),
             getMessageTextHTML(message, { messageId }),
         );
-    }
-
-    if (transient) {
-        return;
     }
 
     const { tokenRate } = formatGenerationTimer(message.gen_started, message.gen_finished, message.extra?.token_count);
@@ -4399,8 +4434,7 @@ class StreamingProcessor {
         this.messageDom = null;
         /** @type {HTMLElement} */
         this.messageTextDom = null;
-        this.formatMessage = createStreamingMessageFormatter();
-        this.messageContent = createBlockContent();
+        this.writeMesText = createStreamingMesTextWriter();
         /** @type {HTMLElement} */
         this.messageTimerDom = null;
         /** @type {HTMLElement} */
@@ -4510,12 +4544,8 @@ class StreamingProcessor {
             stoppingStrings: this.stoppingStrings,
         });
 
-        const charsToBalance = ['*', '"', '```', '~~~'];
-        for (const char of charsToBalance) {
-            if (!isFinal && isOdd(countOccurrences(processedText, char))) {
-                const separator = char.length > 1 ? '\n' : '';
-                processedText = processedText.trimEnd() + separator + char;
-            }
+        if (!isFinal) {
+            processedText = balanceStreamingMarkup(processedText);
         }
 
         if (isImpersonate) {
@@ -4559,13 +4589,11 @@ class StreamingProcessor {
             }
 
             if (this.messageDom instanceof HTMLElement && this.messageTextDom instanceof HTMLElement) {
-                const { name, is_system, is_user } = chat[messageId];
                 if (isFinal) {
+                    const { name, is_system, is_user } = chat[messageId];
                     replaceTransientMesTextHtmlWithRuntimePolicy(this.messageDom, messageFormatting(processedText, name, is_system, is_user, messageId));
                 } else {
-                    writeStreamingMesText(this.messageDom, this.messageContent, this.formatMessage(processedText, name, is_system, is_user, messageId), {
-                        fadeIn: power_user.stream_fade_in,
-                    });
+                    this.writeMesText(messageId, processedText);
                 }
             }
 
@@ -4924,7 +4952,7 @@ export async function generateRawData({ prompt = '', api = null, instructOverrid
             case 'kobold':
             case 'koboldhorde':
                 if (kai_settings.preset_settings === 'gui') {
-                    generateData = { prompt: prompt, gui_settings: true, max_length: amount_gen, max_context_length: max_context, api_server: kai_settings.api_server };
+                    generateData = { prompt: prompt, type: 'quiet', gui_settings: true, max_length: amount_gen, max_context_length: max_context, api_server: kai_settings.api_server };
                 } else {
                     const isHorde = api === 'koboldhorde';
                     const koboldSettings = koboldai_settings[koboldai_setting_names[kai_settings.preset_settings]];
@@ -5249,7 +5277,7 @@ async function exitGeneration() {
  * @param {string} type Generation type
  * @param {GenerateOptions} options Generation options
  * @param {boolean} dryRun Whether to actually generate a message or just assemble the prompt
- * @returns {Promise<any>} Returns a promise that resolves when the text is done generating.
+ * @returns {Promise<any>} An assembled dry run returns `{ generateData, promptAssembly }`.
  */
 export async function Generate(type, options = {}, dryRun = false) {
     await enterGeneration(dryRun);
@@ -5276,10 +5304,11 @@ function cleanupGenerationAfterUnhandledError(type, dryRun) {
     unblockGeneration(type);
 }
 
-async function prepareLegacyMcpGenerationContext() {
+/** @param {boolean} dryRun */
+async function prepareLegacyMcpGenerationContext(dryRun) {
     try {
-        const context = await createLegacyMcpGenerationContext();
-        if (context.diagnostics.length > 0) {
+        const context = await createLegacyMcpGenerationContext({ locale: getCurrentLocale() });
+        if (!dryRun && context.diagnostics.length > 0) {
             toastr.warning(
                 'Some MCP tools are unavailable for this generation. Check MCP Manager and the console for details.',
                 'MCP tools unavailable',
@@ -5288,11 +5317,13 @@ async function prepareLegacyMcpGenerationContext() {
         return context;
     } catch (error) {
         console.error('Failed to prepare Legacy MCP tools:', error);
-        toastr.warning(
-            'MCP tools are unavailable for this generation. Local tools and normal generation are unaffected.',
-            'MCP tools unavailable',
-        );
-        return createEmptyLegacyMcpGenerationContext();
+        if (!dryRun) {
+            toastr.warning(
+                'MCP tools are unavailable for this generation. Local tools and normal generation are unaffected.',
+                'MCP tools unavailable',
+            );
+        }
+        return createUnavailableLegacyMcpGenerationContext(error);
     }
 }
 
@@ -5500,20 +5531,21 @@ async function GenerateInternal(type, { automatic_trigger, force_name2, quiet_pr
     let this_max_context = getMaxPromptTokens();
 
     // First message in fresh 1-on-1 chat reacts to user/character settings changes
-    if (chat.length && !quietToolRequest) {
-        chat[0].mes = substituteParams(chat[0].mes);
+    const firstMessageText = chat.length && !quietToolRequest ? substituteParams(chat[0].mes) : null;
+    if (firstMessageText !== null && !dryRun) {
+        chat[0].mes = firstMessageText;
     }
 
     // Collect messages with usable content
     const canPerformToolCalls = !dryRun && ToolManager.canPerformToolCalls(type) && depth < ToolManager.RECURSE_LIMIT;
-    const canAdvertiseToolCalls = !dryRun && ToolManager.canAdvertiseToolCalls(type) && depth < ToolManager.RECURSE_LIMIT;
+    const canAdvertiseToolCalls = ToolManager.canAdvertiseToolCalls(type) && depth < ToolManager.RECURSE_LIMIT;
     const stripOldToolCalls = main_api === 'openai'
         && !agentMode
         && oai_settings.function_calling
         && oai_settings.strip_old_tool_calls;
     const useLegacyMcpTools = main_api === 'openai' && !agentMode && canAdvertiseToolCalls;
     const legacyMcpContext = useLegacyMcpTools
-        ? inheritedLegacyMcpContext ?? await prepareLegacyMcpGenerationContext()
+        ? inheritedLegacyMcpContext ?? await prepareLegacyMcpGenerationContext(dryRun)
         : inheritedLegacyMcpContext;
     const legacyMcpToolRound = useLegacyMcpTools ? legacyMcpContext.createRound() : null;
     const hiddenToolOwners = new Map();
@@ -5539,11 +5571,12 @@ async function GenerateInternal(type, { automatic_trigger, force_name2, quiet_pr
     }
 
     const coreChatRegexedMessages = await getRegexedStringBatchAsync(coreChat.map((/** @type {ChatMessage} */ chatItem, index) => ({
-        rawString: chatItem.role === 'tool' ? '' : chatItem.mes,
+        rawString: chatItem.role === 'tool' ? '' : chatItem === chat[0] && firstMessageText !== null ? firstMessageText : chatItem.mes,
         placement: chatItem.is_user ? regex_placement.USER_INPUT : regex_placement.AI_OUTPUT,
         params: { isPrompt: true, depth: (coreChat.length - index - (isContinue ? 2 : 1)) },
     })));
 
+    const chatMessageIds = new Map(chat.map((message, messageId) => [message, messageId]));
     coreChat = await Promise.all(coreChat.map(async (/** @type {ChatMessage} */ chatItem, index) => {
         if (chatItem.role === 'tool') {
             return { ...chatItem, index };
@@ -5570,6 +5603,7 @@ async function GenerateInternal(type, { automatic_trigger, force_name2, quiet_pr
             ...chatItem,
             mes: regexedMessage,
             index,
+            [CHAT_MESSAGE_ID]: chatMessageIds.get(chatItem),
         };
     }));
 
@@ -6321,6 +6355,7 @@ async function GenerateInternal(type, { automatic_trigger, force_name2, quiet_pr
     let thisPromptBits = [];
 
     let generate_data;
+    let promptAssembly = null;
     let agentPromptInputs;
     switch (main_api) {
         case 'koboldhorde':
@@ -6396,7 +6431,7 @@ async function GenerateInternal(type, { automatic_trigger, force_name2, quiet_pr
                     }
                 }
             }
-            const [prompt, counts, toolData] = await prepareOpenAIMessages({
+            const [prompt, counts, toolData, assembly] = await prepareOpenAIMessages({
                 ...workingInputs,
                 allowToolCalls: canAdvertiseToolCalls,
                 agentMode,
@@ -6405,6 +6440,7 @@ async function GenerateInternal(type, { automatic_trigger, force_name2, quiet_pr
                 quietToolRequest,
             }, dryRun);
             generate_data = { prompt, toolData };
+            promptAssembly = assembly ? { ...assembly, mcpDiagnostics: legacyMcpToolRound ? legacyMcpContext.diagnostics : [] } : null;
 
             // TODO: move these side-effects somewhere else, so this switch-case solely sets generate_data
             // counts will return false if the user has not enabled the token breakdown feature
@@ -6422,7 +6458,6 @@ async function GenerateInternal(type, { automatic_trigger, force_name2, quiet_pr
     await eventSource.emit(event_types.GENERATE_AFTER_DATA, generate_data, dryRun);
 
     // Extensions finish their prompt work before the Run takes ownership of its inputs.
-    // This also runs for SDK dry-runs, whose listener retains generate_data until Generate returns.
     if (agentMode) {
         const context = captureMacroContext();
         context.state.lastGenerationType = type || 'normal';
@@ -6448,7 +6483,7 @@ async function GenerateInternal(type, { automatic_trigger, force_name2, quiet_pr
     }
 
     if (dryRun) {
-        return Promise.resolve();
+        return { generateData: generate_data, promptAssembly };
     }
 
     if (agentMode) {
@@ -6656,7 +6691,7 @@ async function GenerateInternal(type, { automatic_trigger, force_name2, quiet_pr
         let imageUrls = extractImagesFromData(data, requestContext);
         const reasoningSignature = extractReasoningSignatureFromData(data, requestContext);
         const native = data?.choices?.[0]?.message?.native ?? null;
-        const promptCache = getPromptCacheUsage(data?.usage);
+        const promptCache = getPromptCacheUsage({ ...data?.timings, ...data?.usage });
         const hasToolCalls = canPerformToolCalls && ToolManager.hasToolCalls(data);
         const providerReplay = requestContext ? { ...requestContext, text: getMessage } : null;
         kobold_horde_model = title;
@@ -9056,11 +9091,7 @@ async function read_avatar_load(input) {
  * @returns {string} The URL for the thumbnail
  */
 export function getThumbnailUrl(type, file, t = false) {
-    if (typeof window.__TAURITAVERN_THUMBNAIL__ === 'function') {
-        return window.__TAURITAVERN_THUMBNAIL__(type, file, t);
-    }
-
-    return `/thumbnail?type=${type}&file=${encodeURIComponent(file)}${t ? `&t=${Date.now()}` : ''}`;
+    return buildThumbnailUrl(type, file, { useTimestamp: t });
 }
 
 /**
@@ -9070,6 +9101,7 @@ export function getThumbnailUrl(type, file, t = false) {
 export async function refreshCharacterAvatarImages(avatarKey) {
     const urls = new Set([
         getThumbnailUrl('avatar', avatarKey),
+        getListThumbnailUrl('avatar', avatarKey),
         `/characters/${encodeURIComponent(avatarKey)}`,
     ].map(url => new URL(url, window.location.href).href));
     const images = Array.from(document.images)
@@ -9105,7 +9137,7 @@ export function buildAvatarList(block, entities, { templateId = 'inline_avatar_t
 
         let this_avatar = default_avatar;
         if (entity.item.avatar !== undefined && entity.item.avatar != 'none') {
-            this_avatar = getThumbnailUrl('avatar', entity.item.avatar);
+            this_avatar = getListThumbnailUrl('avatar', entity.item.avatar);
         }
 
         avatarTemplate.attr('data-type', entity.type);
@@ -9128,7 +9160,7 @@ export function buildAvatarList(block, entities, { templateId = 'inline_avatar_t
             avatarTemplate.attr('title', `[Group] ${entity.item.name}`);
         } else if (entity.type === 'persona') {
             avatarTemplate.attr({ 'data-pid': id, 'data-chid': null });
-            avatarTemplate.find('img').attr('src', getThumbnailUrl('persona', entity.item.avatar));
+            avatarTemplate.find('img').attr('src', getListThumbnailUrl('persona', entity.item.avatar));
             avatarTemplate.attr('title', `[Persona] ${entity.item.name}\nFile: ${entity.item.avatar}`);
         }
 
@@ -9536,12 +9568,6 @@ async function applySettingsSnapshot(data, initLoaderHandle = null) {
 
         if (settings.main_api == 'poe') {
             settings.main_api = 'openai';
-        }
-
-        const iosCaps = getActiveIosPolicyCapabilities();
-        if (iosCaps && iosCaps.llm?.text_completions?.enabled === false && settings.main_api === 'textgenerationwebui') {
-            settings.main_api = 'openai';
-            globalThis.toastr?.warning?.('Text Completion is disabled by your iOS policy. Switched to Chat Completion.');
         }
 
         main_api = settings.main_api;
@@ -11157,20 +11183,16 @@ export async function saveChatConditional(commitReason = CHAT_COMMIT_REASON.MUTA
         ? saveGroupChat(selected_group, true, false, commitReason)
         : saveChat({ commitReason });
 
-    // Keep prompt/token persistence serialized with chat writes to avoid
+    // Keep itemized prompt persistence serialized with chat writes to avoid
     // chat switches corrupting per-chat IndexedDB state.
     const chatId = getCurrentChatId();
-    const tokenCacheSaveState = captureTokenCacheSaveState(chatId);
     const itemizedPromptsSnapshot = captureItemizedPromptsSaveSnapshot(chatId);
-    const postSavePromise = enqueueChatSave(async () => {
-        await saveTokenCache(tokenCacheSaveState);
-        await saveItemizedPrompts(chatId, {
-            entriesSnapshot: itemizedPromptsSnapshot,
-            cloneFromActive: false,
-        });
-    });
+    const postSavePromise = enqueueChatSave(() => saveItemizedPrompts(chatId, {
+        entriesSnapshot: itemizedPromptsSnapshot,
+        cloneFromActive: false,
+    }));
 
-    await Promise.all([savePromise, postSavePromise]);
+    await Promise.all([savePromise, postSavePromise, saveTokenCache()]);
 }
 
 /**
@@ -13069,6 +13091,7 @@ jQuery(async function () {
     $(document).on('click', '.api_loading', () => cancelStatusCheck('Canceled because connecting was manually canceled'));
 
     installChatInputFocusKeeper();
+    installChatInputYield();
     $('#send_textarea').on('input', syncChatInputState);
     subscribeAgentRunState(syncChatInputState);
     syncChatInputState();
