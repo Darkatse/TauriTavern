@@ -79,6 +79,8 @@ agent-workspaces/
 
 `manifest.json` 描述工作区目录与输出；`input/` 保存提示词、Profile 和持久内容的起点。Invocation、任务、模型响应与工具调用记录（`tool-args/`、`tool-results/`）等目录供 runtime 和详情 API 使用，模型不可见。
 
+Run、Invocation、任务与 Session 的 JSON 记录每次保存都替换整个文件，读到的总是一份完整记录。Windows 替换一个正被打开的文件时，文件名可能短暂消失，因此仓储让保存与读取、列举互斥：已有的记录不会因为正在保存而读不到或漏列。写入中的暂存文件不算记录。
+
 ## 提交到聊天
 
 以下提交和 persist 发布规则只适用于 Chat target。

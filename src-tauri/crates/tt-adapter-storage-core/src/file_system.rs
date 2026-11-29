@@ -474,6 +474,9 @@ pub async fn move_file_no_replace_with_fallback(
 /// Atomically publish a completed temporary file on the same filesystem.
 /// The caller must flush its writer first. Rename failures never fall back to
 /// overwriting the target in place or guessing that the operation succeeded.
+///
+/// On Windows the target's name can be missing for milliseconds when the file it replaces
+/// is open, so a caller whose readers race the replace must keep them apart.
 pub async fn replace_file(temp_path: &Path, target_path: &Path) -> Result<(), DomainError> {
     tokio_fs::rename(temp_path, target_path)
         .await

@@ -6,7 +6,6 @@ use chrono::Utc;
 use tokio::fs::{self, File, OpenOptions};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
-use tt_adapter_storage_core::file_system::persist_json_file;
 use tt_domain::errors::DomainError;
 use tt_domain::models::agent::AgentModelRole;
 use tt_domain::models::agent::profile::{AgentProfileDefinition, deserialize_profile_definition};
@@ -26,7 +25,7 @@ use super::workspace_fs::SESSION_WORKSPACE_DIRECTORIES;
 impl AgentSessionRepository for FileAgentRepository {
     async fn load_session_profile(&self) -> Result<Option<AgentProfileDefinition>, DomainError> {
         let path = self.root.join("sessions/profile.json");
-        let Some(value) = Self::try_read_json::<serde_json::Value>(&path).await? else {
+        let Some(value) = self.records.try_read::<serde_json::Value>(&path).await? else {
             return Ok(None);
         };
         deserialize_profile_definition(value)
@@ -43,7 +42,9 @@ impl AgentSessionRepository for FileAgentRepository {
         &self,
         profile: &AgentProfileDefinition,
     ) -> Result<(), DomainError> {
-        persist_json_file(&self.root.join("sessions/profile.json"), profile).await
+        self.records
+            .persist(&self.root.join("sessions/profile.json"), profile)
+            .await
     }
 
     async fn create_session(&self, session: &AgentSession) -> Result<(), DomainError> {
@@ -61,12 +62,14 @@ impl AgentSessionRepository for FileAgentRepository {
                     DomainError::file_io("create session workspace", &session.id, error)
                 })?;
         }
-        persist_json_file(&directory.join("session.json"), session).await
+        self.records
+            .persist(&directory.join("session.json"), session)
+            .await
     }
 
     async fn load_session(&self, session_id: &str) -> Result<AgentSession, DomainError> {
         let path = self.session_dir(session_id)?.join("session.json");
-        let session: AgentSession = Self::try_read_json(&path).await?.ok_or_else(|| {
+        let session: AgentSession = self.records.try_read(&path).await?.ok_or_else(|| {
             DomainError::NotFound(format!("Agent session not found: {session_id}"))
         })?;
         if session.id != session_id {
@@ -133,11 +136,12 @@ impl AgentSessionRepository for FileAgentRepository {
         let _guard = lock.write().await;
         let mut session = self.load_session(session_id).await?;
         session.title = Some(title.to_owned());
-        persist_json_file(
-            &self.session_dir(session_id)?.join("session.json"),
-            &session,
-        )
-        .await?;
+        self.records
+            .persist(
+                &self.session_dir(session_id)?.join("session.json"),
+                &session,
+            )
+            .await?;
         Ok(session)
     }
 
@@ -242,11 +246,12 @@ impl AgentSessionRepository for FileAgentRepository {
         }
         if entry.message.role == AgentModelRole::User && entry.origin.is_none() {
             session.record_user_message(&entry.message, entry.created_at);
-            persist_json_file(
-                &self.session_dir(session_id)?.join("session.json"),
-                &session,
-            )
-            .await?;
+            self.records
+                .persist(
+                    &self.session_dir(session_id)?.join("session.json"),
+                    &session,
+                )
+                .await?;
         }
         Ok(entry)
     }

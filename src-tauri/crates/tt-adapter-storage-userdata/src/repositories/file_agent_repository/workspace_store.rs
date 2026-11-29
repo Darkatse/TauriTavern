@@ -64,29 +64,36 @@ impl WorkspaceRepository for FileAgentRepository {
         } else {
             None
         };
-        Self::write_json_atomic(&run_dir.join("manifest.json"), manifest).await?;
-        Self::write_json_atomic(
-            &run_dir.join("input").join("prompt_snapshot.json"),
-            prompt_snapshot,
-        )
-        .await?;
-        Self::write_json_atomic(
-            &run_dir.join("input").join("resolved_profile.json"),
-            resolved_profile,
-        )
-        .await?;
-        if let Some(persistent_snapshot) = persistent_snapshot {
-            Self::write_json_atomic(
-                &run_dir.join("input").join("persist_snapshot.json"),
-                &persistent_snapshot,
+        self.records
+            .write(&run_dir.join("manifest.json"), manifest)
+            .await?;
+        self.records
+            .write(
+                &run_dir.join("input").join("prompt_snapshot.json"),
+                prompt_snapshot,
             )
             .await?;
+        self.records
+            .write(
+                &run_dir.join("input").join("resolved_profile.json"),
+                resolved_profile,
+            )
+            .await?;
+        if let Some(persistent_snapshot) = persistent_snapshot {
+            self.records
+                .write(
+                    &run_dir.join("input").join("persist_snapshot.json"),
+                    &persistent_snapshot,
+                )
+                .await?;
         }
         Ok(())
     }
 
     async fn read_manifest(&self, run_id: &str) -> Result<WorkspaceManifest, DomainError> {
-        Self::read_json(&self.load_run_dir(run_id).await?.join("manifest.json")).await
+        self.records
+            .read(&self.load_run_dir(run_id).await?.join("manifest.json"))
+            .await
     }
 
     async fn open_filesystem(

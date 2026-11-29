@@ -23,11 +23,12 @@ impl AgentInvocationRepository for FileAgentRepository {
                 error
             ))
         })?;
-        Self::write_json_atomic(
-            &directory.join(format!("{}.json", invocation.id)),
-            invocation,
-        )
-        .await
+        self.records
+            .write(
+                &directory.join(format!("{}.json", invocation.id)),
+                invocation,
+            )
+            .await
     }
 
     async fn load_invocation(
@@ -42,7 +43,7 @@ impl AgentInvocationRepository for FileAgentRepository {
             .await?
             .join("invocations")
             .join(format!("{invocation_id}.json"));
-        Self::read_json(&path).await
+        self.records.read(&path).await
     }
 
     async fn try_load_invocation(
@@ -57,13 +58,19 @@ impl AgentInvocationRepository for FileAgentRepository {
             .await?
             .join("invocations")
             .join(format!("{invocation_id}.json"));
-        Self::try_read_json(&path).await
+        self.records.try_read(&path).await
     }
 
     async fn list_invocations(&self, run_id: &str) -> Result<Vec<AgentInvocation>, DomainError> {
         validate_segment(run_id, "run_id")?;
         let directory = self.load_run_dir(run_id).await?.join("invocations");
-        let mut invocations: Vec<AgentInvocation> = Self::read_json_records(&directory).await?;
+        let mut invocations: Vec<AgentInvocation> = self
+            .records
+            .read_all(&directory)
+            .await?
+            .into_iter()
+            .map(|(_, invocation)| invocation)
+            .collect();
         invocations.sort_by(|left, right| {
             left.created_at
                 .cmp(&right.created_at)
@@ -83,7 +90,9 @@ impl AgentInvocationRepository for FileAgentRepository {
                 error
             ))
         })?;
-        Self::write_json_atomic(&directory.join(format!("{}.json", task.id)), task).await
+        self.records
+            .write(&directory.join(format!("{}.json", task.id)), task)
+            .await
     }
 
     async fn load_task(&self, run_id: &str, task_id: &str) -> Result<AgentTaskRecord, DomainError> {
@@ -94,13 +103,19 @@ impl AgentInvocationRepository for FileAgentRepository {
             .await?
             .join("tasks")
             .join(format!("{task_id}.json"));
-        Self::read_json(&path).await
+        self.records.read(&path).await
     }
 
     async fn list_tasks(&self, run_id: &str) -> Result<Vec<AgentTaskRecord>, DomainError> {
         validate_segment(run_id, "run_id")?;
         let directory = self.load_run_dir(run_id).await?.join("tasks");
-        let mut tasks: Vec<AgentTaskRecord> = Self::read_json_records(&directory).await?;
+        let mut tasks: Vec<AgentTaskRecord> = self
+            .records
+            .read_all(&directory)
+            .await?
+            .into_iter()
+            .map(|(_, task)| task)
+            .collect();
         tasks.sort_by(|left, right| {
             left.created_at
                 .cmp(&right.created_at)
