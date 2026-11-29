@@ -20,7 +20,7 @@ use std::sync::Weak;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use tokio::fs::read_to_string;
+use tokio::fs::{read_dir, read_to_string};
 use tokio::sync::{Mutex, RwLock};
 
 use tt_adapter_storage_core::file_system::{read_json_file, write_json_file};
@@ -72,5 +72,29 @@ impl FileAgentRepository {
         serde_json::from_str(&contents).map(Some).map_err(|error| {
             DomainError::InvalidData(format!("Invalid JSON in {}: {}", path.display(), error))
         })
+    }
+
+    async fn read_json_records<T: DeserializeOwned>(
+        directory: &Path,
+    ) -> Result<Vec<T>, DomainError> {
+        let list_error =
+            |error| DomainError::file_io("list records", directory.display().to_string(), error);
+        let mut entries = match read_dir(directory).await {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(list_error(error)),
+        };
+        let mut records = Vec::new();
+        while let Some(entry) = entries.next_entry().await.map_err(list_error)? {
+            let path = entry.path();
+            // A save stages its file beside the records under another extension.
+            if path
+                .extension()
+                .is_some_and(|extension| extension == "json")
+            {
+                records.push(Self::read_json(&path).await?);
+            }
+        }
+        Ok(records)
     }
 }

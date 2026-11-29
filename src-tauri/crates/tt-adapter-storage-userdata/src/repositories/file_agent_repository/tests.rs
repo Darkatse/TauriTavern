@@ -1080,6 +1080,16 @@ async fn repository_round_trips_invocations() {
         .expect("try load invocation")
         .expect("invocation exists");
     assert_eq!(loaded_optional.profile_id, "default-writer");
+
+    let directory = temp
+        .path()
+        .join("chats/chat_test/runs/run_invocation/invocations");
+    fs::copy(
+        directory.join("inv_root.json"),
+        directory.join(".tauritavern-staged.tmp"),
+    )
+    .await
+    .expect("leave a staged copy");
     assert_eq!(repository.list_invocations(&run.id).await.unwrap().len(), 1);
 }
 
