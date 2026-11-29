@@ -56,7 +56,7 @@ function rebuildRunSavedBeforeTheStep() {
  * @param {number} [noteDepth] - Injects `entries` into the chat at this depth.
  * @param {number[]} [emptyNumbers] - Chat messages left empty, which are never sent.
  * @param {object} [macroContext] - The generation context, captured with `historyTrimStep` unless given.
- * @param {object[]} [entries] - The preset entries injected at `noteDepth`; left out, a one-token note.
+ * @param {object[]} [entries] - The preset entries injected at `noteDepth`, or at a depth of their own; left out, a one-token note.
  * @returns {Promise<{ history: number[], examples: string[], entriesSent: number }>} Chat message numbers sent, oldest first, example texts sent, and how many injected entries were sent.
  */
 async function assemble(chatLength, historyTrimStep, noteDepth, emptyNumbers = [], macroContext = captureWithStep(historyTrimStep), entries = NOTE) {
@@ -67,7 +67,7 @@ async function assemble(chatLength, historyTrimStep, noteDepth, emptyNumbers = [
     const order = ['main', 'dialogueExamples', 'chatHistory'];
     if (noteDepth !== undefined) {
         for (const entry of entries) {
-            settings.prompts.push({ ...entry, system_prompt: false, injection_position: 1, injection_depth: noteDepth, injection_order: 100 });
+            settings.prompts.push({ injection_depth: noteDepth, ...entry, system_prompt: false, injection_position: 1, injection_order: 100 });
             order.push(entry.identifier);
         }
     }
@@ -154,13 +154,26 @@ test.each([
         if (entriesSent === entries.length && natural[0] === length - depth) {
             oldestThatFits += 1;
         }
-        const { history } = await assemble(length, 20, depth, [], captureWithStep(20), entries);
+        const { history, entriesSent: entriesSentWithStep } = await assemble(length, 20, depth, [], captureWithStep(20), entries);
+        expect(entriesSentWithStep).toBe(entriesSent);
         expect(history.length).toBeGreaterThan(0);
         expect(history.at(-1)).toBe(length - 1);
         expect(history).toEqual(Array.from({ length: history.length }, (_, offset) => history[0] + offset));
         expect(history[0] % 20 === 0 || history[0] === natural[0]).toBe(true);
     }
     expect(oldestThatFits).toBeGreaterThan(0);
+});
+
+test('the step does not send a tool result without its call', async () => {
+    const [call, result] = TOOL_TURN;
+    const fits = (await assemble(230, 0)).history.length;
+    // The call sits among the messages the step cuts, its result among the newest ones.
+    for (let depth = fits - 22; depth <= fits - 2; depth += 1) {
+        for (const length of [230, 235, 239]) {
+            const { entriesSent } = await assemble(length, 20, depth, [], captureWithStep(20), [call, { ...result, injection_depth: 4 }]);
+            expect(entriesSent).toBe(2);
+        }
+    }
 });
 
 test('an empty newest message does not let the step empty the history', async () => {

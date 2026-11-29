@@ -1623,7 +1623,11 @@ function trimHistoryToStep(chatCompletion, included, step) {
     let freedTokens = 0;
     for (let index = included.length - 1; index >= 0; index -= 1) {
         const group = included[index];
-        if (group.position !== null && group.position >= boundary) {
+        // Injected prompts stay, as the budget has room for them: a tool result must not lose a call injected deeper.
+        if (group.position === null) {
+            continue;
+        }
+        if (group.position >= boundary) {
             break;
         }
         for (const message of group.messages) {
