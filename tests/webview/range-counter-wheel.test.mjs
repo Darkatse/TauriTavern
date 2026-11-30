@@ -45,6 +45,12 @@ test('wheel steps free-precision counters by 0.01 and keeps native stepping for 
     await expect.poll(() => free.value).toBe('0.5');
 
     await settle();
+    free.value = '1.1355';
+    wheel(free, -100);
+    // Stepping keeps the value's own precision instead of rounding it to the wheel step.
+    await expect.poll(() => free.value).toBe('1.1455');
+
+    await settle();
     const fixed = window.document.getElementById('fixed_counter');
     fixed.value = '1.2';
     wheel(fixed, -100);

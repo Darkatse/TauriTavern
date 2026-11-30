@@ -237,8 +237,11 @@ function handleInputWheel() {
     function stepFreeInput(input, deltaY) {
         const min = input.min === '' ? -Infinity : Number(input.min);
         const max = input.max === '' ? Infinity : Number(input.max);
-        const value = Math.min(max, Math.max(min, input.valueAsNumber + (deltaY < 0 ? freeStep : -freeStep)));
-        if (Number.isFinite(value)) input.value = String(Number(value.toFixed(3)));
+        // Trim the binary rounding artifacts of the addition (`1.13 + 0.01` → `1.1400000000000001`)
+        // without narrowing the value's own precision.
+        const next = Number((input.valueAsNumber + (deltaY < 0 ? freeStep : -freeStep)).toPrecision(12));
+        const value = Math.min(max, Math.max(min, next));
+        if (Number.isFinite(value)) input.value = String(value);
     }
 
     const updateValueThrottled = throttle(updateValue, minInterval);
