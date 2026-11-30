@@ -912,15 +912,24 @@ type TauriTavernToolDescriptionOverride = {
     properties?: Record<string, string>;
 };
 
+/** Request headers by name. `null` stands for the value saved under that name. */
+type TauriTavernMcpHeaderValues = Record<string, string | null>;
+
 type TauriTavernMcpServer = {
     id: string;
     displayName: string;
     endpoint: string;
-    headers: Record<string, string>;
+    headers: TauriTavernMcpHeaderValues;
     protocolVersion: TauriTavernMcpProtocolVersion;
     state: TauriTavernMcpServerState;
     toolPermissions: Record<string, Exclude<TauriTavernMcpToolPermission, 'off'>>;
     toolDescriptionOverrides: Record<string, TauriTavernToolDescriptionOverride>;
+};
+
+type TauriTavernMcpServerUpdate = {
+    server: TauriTavernMcpServer;
+    /** The endpoint, a header or the protocol version changed, which drops the tool catalog. */
+    connectionChanged: boolean;
 };
 
 type TauriTavernMcpTool = {
@@ -997,9 +1006,9 @@ type TauriTavernMcpApi = {
             registrationId: string;
             displayName: string;
             endpoint: string;
-            headers: Record<string, string>;
+            headers: TauriTavernMcpHeaderValues;
             protocolVersion: TauriTavernMcpProtocolVersion;
-        }) => Promise<TauriTavernMcpServer>;
+        }) => Promise<TauriTavernMcpServerUpdate>;
         setState: (input: { registrationId: string; state: TauriTavernMcpServerState }) => Promise<TauriTavernMcpServer>;
         remove: (input: string | { registrationId: string }) => Promise<void>;
         discover: (input: string | { registrationId: string }) => Promise<TauriTavernMcpDiscoveryResult>;

@@ -14,8 +14,8 @@ export type ToolDescriptionDialogInput = {
 export type McpManagerActions = {
     /** Opens the Add-server dialog; resolves the created server, or null when cancelled. */
     addServer: () => Promise<TauriTavernMcpServer | null>;
-    /** Opens the connection editor; resolves the updated server, or null when cancelled. */
-    editServer: (server: TauriTavernMcpServer) => Promise<TauriTavernMcpServer | null>;
+    /** Opens the connection editor; resolves the saved update, or null when cancelled. */
+    editServer: (server: TauriTavernMcpServer) => Promise<TauriTavernMcpServerUpdate | null>;
     setState: TauriTavernMcpApi['servers']['setState'];
     remove: TauriTavernMcpApi['servers']['remove'];
     discover: TauriTavernMcpApi['servers']['discover'];
@@ -100,14 +100,12 @@ export function McpManagerApp({ initial, initialError = '', actions, tr }: McpMa
 
     async function editServer(server: TauriTavernMcpServer): Promise<void> {
         await runServerAction(server.id, 'mutate', async () => {
-            const updated = await actions.editServer(server);
-            if (!updated) {
+            const update = await actions.editServer(server);
+            if (!update) {
                 return false;
             }
-            replaceServer(updated);
-            if (server.endpoint !== updated.endpoint
-                || server.protocolVersion !== updated.protocolVersion
-                || JSON.stringify(server.headers) !== JSON.stringify(updated.headers)) {
+            replaceServer(update.server);
+            if (update.connectionChanged) {
                 setDiscoveries(current => {
                     const next = { ...current };
                     delete next[server.id];

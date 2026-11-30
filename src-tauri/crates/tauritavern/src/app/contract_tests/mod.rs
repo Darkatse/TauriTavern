@@ -250,6 +250,7 @@ fn agent_runtime_fixture_with_shell(
     let mcp_service = Arc::new(McpService::new(
         Arc::new(FileMcpServerRepository::new(root.join("_tauritavern/mcp"))),
         mcp_gateway.clone(),
+        false,
     ));
     let extension_tools =
         Arc::new(crate::infrastructure::agent_extension_tools::AgentExtensionTools::default());

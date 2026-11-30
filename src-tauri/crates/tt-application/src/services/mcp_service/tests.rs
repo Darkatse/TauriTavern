@@ -224,6 +224,7 @@ async fn registration_discovery_keeps_authority_off_by_default_and_reports_stale
     let service = McpService::new(
         Arc::new(MemoryRepository::default()),
         Arc::new(FixedGateway::default()),
+        false,
     );
     let created = service
         .create_server(
@@ -262,7 +263,7 @@ async fn registration_discovery_keeps_authority_off_by_default_and_reports_stale
 async fn connection_update_invalidates_catalog_and_uses_new_headers_and_protocol() {
     let repository = Arc::new(MemoryRepository::default());
     let gateway = Arc::new(FixedGateway::default());
-    let service = McpService::new(repository.clone(), gateway.clone());
+    let service = McpService::new(repository.clone(), gateway.clone(), false);
     let created = service
         .create_server(
             "Fixture".to_string(),
@@ -278,16 +279,30 @@ async fn connection_update_invalidates_catalog_and_uses_new_headers_and_protocol
         .unwrap();
     service.discover_tools(&created.id).await.unwrap();
 
+    let renamed = service
+        .update_server(
+            &created.id,
+            "Renamed".to_string(),
+            created.endpoint.clone(),
+            BTreeMap::from([("x-api-key".to_string(), Some("old".to_string()))]),
+            created.protocol_version,
+        )
+        .await
+        .unwrap();
+    assert!(!renamed.connection_changed);
+
     let updated = service
         .update_server(
             &created.id,
             "Updated".to_string(),
             "https://user:pass@example.com/mcp?tenant=updated".to_string(),
-            BTreeMap::from([("authorization".to_string(), "Bearer new".to_string())]),
+            BTreeMap::from([("authorization".to_string(), Some("Bearer new".to_string()))]),
             McpProtocolVersionPreference::V2025_06_18,
         )
         .await
         .unwrap();
+    assert!(updated.connection_changed);
+    let updated = updated.server;
     assert_eq!(updated.display_name, "Updated");
     assert_eq!(
         updated.endpoint,
@@ -313,10 +328,105 @@ async fn connection_update_invalidates_catalog_and_uses_new_headers_and_protocol
 }
 
 #[tokio::test]
+async fn header_values_are_returned_only_when_keys_exposure_is_allowed() {
+    let repository = Arc::new(MemoryRepository::default());
+    let created = McpService::new(repository.clone(), Arc::new(FixedGateway::default()), false)
+        .create_server(
+            "Fixture".to_string(),
+            "http://127.0.0.1:3333/mcp".to_string(),
+            BTreeMap::from([("x-api-key".to_string(), "secret".to_string())]),
+            McpProtocolVersionPreference::Auto,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        created.headers,
+        BTreeMap::from([("x-api-key".to_string(), None)])
+    );
+
+    let exposing = McpService::new(repository, Arc::new(FixedGateway::default()), true);
+    let listed = exposing.list_servers().await.unwrap();
+    assert_eq!(
+        listed.servers[0].headers,
+        BTreeMap::from([("x-api-key".to_string(), Some("secret".to_string()))])
+    );
+}
+
+#[tokio::test]
+async fn a_header_without_a_value_keeps_the_saved_one_on_the_same_origin() {
+    let gateway = Arc::new(FixedGateway::default());
+    let service = McpService::new(
+        Arc::new(MemoryRepository::default()),
+        gateway.clone(),
+        false,
+    );
+    let created = service
+        .create_server(
+            "Fixture".to_string(),
+            "http://127.0.0.1:3333/mcp".to_string(),
+            BTreeMap::from([("x-api-key".to_string(), "secret".to_string())]),
+            McpProtocolVersionPreference::Auto,
+        )
+        .await
+        .unwrap();
+    service
+        .set_server_state(&created.id, McpServerState::Active)
+        .await
+        .unwrap();
+
+    let mut headers = created.headers.clone();
+    headers.insert("x-trace".to_string(), Some("on".to_string()));
+    service
+        .update_server(
+            &created.id,
+            created.display_name.clone(),
+            "http://127.0.0.1:3333/moved".to_string(),
+            headers,
+            created.protocol_version,
+        )
+        .await
+        .unwrap();
+    service.discover_tools(&created.id).await.unwrap();
+    assert_eq!(
+        gateway.request_headers.lock().unwrap().last(),
+        Some(&BTreeMap::from([
+            ("x-api-key".to_string(), "secret".to_string()),
+            ("x-trace".to_string(), "on".to_string()),
+        ]))
+    );
+
+    for (endpoint, name, code) in [
+        (
+            "http://127.0.0.1:4444/moved",
+            "x-api-key",
+            "mcp.header_value_origin_changed",
+        ),
+        (
+            "http://127.0.0.1:3333/moved",
+            "authorization",
+            "mcp.header_value_not_saved",
+        ),
+    ] {
+        let error = service
+            .update_server(
+                &created.id,
+                created.display_name.clone(),
+                endpoint.to_string(),
+                BTreeMap::from([(name.to_string(), None)]),
+                created.protocol_version,
+            )
+            .await
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains(code), "{error}");
+    }
+}
+
+#[tokio::test]
 async fn refresh_keeps_live_catalog_usable_when_persistence_fails() {
     let repository = Arc::new(MemoryRepository::default());
     let gateway = Arc::new(FixedGateway::default());
-    let service = McpService::new(repository.clone(), gateway.clone());
+    let service = McpService::new(repository.clone(), gateway.clone(), false);
     let created = service
         .create_server(
             "Fixture".to_string(),
@@ -372,7 +482,7 @@ async fn refresh_keeps_live_catalog_usable_when_persistence_fails() {
 async fn paused_registration_cannot_reuse_a_cached_catalog() {
     let repository = Arc::new(MemoryRepository::default());
     let gateway = Arc::new(FixedGateway::default());
-    let service = McpService::new(repository.clone(), gateway.clone());
+    let service = McpService::new(repository.clone(), gateway.clone(), false);
     let created = service
         .create_server(
             "Fixture".to_string(),
@@ -400,7 +510,7 @@ async fn paused_registration_cannot_reuse_a_cached_catalog() {
 async fn explicit_test_call_preserves_json_and_ignores_saved_permission() {
     let repository = Arc::new(MemoryRepository::default());
     let gateway = Arc::new(FixedGateway::default());
-    let service = McpService::new(repository, gateway.clone());
+    let service = McpService::new(repository, gateway.clone(), false);
     let created = service
         .create_server(
             "Fixture".to_string(),
@@ -464,7 +574,7 @@ async fn explicit_test_call_preserves_json_and_ignores_saved_permission() {
 async fn cancelled_prepared_call_is_not_sent() {
     let repository = Arc::new(MemoryRepository::default());
     let gateway = Arc::new(FixedGateway::default());
-    let service = McpService::new(repository, gateway.clone());
+    let service = McpService::new(repository, gateway.clone(), false);
     let created = service
         .create_server(
             "Fixture".to_string(),
@@ -499,7 +609,7 @@ async fn cancelled_prepared_call_is_not_sent() {
 async fn registration_description_override_is_shared_without_mutating_the_catalog() {
     let repository = Arc::new(MemoryRepository::default());
     let gateway = Arc::new(FixedGateway::default());
-    let service = McpService::new(repository, gateway);
+    let service = McpService::new(repository, gateway, false);
     let created = service
         .create_server(
             "My Server".to_string(),
@@ -561,7 +671,7 @@ async fn registration_description_override_is_shared_without_mutating_the_catalo
 async fn model_catalog_skips_cache_when_no_tool_is_permitted() {
     let repository = Arc::new(MemoryRepository::default());
     let gateway = Arc::new(FixedGateway::default());
-    let service = McpService::new(repository.clone(), gateway.clone());
+    let service = McpService::new(repository.clone(), gateway.clone(), false);
     let created = service
         .create_server(
             "No permissions".to_string(),
@@ -588,7 +698,7 @@ async fn model_catalog_skips_cache_when_no_tool_is_permitted() {
 async fn model_catalog_is_cached_only_and_localizes_registration_failures() {
     let repository = Arc::new(MemoryRepository::default());
     let gateway = Arc::new(FixedGateway::default());
-    let service = McpService::new(repository.clone(), gateway.clone());
+    let service = McpService::new(repository.clone(), gateway.clone(), false);
 
     let healthy = service
         .create_server(
@@ -731,7 +841,7 @@ async fn model_catalog_is_cached_only_and_localizes_registration_failures() {
 async fn legacy_call_uses_shared_permission_gate_and_preserves_raw_json() {
     let repository = Arc::new(MemoryRepository::default());
     let gateway = Arc::new(FixedGateway::default());
-    let service = McpService::new(repository.clone(), gateway.clone());
+    let service = McpService::new(repository.clone(), gateway.clone(), false);
     let created = service
         .create_server(
             "Fixture".to_string(),
@@ -807,7 +917,7 @@ async fn legacy_call_uses_shared_permission_gate_and_preserves_raw_json() {
 async fn legacy_call_rejects_invalid_arguments_before_the_gateway() {
     let repository = Arc::new(MemoryRepository::default());
     let gateway = Arc::new(FixedGateway::default());
-    let service = McpService::new(repository, gateway.clone());
+    let service = McpService::new(repository, gateway.clone(), false);
     let created = service
         .create_server(
             "Fixture".to_string(),
@@ -870,7 +980,7 @@ async fn model_catalog_reports_registration_storage_issues() {
             file_name: format!("{registration_id}.json"),
             message: "invalid registration JSON".to_string(),
         });
-    let service = McpService::new(repository, Arc::new(FixedGateway::default()));
+    let service = McpService::new(repository, Arc::new(FixedGateway::default()), false);
     let tool_id = ToolId::parse(format!("mcp/{registration_id}:search")).unwrap();
 
     let listed = service.list_permitted_model_tools_cached().await.unwrap();

@@ -141,6 +141,7 @@ pub(super) async fn build(
     let mcp_service = Arc::new(McpService::new(
         repositories.mcp_server_repository.clone(),
         mcp_gateway,
+        tauritavern_settings.allow_keys_exposure,
     ));
     let generation_runtime = Arc::new(GenerationRuntime::new(
         environment.generation_background_runtime.clone(),

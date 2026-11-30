@@ -7,7 +7,10 @@ use tokio::sync::Mutex;
 use url::Url;
 
 use crate::{
-    dto::mcp_dto::{ListMcpServersResultDto, McpServerDto, McpStorageIssueDto},
+    dto::mcp_dto::{
+        ListMcpServersResultDto, McpHeaderValuesDto, McpServerDto, McpStorageIssueDto,
+        UpdateMcpServerResultDto,
+    },
     errors::ApplicationError,
 };
 use tt_domain::models::mcp::{
@@ -38,23 +41,33 @@ pub struct McpService {
     mutation_lock: Mutex<()>,
     catalog_snapshots: RwLock<HashMap<McpRegistrationId, Arc<CatalogSnapshot>>>,
     calls: CallRegistry,
+    allow_keys_exposure: bool,
 }
 
 impl McpService {
-    pub fn new(repository: Arc<dyn McpServerRepository>, gateway: Arc<dyn McpGateway>) -> Self {
+    pub fn new(
+        repository: Arc<dyn McpServerRepository>,
+        gateway: Arc<dyn McpGateway>,
+        allow_keys_exposure: bool,
+    ) -> Self {
         Self {
             repository,
             gateway,
             mutation_lock: Mutex::new(()),
             catalog_snapshots: RwLock::new(HashMap::new()),
             calls: CallRegistry::default(),
+            allow_keys_exposure,
         }
     }
 
     pub async fn list_servers(&self) -> Result<ListMcpServersResultDto, ApplicationError> {
         let scan = self.repository.scan().await?;
         Ok(ListMcpServersResultDto {
-            servers: scan.registrations.iter().map(server_dto).collect(),
+            servers: scan
+                .registrations
+                .iter()
+                .map(|registration| self.server_dto(registration))
+                .collect(),
             storage_issues: scan
                 .issues
                 .into_iter()
@@ -78,7 +91,7 @@ impl McpService {
             McpServerRegistration::new_paused(display_name, endpoint, headers, protocol_version)?;
         let _guard = self.mutation_lock.lock().await;
         self.repository.save(&registration).await?;
-        Ok(server_dto(&registration))
+        Ok(self.server_dto(&registration))
     }
 
     pub async fn update_server(
@@ -86,14 +99,16 @@ impl McpService {
         registration_id: &str,
         display_name: String,
         endpoint: String,
-        headers: BTreeMap<String, String>,
+        headers: McpHeaderValuesDto,
         protocol_version: McpProtocolVersionPreference,
-    ) -> Result<McpServerDto, ApplicationError> {
+    ) -> Result<UpdateMcpServerResultDto, ApplicationError> {
         let id = McpRegistrationId::parse(registration_id)?;
         let endpoint = McpEndpoint::parse(endpoint)?;
         let _guard = self.mutation_lock.lock().await;
         let mut registration = self.require_registration(&id).await?;
-        if registration.update(display_name, endpoint, headers, protocol_version)? {
+        let connection_changed =
+            registration.update(display_name, endpoint, headers, protocol_version)?;
+        if connection_changed {
             self.repository.remove_catalog_snapshot(&id).await?;
             self.catalog_snapshots
                 .write()
@@ -101,7 +116,10 @@ impl McpService {
                 .remove(&id);
         }
         self.repository.save(&registration).await?;
-        Ok(server_dto(&registration))
+        Ok(UpdateMcpServerResultDto {
+            server: self.server_dto(&registration),
+            connection_changed,
+        })
     }
 
     pub async fn set_server_state(
@@ -114,7 +132,7 @@ impl McpService {
         let mut registration = self.require_registration(&id).await?;
         registration.set_state(state);
         self.repository.save(&registration).await?;
-        Ok(server_dto(&registration))
+        Ok(self.server_dto(&registration))
     }
 
     pub async fn set_tool_permission(
@@ -128,7 +146,7 @@ impl McpService {
         let mut registration = self.require_registration(&id).await?;
         registration.set_tool_permission(native_name, permission)?;
         self.repository.save(&registration).await?;
-        Ok(server_dto(&registration))
+        Ok(self.server_dto(&registration))
     }
 
     pub async fn set_tool_description_override(
@@ -142,7 +160,7 @@ impl McpService {
         let mut registration = self.require_registration(&id).await?;
         registration.set_tool_description_override(native_name, override_)?;
         self.repository.save(&registration).await?;
-        Ok(server_dto(&registration))
+        Ok(self.server_dto(&registration))
     }
 
     pub async fn remove_server(&self, registration_id: &str) -> Result<(), ApplicationError> {
@@ -182,17 +200,25 @@ impl McpService {
             .await?
             .ok_or_else(|| ApplicationError::NotFound(format!("MCP registration not found: {id}")))
     }
-}
 
-fn server_dto(registration: &McpServerRegistration) -> McpServerDto {
-    McpServerDto {
-        id: registration.id().to_string(),
-        display_name: registration.display_name().to_string(),
-        endpoint: registration.endpoint().as_str().to_string(),
-        headers: registration.request_headers().as_map().clone(),
-        protocol_version: registration.protocol_version(),
-        state: registration.state(),
-        tool_permissions: registration.tool_permissions().clone(),
-        tool_description_overrides: registration.tool_description_overrides().clone(),
+    /// Header values leave the host under the rule that governs API keys.
+    fn server_dto(&self, registration: &McpServerRegistration) -> McpServerDto {
+        McpServerDto {
+            id: registration.id().to_string(),
+            display_name: registration.display_name().to_string(),
+            endpoint: registration.endpoint().as_str().to_string(),
+            headers: registration
+                .request_headers()
+                .iter()
+                .map(|(name, value)| {
+                    let value = self.allow_keys_exposure.then(|| value.to_string());
+                    (name.to_string(), value)
+                })
+                .collect(),
+            protocol_version: registration.protocol_version(),
+            state: registration.state(),
+            tool_permissions: registration.tool_permissions().clone(),
+            tool_description_overrides: registration.tool_description_overrides().clone(),
+        }
     }
 }

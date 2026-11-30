@@ -102,6 +102,10 @@ impl McpEndpoint {
     pub fn url(&self) -> Url {
         Url::parse(&self.0).expect("McpEndpoint holds a parsed URL")
     }
+
+    fn origin(&self) -> url::Origin {
+        self.url().origin()
+    }
 }
 
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -271,15 +275,26 @@ impl McpServerRegistration {
         self.tool_description_overrides.get(native_name)
     }
 
+    /// A header without a value keeps the one saved under its name.
     pub fn update(
         &mut self,
         display_name: impl Into<String>,
         endpoint: McpEndpoint,
-        request_headers: BTreeMap<String, String>,
+        request_headers: BTreeMap<String, Option<String>>,
         protocol_version: McpProtocolVersionPreference,
     ) -> Result<bool, DomainError> {
         let display_name = validate_display_name(display_name.into())?;
-        let request_headers = McpRequestHeaders::from(request_headers);
+        let request_headers = request_headers
+            .into_iter()
+            .map(|(name, value)| {
+                let value = match value {
+                    Some(value) => value,
+                    None => self.kept_header_value(&name, &endpoint)?,
+                };
+                Ok((name, value))
+            })
+            .collect::<Result<BTreeMap<_, _>, DomainError>>()
+            .map(McpRequestHeaders::from)?;
         let connection_changed = self.endpoint != endpoint
             || self.request_headers != request_headers
             || self.protocol_version != protocol_version;
@@ -288,6 +303,20 @@ impl McpServerRegistration {
         self.request_headers = request_headers;
         self.protocol_version = protocol_version;
         Ok(connection_changed)
+    }
+
+    /// A saved header value stays with the origin it was saved for.
+    fn kept_header_value(&self, name: &str, endpoint: &McpEndpoint) -> Result<String, DomainError> {
+        if self.endpoint.origin() != endpoint.origin() {
+            return Err(DomainError::InvalidData(format!(
+                "mcp.header_value_origin_changed: header `{name}` was saved for another origin; enter its value for the new endpoint or remove the header"
+            )));
+        }
+        self.request_headers.0.get(name).cloned().ok_or_else(|| {
+            DomainError::InvalidData(format!(
+                "mcp.header_value_not_saved: header `{name}` has no saved value to keep"
+            ))
+        })
     }
 
     pub fn set_state(&mut self, state: McpServerState) {
