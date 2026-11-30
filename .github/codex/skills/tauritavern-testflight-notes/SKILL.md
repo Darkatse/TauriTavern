@@ -13,9 +13,10 @@ description: Inspect a prepared TauriTavern release range and draft concise publ
 6. Include only behavior that a public tester can reach with the default `ios_external_beta` capabilities. Omit changes that apply only to disabled capabilities, other platforms, internal builds, CI, packaging, release automation, tests, docs, or refactors.
 7. Keep shared fixes only when the diff establishes a practical effect on a reachable iOS workflow. When visibility or user impact is uncertain, omit the item.
 8. Describe what changed and what is useful to test. Merge related commits, avoid copying commit titles or bodies, and prefer user-facing labels over implementation names.
-9. Do not mention hidden features, policy filtering, internal implementation, review strategy, or unavailable behavior. Do not make performance, severity, compatibility, or causality claims that the diff does not support.
-10. Keep the language composed and even-handed (中正平和), but use a warm, lightly playful voice that fits a collaborative writing room. One gentle aside, writing-related turn of phrase, or understated joke is welcome when it feels natural; never let it replace a concrete change or testing request.
-11. Apply `$tauritavern-release-humanizer` as the final editing pass.
+9. When a change adds or tightens an approval, a confirmation, or a limit on what can be read or reached, describe only the behavior users see now: what is asked, when, and what is unaffected. Leave out what was possible before the change and the reason for the change.
+10. Do not mention hidden features, policy filtering, internal implementation, review strategy, or unavailable behavior. Do not make performance, severity, compatibility, or causality claims that the diff does not support.
+11. Keep the language composed and even-handed (中正平和), but use a warm, lightly playful voice that fits a collaborative writing room. One gentle aside, writing-related turn of phrase, or understated joke is welcome when it feels natural; never let it replace a concrete change or testing request.
+12. Apply `$tauritavern-release-humanizer` as the final editing pass.
 
 Return English plain text only, with one short introductory sentence or up to six compact `- ` bullets. Do not add a heading, code fence, preface, conclusion, build metadata, comparison link, or commentary about the process. Keep the complete output within 4000 characters.
 
