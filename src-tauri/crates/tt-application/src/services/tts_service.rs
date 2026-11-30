@@ -43,6 +43,7 @@ impl TtsService {
         match normalize_path(path).as_str() {
             "openai/custom/generate-voice" => compatible_endpoint(body).ok(),
             "google/generate-native-tts" => gemini_reverse_proxy(body).and_then(Result::ok),
+            "volcengine/generate-voice" => volcengine_user_endpoint(body).and_then(Result::ok),
             _ => None,
         }
     }
@@ -318,14 +319,17 @@ impl TtsService {
                 let Some(voice_speaker) = optional_string(&body, "voice_speaker") else {
                     return Ok(text_response(400, "Volcengine voice speaker is required").into());
                 };
+                let (provider_endpoint, user_configured_endpoint) =
+                    match volcengine_user_endpoint(&body) {
+                        Some(Ok(endpoint)) => (endpoint.into(), true),
+                        Some(Err(response)) => return Ok(response.into()),
+                        None => (VOLCENGINE_TTS_ENDPOINT.to_string(), false),
+                    };
                 TtsRequest::Volcengine(VolcengineTtsRequest {
                     app_id,
                     access_key,
-                    provider_endpoint: string_or_default(
-                        &body,
-                        "provider_endpoint",
-                        VOLCENGINE_TTS_ENDPOINT,
-                    ),
+                    provider_endpoint,
+                    user_configured_endpoint,
                     resource_id,
                     text,
                     voice_speaker,
@@ -612,12 +616,25 @@ fn finite_f64_or_default(body: &Value, key: &str, default: f64) -> Option<f64> {
     number.is_finite().then_some(number)
 }
 
+fn provider_endpoint(body: &Value) -> Option<Result<Url, TtsRouteResponse>> {
+    let endpoint = optional_string(body, "provider_endpoint")?;
+    Some(
+        Url::parse(&endpoint)
+            .map_err(|error| text_response(400, format!("Invalid provider endpoint: {error}"))),
+    )
+}
+
 fn compatible_endpoint(body: &Value) -> Result<Url, TtsRouteResponse> {
-    let Some(endpoint) = optional_string(body, "provider_endpoint") else {
-        return Err(text_response(400, "Provider endpoint is required"));
-    };
-    Url::parse(&endpoint)
-        .map_err(|error| text_response(400, format!("Invalid provider endpoint: {error}")))
+    provider_endpoint(body)
+        .unwrap_or_else(|| Err(text_response(400, "Provider endpoint is required")))
+}
+
+/// `None` is the built-in endpoint: the page named it, or named none.
+fn volcengine_user_endpoint(body: &Value) -> Option<Result<Url, TtsRouteResponse>> {
+    match provider_endpoint(body)? {
+        Ok(endpoint) if endpoint.as_str() == VOLCENGINE_TTS_ENDPOINT => None,
+        endpoint => Some(endpoint),
+    }
 }
 
 /// Shares the reverse proxy of Google AI Studio chat, and its normalization.
@@ -658,7 +675,7 @@ fn minimax_pitch(body: &Value) -> Option<i64> {
 mod tests {
     use serde_json::json;
 
-    use super::minimax_pitch;
+    use super::{VOLCENGINE_TTS_ENDPOINT, minimax_pitch, volcengine_user_endpoint};
 
     #[test]
     fn minimax_pitch_accepts_integers_without_policy_range() {
@@ -666,5 +683,22 @@ mod tests {
         assert_eq!(minimax_pitch(&json!({ "pitch": "-12" })), Some(-12));
         assert_eq!(minimax_pitch(&json!({ "pitch": 13 })), Some(13));
         assert_eq!(minimax_pitch(&json!({ "pitch": 0.5 })), None);
+    }
+
+    #[test]
+    fn volcengine_endpoint_is_built_in_unless_the_page_names_another_address() {
+        let user_endpoint = |endpoint: &str| {
+            volcengine_user_endpoint(&json!({ "provider_endpoint": endpoint })).map(|endpoint| {
+                endpoint
+                    .map(String::from)
+                    .map_err(|response| response.status)
+            })
+        };
+        let other_path = "https://openspeech.bytedance.com/api/v3/tts/bidirection";
+
+        assert_eq!(user_endpoint(""), None);
+        assert_eq!(user_endpoint(VOLCENGINE_TTS_ENDPOINT), None);
+        assert_eq!(user_endpoint(other_path), Some(Ok(other_path.to_string())));
+        assert_eq!(user_endpoint("not a url"), Some(Err(400)));
     }
 }

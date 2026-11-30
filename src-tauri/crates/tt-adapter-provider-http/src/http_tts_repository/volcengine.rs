@@ -21,6 +21,7 @@ pub(super) async fn generate(
         text,
         voice_speaker,
         speed,
+        ..
     } = request;
     let payload = json!({
         "req_params": {
