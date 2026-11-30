@@ -10,9 +10,12 @@ use std::sync::Arc;
 use crate::infrastructure::bundled_resources::BundledResourceStore;
 use crate::infrastructure::paths::RuntimePaths;
 use tauri::Manager;
-use tt_adapter_media::{FilesystemHostResourceStore, FilesystemUserMediaStore};
+use tt_adapter_media::{
+    FilesystemHostResourceStore, FilesystemUserFileStore, FilesystemUserMediaStore,
+};
 use tt_application::services::bundled_template_service::BundledTemplateService;
 use tt_application::services::host_resource_service::HostResourceService;
+use tt_application::services::user_file_service::UserFileService;
 use tt_application::services::user_media_service::UserMediaService;
 use tt_domain::models::settings::TauriTavernSettings;
 
@@ -44,12 +47,14 @@ pub(super) fn install_runtime_resources(
         tt_adapter_media::window_backdrop::WindowBackdropRenderer::new(host_resource_store),
     ));
 
-    // User media is a separate command-facing service, but it shares the same
-    // runtime data root and should be published with the rest of resource state.
     let user_media_store = Arc::new(FilesystemUserMediaStore::from_data_root(
         &runtime_paths.data_root,
     ));
     app.manage(Arc::new(UserMediaService::new(user_media_store)));
+    let user_file_store = Arc::new(FilesystemUserFileStore::from_data_root(
+        &runtime_paths.data_root,
+    ));
+    app.manage(Arc::new(UserFileService::new(user_file_store)));
 
     host_resource_service
 }
