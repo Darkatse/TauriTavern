@@ -6,7 +6,7 @@ use tokio::fs;
 
 use tt_adapter_http::HttpClientPool;
 use tt_domain::errors::DomainError;
-use tt_domain::models::extension::ExtensionType;
+use tt_domain::models::extension::{ExtensionType, GitRemote};
 use tt_ports::repositories::extension_repository::ExtensionRepository;
 
 use super::FileExtensionRepository;
@@ -61,6 +61,10 @@ fn test_http_clients() -> Arc<HttpClientPool> {
     Arc::new(HttpClientPool::new(TEST_USER_AGENT))
 }
 
+fn remote(url: &str) -> GitRemote {
+    GitRemote::parse(url).expect("valid Git remote")
+}
+
 #[tokio::test]
 async fn embedded_install_version_and_update_round_trip_over_smart_http() {
     let temp = tempfile::tempdir().expect("create temp dir");
@@ -77,7 +81,7 @@ async fn embedded_install_version_and_update_round_trip_over_smart_http() {
     );
 
     let installed = repository
-        .install_extension(&remote_url, false, None)
+        .install_extension(&remote(&remote_url), false, None)
         .await
         .expect("install embedded extension");
     assert_eq!(installed.folder_name, "repo");
@@ -106,7 +110,7 @@ async fn embedded_install_version_and_update_round_trip_over_smart_http() {
     assert_eq!(discovered.extension_type, ExtensionType::Local);
     server.write_annotated_tag("main");
     let explicit = repository
-        .install_extension(&remote_url, true, Some("main".to_string()))
+        .install_extension(&remote(&remote_url), true, Some("main".to_string()))
         .await
         .expect("install explicit embedded branch");
     assert_eq!(explicit.version, "1.0.0");
@@ -250,7 +254,7 @@ async fn embedded_annotated_tag_install_and_moving_tag_update() {
     );
 
     repository
-        .install_extension(&remote_url, false, Some("v1".to_string()))
+        .install_extension(&remote(&remote_url), false, Some("v1".to_string()))
         .await
         .expect("install annotated tag");
     let version = repository
@@ -313,7 +317,7 @@ async fn branch_list_and_switch_use_remote_heads_without_full_fetch() {
     );
 
     repository
-        .install_extension(&remote_url, false, None)
+        .install_extension(&remote(&remote_url), false, None)
         .await
         .expect("install default branch");
     let extension_path = user_extensions_dir.join("repo");
@@ -640,7 +644,7 @@ async fn embedded_repository_with_external_worktree_fails_fast() {
         test_http_clients(),
     );
     repository
-        .install_extension(&server.remote_url(), false, None)
+        .install_extension(&remote(&server.remote_url()), false, None)
         .await
         .expect("install embedded extension");
 

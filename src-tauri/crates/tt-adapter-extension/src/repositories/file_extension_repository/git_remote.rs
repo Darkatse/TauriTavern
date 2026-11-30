@@ -7,7 +7,6 @@ use gix::protocol::handshake::Ref as RemoteRef;
 use gix::remote::{self, Direction};
 use gix_transport::client::blocking_io::http::Transport as HttpTransport;
 use gix_transport::{Protocol, Service};
-use url::Url;
 
 use tt_domain::errors::DomainError;
 
@@ -15,60 +14,10 @@ use super::git_http::{GitHttp, carried_upstream_failure};
 
 const PROTOCOL_AGENT: &str = "TauriTavern";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct GitRemoteSpec {
-    pub(super) url: String,
-    pub(super) repo_name: String,
-}
-
 #[derive(Debug, Clone)]
 pub(super) struct FetchedRef {
     pub(super) commit: gix::ObjectId,
     pub(super) remote_ref: RemoteRef,
-}
-
-pub(super) fn parse_remote_url(value: &str) -> Result<GitRemoteSpec, DomainError> {
-    let url = Url::parse(value.trim())
-        .map_err(|error| DomainError::InvalidData(format!("Invalid Git remote URL: {error}")))?;
-
-    if !matches!(url.scheme(), "http" | "https") {
-        return Err(DomainError::InvalidData(
-            "Only HTTP and HTTPS Git remotes are supported".to_string(),
-        ));
-    }
-    if url.host_str().is_none() {
-        return Err(DomainError::InvalidData(
-            "Git remote URL is missing a host".to_string(),
-        ));
-    }
-    if !url.username().is_empty() || url.password().is_some() {
-        return Err(DomainError::InvalidData(
-            "Authenticated Git remote URLs are not supported".to_string(),
-        ));
-    }
-    if url.query().is_some() || url.fragment().is_some() {
-        return Err(DomainError::InvalidData(
-            "Git remote URL must not contain a query or fragment".to_string(),
-        ));
-    }
-
-    let repo_segment = url
-        .path_segments()
-        .and_then(|mut segments| segments.rfind(|segment| !segment.is_empty()))
-        .ok_or_else(|| {
-            DomainError::InvalidData("Git remote URL must include a repository path".to_string())
-        })?;
-    let repo_name = repo_segment.strip_suffix(".git").unwrap_or(repo_segment);
-    if repo_name.is_empty() {
-        return Err(DomainError::InvalidData(
-            "Git remote URL is missing a repository name".to_string(),
-        ));
-    }
-
-    Ok(GitRemoteSpec {
-        url: url.to_string(),
-        repo_name: repo_name.to_string(),
-    })
 }
 
 pub(super) fn normalize_requested_reference(reference: Option<String>) -> Option<String> {
@@ -303,26 +252,6 @@ mod tests {
     use gix::protocol::handshake::Ref as RemoteRef;
 
     use super::*;
-
-    #[test]
-    fn parses_anonymous_http_remote_without_provider_restrictions() {
-        let spec =
-            parse_remote_url("https://git.example.test:8443/group/repo.git").expect("parse remote");
-        assert_eq!(spec.url, "https://git.example.test:8443/group/repo.git");
-        assert_eq!(spec.repo_name, "repo");
-    }
-
-    #[test]
-    fn rejects_remote_identity_modifiers() {
-        for url in [
-            "ssh://example.test/repo.git",
-            "https://user@example.test/repo.git",
-            "https://example.test/repo.git?ref=main",
-            "https://example.test/repo.git#main",
-        ] {
-            assert!(parse_remote_url(url).is_err(), "{url} must be rejected");
-        }
-    }
 
     #[test]
     fn validates_exact_branch_and_tag_names() {

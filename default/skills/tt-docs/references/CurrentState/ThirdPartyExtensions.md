@@ -50,7 +50,7 @@
 
 第三方扩展管理已使用 Rust 原生 gitoxide 纵切面：
 
-- 新安装只接受匿名 `http(s)` Git remote；不限制 GitHub、GitLab、Gitee，也不接受 provider Web tree URL、query/fragment、URL userinfo、SSH 或 credential helper。
+- 新安装只接受匿名 `http(s)` Git remote；不限制 GitHub、GitLab、Gitee，也不接受 provider Web tree URL、query/fragment、URL userinfo、SSH 或 credential helper。remote 的来源按[导入来源](UserEndpointAccess.md#导入来源)授权，授权在取得本地变更门禁之前完成。
 - 未指定 ref 时使用 remote 的 born symbolic `HEAD`；显式 ref 按 branch-first、tag-second 解析。任意 revision expression/OID 不属于当前输入契约。
 - 新安装直接生成标准 non-bare embedded `.git/`，不再生成 `_tauritavern/extension-sources` JSON。branch 使用 symbolic HEAD + upstream；tag 使用 detached peeled HEAD + exact tag refspec。
 - version 只做 Git ref advertisement并比较 peeled remote OID 与 deployed HEAD，不 fetch、不写本地、不调用 provider REST API。

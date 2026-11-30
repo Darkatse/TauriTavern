@@ -3,6 +3,7 @@ use async_trait::async_trait;
 use tt_domain::errors::DomainError;
 use tt_domain::models::extension::{
     Extension, ExtensionBranch, ExtensionInstallResult, ExtensionUpdateResult, ExtensionVersion,
+    GitRemote,
 };
 
 #[async_trait]
@@ -10,10 +11,9 @@ pub trait ExtensionRepository: Send + Sync {
     /// Discover all available extensions
     async fn discover_extensions(&self) -> Result<Vec<Extension>, DomainError>;
 
-    /// Install an extension from a URL
     async fn install_extension(
         &self,
-        url: &str,
+        remote: &GitRemote,
         global: bool,
         branch: Option<String>,
     ) -> Result<ExtensionInstallResult, DomainError>;

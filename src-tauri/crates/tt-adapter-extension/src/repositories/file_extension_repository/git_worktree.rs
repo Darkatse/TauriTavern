@@ -11,8 +11,9 @@ use gix::refs::Target;
 use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit};
 
 use tt_domain::errors::DomainError;
+use tt_domain::models::extension::GitRemote;
 
-use super::git_remote::{branch_ref, parse_remote_url, tag_ref};
+use super::git_remote::{branch_ref, tag_ref};
 
 const ORIGIN: &str = "origin";
 const MANIFEST_PATH: &str = "manifest.json";
@@ -658,7 +659,7 @@ fn remote_url(remote: &gix::Remote<'_>) -> Result<String, DomainError> {
     let url = url.to_str().map_err(|_| {
         DomainError::InvalidData("Embedded Git remote URL is not UTF-8".to_string())
     })?;
-    Ok(parse_remote_url(url)?.url)
+    Ok(GitRemote::parse(url)?.url().to_string())
 }
 
 fn utf8_ref(name: &BStr) -> Result<String, DomainError> {

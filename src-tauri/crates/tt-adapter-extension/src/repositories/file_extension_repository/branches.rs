@@ -1,13 +1,11 @@
 use std::path::Path;
 
 use tt_domain::errors::DomainError;
-use tt_domain::models::extension::ExtensionBranch;
+use tt_domain::models::extension::{ExtensionBranch, GitRemote};
 
 use super::FileExtensionRepository;
 use super::git_http::GitHttp;
-use super::git_remote::{
-    advertise_ref_prefix, open_embedded, parse_remote_url, remote_ref_commit, remote_ref_name,
-};
+use super::git_remote::{advertise_ref_prefix, open_embedded, remote_ref_commit, remote_ref_name};
 use super::git_worktree::{ManagedRef, has_standard_embedded_git, read_managed_state};
 use super::source_store::ExtensionStoreScope;
 
@@ -46,11 +44,11 @@ pub(super) async fn get_extension_branches(
     else {
         return Ok(Vec::new());
     };
-    let remote = parse_remote_url(&source.remote_url)?;
+    let remote = GitRemote::parse(&source.remote_url)?;
     let http_clients = repository.http_clients.clone();
     tokio::task::spawn_blocking(move || {
         list_remote_branches(
-            &remote.url,
+            remote.url().as_str(),
             Some(source.reference.as_str()),
             http_clients.as_ref(),
         )

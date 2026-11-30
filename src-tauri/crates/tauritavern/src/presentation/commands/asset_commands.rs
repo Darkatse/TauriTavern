@@ -33,7 +33,7 @@ pub async fn download_asset(
 ) -> Result<(), CommandError> {
     log_command(format!("download_asset {}", category));
 
-    let sources = ImportSources::new(&window, &app_state, &locale)
+    let sources = ImportSources::for_content_import(&window, &app_state, &locale)
         .map_err(map_command_error("Failed to download asset"))?;
     app_state
         .services

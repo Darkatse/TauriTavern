@@ -1,13 +1,12 @@
 use std::path::Path;
 
 use tt_domain::errors::DomainError;
-use tt_domain::models::extension::ExtensionVersion;
+use tt_domain::models::extension::{ExtensionVersion, GitRemote};
 
 use super::FileExtensionRepository;
 use super::git_http::GitHttp;
 use super::git_remote::{
-    advertise_refs, branch_ref, exact_remote_ref, parse_remote_url, remote_ref_commit,
-    remote_ref_name, tag_ref,
+    advertise_refs, branch_ref, exact_remote_ref, remote_ref_commit, remote_ref_name, tag_ref,
 };
 use super::git_worktree::{has_standard_embedded_git, read_managed_state};
 use super::source_store::ExtensionStoreScope;
@@ -49,11 +48,11 @@ pub(super) async fn get_extension_version(
                 Some(source) => source,
                 None => return Ok(unmanaged_version()),
             };
-            let remote = parse_remote_url(&source.remote_url)?;
+            let remote = GitRemote::parse(&source.remote_url)?;
             let http_clients = repository.http_clients.clone();
             tokio::task::spawn_blocking(move || {
                 legacy_version(
-                    &remote.url,
+                    remote.url().as_str(),
                     &source.reference,
                     &source.installed_commit,
                     http_clients.as_ref(),

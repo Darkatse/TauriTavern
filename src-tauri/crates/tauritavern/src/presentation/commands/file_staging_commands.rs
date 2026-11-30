@@ -210,7 +210,7 @@ async fn stage_content(
     url: &str,
     locale: &str,
 ) -> Result<StagedContentResult, CommandError> {
-    let sources = ImportSources::new(window, app_state, locale)?;
+    let sources = ImportSources::for_content_import(window, app_state, locale)?;
     let download = create_staged_file(app, "content", "bin").await?;
     let result = async {
         let content = app_state

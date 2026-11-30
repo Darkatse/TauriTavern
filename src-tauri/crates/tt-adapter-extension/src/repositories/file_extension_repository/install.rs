@@ -4,14 +4,14 @@ use std::path::Path;
 use gix::bstr::ByteSlice;
 
 use tt_domain::errors::DomainError;
-use tt_domain::models::extension::ExtensionInstallResult;
+use tt_domain::models::extension::{ExtensionInstallResult, GitRemote};
 
 use super::FileExtensionRepository;
 use super::directory_ops::{cleanup_temp_directory, create_temp_directory};
 use super::git_http::GitHttp;
 use super::git_remote::{
-    advertise_refs, branch_ref, fetch_exact, normalize_requested_reference, parse_remote_url,
-    remote_ref_name, remote_symbolic_target, tag_ref,
+    advertise_refs, branch_ref, fetch_exact, normalize_requested_reference, remote_ref_name,
+    remote_symbolic_target, tag_ref,
 };
 use super::git_worktree::{
     ExtensionManifestMetadata, ManagedRef, configure_install, create_tracking_ref,
@@ -28,16 +28,15 @@ pub(super) struct StagedEmbedded {
 
 pub(super) async fn install_extension(
     repository: &FileExtensionRepository,
-    url: &str,
+    remote: &GitRemote,
     global: bool,
     reference: Option<String>,
 ) -> Result<ExtensionInstallResult, DomainError> {
     tracing::info!("Installing extension");
 
-    let remote = parse_remote_url(url)?;
     let requested_reference = normalize_requested_reference(reference);
     let extension_folder_name =
-        FileExtensionRepository::install_folder_name_from_repo_name(&remote.repo_name)?;
+        FileExtensionRepository::install_folder_name_from_repo_name(remote.repo_name())?;
     validate_install_folder(&extension_folder_name)?;
 
     let extension_path = repository
@@ -52,6 +51,7 @@ pub(super) async fn install_extension(
 
     let base_dir = repository.extension_base_dir(global).to_owned();
     let http_clients = repository.http_clients.clone();
+    let remote_url = remote.url().to_string();
     let folder_name = extension_folder_name.clone();
     tokio::task::spawn_blocking(move || {
         fs::create_dir_all(&base_dir).map_err(|error| {
@@ -65,7 +65,7 @@ pub(super) async fn install_extension(
         let result = install_embedded(
             &staging_dir,
             &extension_path,
-            &remote.url,
+            &remote_url,
             requested_reference.as_deref(),
             &folder_name,
             http_clients.as_ref(),

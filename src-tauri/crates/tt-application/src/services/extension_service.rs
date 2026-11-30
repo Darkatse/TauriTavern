@@ -4,10 +4,12 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use tt_domain::models::extension::{
     Extension, ExtensionBranch, ExtensionInstallResult, ExtensionUpdateResult, ExtensionVersion,
+    GitRemote,
 };
 use tt_ports::repositories::extension_repository::ExtensionRepository;
 
 use crate::errors::ApplicationError;
+use crate::services::external_import_service::DownloadSources;
 
 /// Application boundary for extension operations.
 pub struct ExtensionService {
@@ -39,11 +41,15 @@ impl ExtensionService {
         url: &str,
         global: bool,
         branch: Option<String>,
+        sources: &dyn DownloadSources,
     ) -> Result<ExtensionInstallResult, ApplicationError> {
         tracing::debug!("Installing extension");
+        let remote = GitRemote::parse(url)?;
+        // Keep the shared mutation permit free while waiting for consent.
+        sources.allow(remote.url()).await?;
         let _permit = self.try_mutation_permit()?;
         self.extension_repository
-            .install_extension(url, global, branch)
+            .install_extension(&remote, global, branch)
             .await
             .map_err(Into::into)
     }
@@ -147,8 +153,11 @@ impl ExtensionService {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use async_trait::async_trait;
     use tt_domain::errors::DomainError;
+    use url::Url;
 
     use super::*;
 
@@ -162,7 +171,7 @@ mod tests {
 
         async fn install_extension(
             &self,
-            _url: &str,
+            _remote: &GitRemote,
             _global: bool,
             _branch: Option<String>,
         ) -> Result<ExtensionInstallResult, DomainError> {
@@ -223,6 +232,44 @@ mod tests {
         ) -> Result<(), DomainError> {
             unreachable!()
         }
+    }
+
+    struct RefusingSources {
+        gate: Arc<Semaphore>,
+        asked: Mutex<Vec<(String, usize)>>,
+    }
+
+    #[async_trait]
+    impl DownloadSources for RefusingSources {
+        async fn allow(&self, url: &Url) -> Result<(), DomainError> {
+            self.asked
+                .lock()
+                .expect("asked lock")
+                .push((url.to_string(), self.gate.available_permits()));
+            Err(DomainError::Cancelled("refused".to_string()))
+        }
+    }
+
+    #[tokio::test]
+    async fn install_asks_for_the_remote_while_the_gate_is_free() {
+        let gate = Arc::new(Semaphore::new(1));
+        let service = ExtensionService::new(Arc::new(ReadOnlyRepository), gate.clone());
+        let sources = RefusingSources {
+            gate,
+            asked: Mutex::default(),
+        };
+        let remote = "https://git.example.test/owner/repo.git";
+
+        let error = service
+            .install_extension(remote, false, None, &sources)
+            .await
+            .expect_err("a refused source installs nothing");
+
+        assert!(matches!(error, ApplicationError::Cancelled(_)));
+        assert_eq!(
+            *sources.asked.lock().expect("asked lock"),
+            [(remote.to_string(), 1)]
+        );
     }
 
     #[tokio::test]
