@@ -13,6 +13,7 @@ async function openChat(identity) {
         .map(event => new Promise(resolve => eventSource.once(event, resolve)));
     window.jQuery.holdReady(false);
     await Promise.race([Promise.all(started), failed]);
+    await expect.poll(() => window.document.querySelector('#chat .mes[mesid="0"]')).not.toBeNull();
     const message = window.document.querySelector('#chat .mes[mesid="0"]');
     const saved = () => JSON.parse(fixture.chatFiles.get('review-chat').split('\n')[1]).mes;
     return { window, host, main, eventSource, event_types, errors, failed, message, saved };
