@@ -25,7 +25,7 @@ use tt_adapter_storage_core::{
     DataDirectory, FileAssetRepository, FileChatRepository, FileExtensionStoreRepository,
     FileGrantRepository, FileGroupRepository, FileLlmConnectionRepository, FileMcpServerRepository,
     FilePromptCacheRepository, FileQuickReplyRepository, FileSecretRepository,
-    FileSettingsRepository, FileThemeRepository, FileUserDirectoryRepository, FileUserRepository,
+    FileSettingsRepository, FileThemeRepository, FileUserRepository,
     chat_directory_identity::new_shared_chat_alias_store_for_user_dir,
 };
 use tt_adapter_storage_userdata::FileAgentProfileRepository;
@@ -77,7 +77,6 @@ use tt_ports::repositories::tokenizer_repository::TokenizerRepository;
 use tt_ports::repositories::translate_repository::TranslateRepository;
 use tt_ports::repositories::tts_repository::TtsRepository;
 use tt_ports::repositories::update_repository::UpdateRepository;
-use tt_ports::repositories::user_directory_repository::UserDirectoryRepository;
 use tt_ports::repositories::user_repository::UserRepository;
 use tt_ports::repositories::vector_repository::{
     LocalEmbeddingRepository, RemoteEmbeddingRepository, VectorRepository,
@@ -97,7 +96,6 @@ pub(in crate::app::composition) struct AppRepositories {
     pub(in crate::app::composition) user_repository: Arc<dyn UserRepository>,
     pub(in crate::app::composition) settings_repository: Arc<dyn SettingsRepository>,
     pub(in crate::app::composition) prompt_cache_repository: Arc<dyn PromptCacheRepository>,
-    pub(in crate::app::composition) user_directory_repository: Arc<dyn UserDirectoryRepository>,
     pub(in crate::app::composition) secret_repository: Arc<dyn SecretRepository>,
     pub(in crate::app::composition) skill_repository: Arc<dyn SkillRepository>,
     pub(in crate::app::composition) sprite_repository: Arc<dyn SpriteRepository>,
@@ -252,9 +250,6 @@ pub(super) async fn build(
     let prompt_cache_repository: Arc<dyn PromptCacheRepository> = Arc::new(
         FilePromptCacheRepository::new(data_root.join("_tauritavern").join("prompt-cache")),
     );
-
-    let user_directory_repository: Arc<dyn UserDirectoryRepository> =
-        Arc::new(FileUserDirectoryRepository::new(data_root.clone()));
 
     let secret_repository: Arc<dyn SecretRepository> = Arc::new(FileSecretRepository::new(
         default_user_dir.join("secrets.json"),
@@ -421,7 +416,6 @@ pub(super) async fn build(
         user_repository,
         settings_repository,
         prompt_cache_repository,
-        user_directory_repository,
         secret_repository,
         skill_repository,
         sprite_repository,

@@ -51,7 +51,6 @@ use tt_application::services::tokenization_service::TokenizationService;
 use tt_application::services::translate_service::TranslateService;
 use tt_application::services::tts_service::TtsService;
 use tt_application::services::update_service::UpdateService;
-use tt_application::services::user_directory_service::UserDirectoryService;
 use tt_application::services::user_endpoint_access_service::UserEndpointAccessService;
 use tt_application::services::user_service::UserService;
 use tt_application::services::vector_service::VectorService;
@@ -266,9 +265,6 @@ pub(super) async fn build(
         repositories.chat_backup_runtime.clone(),
         generation_runtime.clone(),
     ));
-    let user_directory_service = Arc::new(UserDirectoryService::new(
-        repositories.user_directory_repository.clone(),
-    ));
     let data_change_reconciler = Arc::new(adapters::ServiceCacheReconciler {
         character_service: character_service.clone(),
         chat_service: chat_service.clone(),
@@ -304,7 +300,6 @@ pub(super) async fn build(
         chat_commit_service,
         user_service,
         settings_service,
-        user_directory_service,
         secret_service,
         skill_service,
         sprite_service,

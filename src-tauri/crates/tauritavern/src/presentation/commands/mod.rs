@@ -66,7 +66,6 @@ pub mod tt_sync_commands;
 pub mod tts_commands;
 pub mod update_commands;
 pub mod user_commands;
-pub mod user_directory_commands;
 mod user_endpoint_access;
 pub mod vector_commands;
 pub mod window_layout_commands;

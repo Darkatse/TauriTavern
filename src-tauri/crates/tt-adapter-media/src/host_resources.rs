@@ -42,7 +42,7 @@ impl HostResourceRoots {
 
         Self {
             user_css_file: data_root.join("_css").join("user.css"),
-            local_extensions_dir: data_root.join("default-user").join("extensions"),
+            local_extensions_dir: user_dirs.extensions,
             global_extensions_dir: data_root.join("extensions").join("third-party"),
             characters_dir: user_dirs.characters,
             avatars_dir: user_dirs.avatars,

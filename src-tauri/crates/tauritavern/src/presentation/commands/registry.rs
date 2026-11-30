@@ -154,10 +154,6 @@ pub fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         super::world_info_commands::abort_world_info_commit,
         super::world_info_commands::delete_world_info,
         super::world_info_commands::import_world_info,
-        // User directory commands
-        super::user_directory_commands::get_user_directory,
-        super::user_directory_commands::ensure_user_directories_exist,
-        super::user_directory_commands::ensure_default_user_directories_exist,
         // Secret commands
         super::secret_commands::write_secret,
         super::secret_commands::read_secret_state,

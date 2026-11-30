@@ -67,7 +67,6 @@ pub mod translate_service;
 pub mod tt_sync_service;
 pub mod tts_service;
 pub mod update_service;
-pub mod user_directory_service;
 pub mod user_endpoint_access_service;
 pub mod user_file_service;
 pub mod user_grants;
