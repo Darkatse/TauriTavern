@@ -9,6 +9,7 @@ import subprocess
 root = Path(__file__).resolve().parents[2]
 pins = json.loads((root / 'scripts/ohos/tauri-pins.json').read_text())
 pin = json.loads((root / 'scripts/ohos/plugins-pin.json').read_text())
+candle = json.loads((root / 'scripts/ohos/candle-pin.json').read_text())
 external = Path(os.environ.get('RUNNER_TEMP', '/tmp')) / 'tauritavern-ohos-sources'
 external.mkdir(parents=True, exist_ok=True)
 plugins = external / 'plugins'
@@ -26,6 +27,11 @@ text = manifest.read_text()
 # the application. Keep their versions aligned with the pinned Tauri fork.
 text += '\n[target.\'cfg(target_env = "ohos")\'.dependencies]\nnapi-ohos = "=1.2.0"\nnapi-derive-ohos = "=1.2.0"\n'
 manifest.write_text(text)
+# candle-core 0.11.1 calls pthread_setaffinity_np, which the OHOS NDK does not export.
+# The pin is that release plus huggingface/candle#4187; remove it once a release has the fix.
+workspace = root / 'src-tauri/Cargo.toml'
+workspace.write_text(workspace.read_text() + '\n[patch.crates-io]\ncandle-core = '
+                     f'{{ git = "https://github.com/{candle["repository"]}.git", rev = "{candle["revision"]}" }}\n')
 helper.patch_application(root / 'src-tauri', host, patches)
 
 # Stable Tauri does not know this platform enum, so extend capabilities only here.

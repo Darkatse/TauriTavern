@@ -17,12 +17,15 @@
 | --- | --- |
 | Tauri 核心（含原生插件调用桥，基于 tauri-apps/tauri `feat/open-harmony`）、Wry、Tao、openharmony-ability | [`scripts/ohos/tauri-pins.json`](../scripts/ohos/tauri-pins.json) |
 | clipboard-manager、dialog、fs、notification、opener、barcode-scanner 插件 | [`scripts/ohos/plugins-pin.json`](../scripts/ohos/plugins-pin.json) |
+| candle-core（过渡，见下） | [`scripts/ohos/candle-pin.json`](../scripts/ohos/candle-pin.json) |
 | ohos-native-bindings（LeenHawk/ohos-native-bindings） | 由 Wry、Ability 的 `Cargo.toml` 间接钉住 |
 | SDK 与 `cargo-tauri` CLI | 工具链镜像 [tauri-harmony](https://github.com/LeenHawk/tauri-harmony)，digest 见 [`ohos.yml`](../.github/workflows/ohos.yml) |
 
 openharmony-ability 的 Rust crate 与 ArkTS HAR 出自同一份源码。
 
 **版本约束。** fork 跟随 TT 声明的 Tauri 与插件版本：core、Wry、Tao 与插件 fork 各自合并对应的上游发布版本，升级 Tauri 或插件时一同跟进。准备脚本保留应用的版本约束、features 和 workspace 继承，pin 不满足声明时由 Cargo 报错。鸿蒙失败时 Stable 与 Canary 照常发布其他平台。
+
+**candle-core 过渡 pin。** candle-core 0.11.1 在所有 `target_os = "linux"` 目标上调用 `pthread_setaffinity_np`，鸿蒙 NDK 不导出这个符号，链接失败。pin 是 0.11.1 的发布提交加一行修复（改用 `sched_setaffinity`，已提交上游：[huggingface/candle#4187](https://github.com/huggingface/candle/pull/4187)），只在鸿蒙构建中替换 crates.io 的 candle-core。升级 candle 时，新版本已包含修复就删除这个 pin；否则把修复移到新版本的发布提交上，再更新 pin。
 
 ## 3. 构建
 
@@ -44,6 +47,7 @@ python3 scripts/ohos/validate-hap.py --target "$TARGET_TRIPLE" \
 
 - [`prepare.py`](../scripts/ohos/prepare.py)：
   - 按 pin 获取插件 fork 与运行时源码，用路径依赖和 `[patch.crates-io]` 把 Tauri、Wry、Tao、Ability 和插件替换为 fork；
+  - 用 `[patch.crates-io]` 的 git 依赖把 candle-core 替换为过渡 pin；
   - 追加 `napi-ohos`、`napi-derive-ohos`，因为 fork 的 `tauri::mobile_entry_point` 和 Ability 的 `#[ability]` 宏会在应用 crate 中展开 `napi_ohos::` 路径；
   - 给 `mobile-barcode-scanner` capability 的 `platforms` 加上 `openHarmony`，因为稳定版 schema 不认识这个平台；
   - 运行插件 fork 的 `install.py --sources-only`：从同一份 Ability 源码打包 HAR（`gen/ohos/vendor/ability.har`），并复制插件的 ArkTS 源码与类型声明。
