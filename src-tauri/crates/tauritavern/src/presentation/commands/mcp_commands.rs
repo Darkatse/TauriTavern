@@ -16,7 +16,7 @@ use tt_application::dto::mcp_dto::{
     CallLegacyMcpToolDto, CreateMcpServerDto, ListLegacyMcpToolsResultDto, ListMcpServersResultDto,
     McpCallOutcomeDto, McpDiscoveryResultDto, McpExecutionCallIdDto, McpRegistrationIdDto,
     McpServerDto, McpTestCallIdDto, SetMcpServerStateDto, SetMcpToolDescriptionOverrideDto,
-    SetMcpToolPermissionDto, TestMcpToolCallDto, UpdateMcpServerDto,
+    SetMcpToolPermissionDto, TestMcpToolCallDto, UpdateMcpServerDto, UpdateMcpServerResultDto,
 };
 
 #[tauri::command]
@@ -55,7 +55,7 @@ pub async fn create_mcp_server(
 pub async fn update_mcp_server(
     dto: UpdateMcpServerDto,
     app_state: State<'_, Arc<AppState>>,
-) -> Result<McpServerDto, CommandError> {
+) -> Result<UpdateMcpServerResultDto, CommandError> {
     log_command("update_mcp_server");
     app_state
         .services

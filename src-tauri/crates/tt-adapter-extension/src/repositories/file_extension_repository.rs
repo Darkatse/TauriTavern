@@ -6,6 +6,7 @@ use tt_adapter_http::HttpClientPool;
 use tt_domain::errors::DomainError;
 use tt_domain::models::extension::{
     Extension, ExtensionBranch, ExtensionInstallResult, ExtensionUpdateResult, ExtensionVersion,
+    GitRemote,
 };
 use tt_ports::repositories::extension_repository::ExtensionRepository;
 
@@ -165,11 +166,11 @@ impl ExtensionRepository for FileExtensionRepository {
 
     async fn install_extension(
         &self,
-        url: &str,
+        remote: &GitRemote,
         global: bool,
         branch: Option<String>,
     ) -> Result<ExtensionInstallResult, DomainError> {
-        install::install_extension(self, url, global, branch).await
+        install::install_extension(self, remote, global, branch).await
     }
 
     async fn update_extension(

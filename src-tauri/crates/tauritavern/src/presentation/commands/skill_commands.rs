@@ -36,7 +36,7 @@ pub async fn download_skill_import_url(
 ) -> Result<SkillImportInput, CommandError> {
     log_command("download_skill_import_url");
 
-    let sources = ImportSources::new(&window, &app_state, &locale)?;
+    let sources = ImportSources::for_content_import(&window, &app_state, &locale)?;
     app_state
         .services
         .skill_service

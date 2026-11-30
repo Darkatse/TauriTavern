@@ -1,31 +1,26 @@
 use std::path::Path;
 
 use serde_json::Value;
-use tokio::fs::read_to_string;
 
-use tt_adapter_storage_core::file_system::write_json_file;
+use super::FileAgentRepository;
 use tt_contracts::agent_run_record::canonicalize_agent_run_record;
 use tt_domain::errors::DomainError;
 use tt_domain::models::agent::AgentRun;
 
-pub(super) async fn write_agent_run_record(path: &Path, run: &AgentRun) -> Result<(), DomainError> {
-    write_json_file(path, run).await
+impl FileAgentRepository {
+    pub(super) async fn read_run_record(&self, path: &Path) -> Result<AgentRun, DomainError> {
+        parse_run_record(path, self.records.read(path).await?)
+    }
 }
 
-pub(super) async fn read_agent_run_record(path: &Path) -> Result<AgentRun, DomainError> {
-    let contents = read_to_string(path).await.map_err(|error| {
-        DomainError::file_io("read agent run", path.display().to_string(), error)
-    })?;
-    let mut value = serde_json::from_str::<Value>(&contents).map_err(|error| {
-        DomainError::InvalidData(format!("Invalid JSON in {}: {}", path.display(), error))
-    })?;
-    canonicalize_agent_run_record(&mut value).map_err(|error| {
+pub(super) fn parse_run_record(path: &Path, mut record: Value) -> Result<AgentRun, DomainError> {
+    canonicalize_agent_run_record(&mut record).map_err(|error| {
         DomainError::InvalidData(format!(
             "Invalid agent run record in {}: {error}",
             path.display()
         ))
     })?;
-    serde_json::from_value(value).map_err(|error| {
+    serde_json::from_value(record).map_err(|error| {
         DomainError::InvalidData(format!(
             "Invalid agent run record in {}: {}",
             path.display(),

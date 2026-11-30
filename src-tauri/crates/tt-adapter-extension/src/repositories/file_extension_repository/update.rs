@@ -1,12 +1,12 @@
 use std::path::Path;
 
 use tt_domain::errors::DomainError;
-use tt_domain::models::extension::ExtensionUpdateResult;
+use tt_domain::models::extension::{ExtensionUpdateResult, GitRemote};
 
 use super::FileExtensionRepository;
 use super::directory_ops::{cleanup_temp_directory, create_temp_directory, replace_directory};
 use super::git_http::GitHttp;
-use super::git_remote::{fetch_exact, open_embedded, parse_remote_url};
+use super::git_remote::{fetch_exact, open_embedded};
 use super::git_worktree::{
     advance_deployed_ref, configure_symlink_policy, has_standard_embedded_git,
     materialize_candidate, prepare_candidate, read_managed_state,
@@ -94,7 +94,7 @@ async fn update_legacy(
                     .to_string(),
             )
         })?;
-    let remote = parse_remote_url(&source.remote_url)?;
+    let remote = GitRemote::parse(&source.remote_url)?;
     let installed_commit =
         gix::ObjectId::from_hex(source.installed_commit.as_bytes()).map_err(|error| {
             DomainError::InvalidData(format!("Invalid installed Git commit: {error}"))
@@ -109,7 +109,7 @@ async fn update_legacy(
     let base_dir = base_dir.to_owned();
     let extension_path_display = extension_path.to_string_lossy().to_string();
     let extension_path = extension_path.to_owned();
-    let remote_url = remote.url;
+    let remote_url = remote.url().to_string();
     let result_remote_url = remote_url.clone();
     let reference = source.reference;
     let http_clients = repository.http_clients.clone();

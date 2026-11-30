@@ -106,8 +106,10 @@ impl FileAgentRepository {
         run.chat_target()?;
         let run_dir = self.run_dir(&run)?;
         let roots = persistent_roots(&self.read_manifest(run_id).await?)?;
-        let snapshot: PersistentSnapshot =
-            Self::read_json(&run_dir.join("input/persist_snapshot.json")).await?;
+        let snapshot: PersistentSnapshot = self
+            .records
+            .read(&run_dir.join("input/persist_snapshot.json"))
+            .await?;
         let directories = match snapshot.directories {
             Some(directories) => directories,
             None => match snapshot.base_state_id.as_deref() {
@@ -204,7 +206,8 @@ impl FileAgentRepository {
                 dir.display()
             )));
         }
-        let manifest: PersistentStateManifest = Self::read_json(&dir.join("manifest.json")).await?;
+        let manifest: PersistentStateManifest =
+            self.records.read(&dir.join("manifest.json")).await?;
         if !matches!(manifest.version, 1 | 2) {
             return Err(DomainError::InvalidData(format!(
                 "agent.persistent_state_version_unsupported: {}",

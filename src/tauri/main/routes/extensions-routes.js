@@ -1,3 +1,5 @@
+import { getSillyTavernLocale } from '../adapters/st/sillytavern-i18n.js';
+
 function parseJobId(value) {
     const jobId = String(value || '').trim();
     return jobId || '';
@@ -19,6 +21,7 @@ export function registerExtensionRoutes(router, context, { jsonResponse }) {
             url: body?.url || '',
             global: Boolean(body?.global),
             branch: typeof body?.branch === 'string' && body.branch.trim() ? body.branch.trim() : null,
+            locale: getSillyTavernLocale(),
         });
 
         return jsonResponse({

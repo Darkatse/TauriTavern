@@ -38,6 +38,7 @@ const DEFAULT_MESSAGES = Object.freeze({
     fieldRequired: 'Required',
     headerName: 'Header name',
     headerValue: 'Header value',
+    headerValueSaved: 'Saved. Leave empty to keep it.',
     headersPlaintext: 'Endpoint credentials and header values are stored in plaintext and included in data backups.',
     hostApiUnavailable: 'TauriTavern MCP Host API is unavailable',
     inputMode: 'Input mode',

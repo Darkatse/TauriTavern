@@ -49,7 +49,6 @@ use tt_application::services::translate_service::TranslateService;
 use tt_application::services::tt_sync_service::TtSyncService;
 use tt_application::services::tts_service::TtsService;
 use tt_application::services::update_service::UpdateService;
-use tt_application::services::user_directory_service::UserDirectoryService;
 use tt_application::services::user_endpoint_access_service::UserEndpointAccessService;
 use tt_application::services::user_service::UserService;
 use tt_application::services::vector_service::VectorService;
@@ -89,7 +88,6 @@ pub(crate) struct AppServices {
     pub(crate) chat_commit_service: Arc<ChatCommitService>,
     pub(crate) user_service: Arc<UserService>,
     pub(crate) settings_service: Arc<SettingsService>,
-    pub(crate) user_directory_service: Arc<UserDirectoryService>,
     pub(crate) secret_service: Arc<SecretService>,
     pub(crate) skill_service: Arc<SkillService>,
     pub(crate) sprite_service: Arc<SpriteService>,

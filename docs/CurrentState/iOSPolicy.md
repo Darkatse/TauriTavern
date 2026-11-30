@@ -179,7 +179,7 @@ Stable 与 Canary 的普通自签 IPA 注入 `full`；额外生成、带 `-TestF
   - 行为：发现阶段过滤（system 仅 allowlist；local/global third-party 受 `third_party_execution` 控制）
 - `content.external_import`
   - Rust commands：
-    - `src-tauri/crates/tauritavern/src/presentation/commands/import_source.rs:ImportSources::new`（`stage_content_from_url`、`download_asset`、`download_skill_import_url`）
+    - `src-tauri/crates/tauritavern/src/presentation/commands/import_source.rs:ImportSources::for_content_import`（`stage_content_from_url`、`download_asset`、`download_skill_import_url`）
     - `src-tauri/crates/tauritavern/src/presentation/commands/file_transfer_commands.rs:download_remote_file`
 - `updates.manual_check`
   - Rust commands：`src-tauri/crates/tauritavern/src/presentation/commands/update_commands.rs:check_for_update`

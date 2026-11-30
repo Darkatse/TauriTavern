@@ -6,7 +6,7 @@ use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
 
 use super::FileAgentRepository;
-use super::run_record::{read_agent_run_record, write_agent_run_record};
+use super::run_record::parse_run_record;
 use tt_adapter_storage_core::file_system::{persist_file, unique_temp_path};
 use tt_domain::errors::DomainError;
 use tt_domain::models::agent::{
@@ -31,18 +31,20 @@ impl AgentRunRepository for FileAgentRepository {
             ))
         })?;
 
-        write_agent_run_record(&run_dir.join("run.json"), run).await?;
-        write_agent_run_record(&self.index_path_for_run(run)?, run).await?;
+        self.records.write(&run_dir.join("run.json"), run).await?;
+        self.records
+            .write(&self.index_path_for_run(run)?, run)
+            .await?;
         self.event_sequences.lock().await.insert(run.id.clone(), 0);
         Ok(())
     }
 
     async fn load_run(&self, run_id: &str) -> Result<AgentRun, DomainError> {
-        let (run, session_index) = match read_agent_run_record(&self.index_run_path(run_id)?).await
-        {
+        let (run, session_index) = match self.read_run_record(&self.index_run_path(run_id)?).await {
             Ok(run) => (run, false),
             Err(DomainError::NotFound(_)) => (
-                read_agent_run_record(&self.index_session_run_path(run_id)?).await?,
+                self.read_run_record(&self.index_session_run_path(run_id)?)
+                    .await?,
                 true,
             ),
             Err(error) => return Err(error),
@@ -91,8 +93,10 @@ impl AgentRunRepository for FileAgentRepository {
         &self,
         run_id: &str,
     ) -> Result<Option<AgentRunSummaryProjection>, DomainError> {
-        let projection: Option<AgentRunSummaryProjection> =
-            Self::try_read_json(&self.index_run_summary_path(run_id)?).await?;
+        let projection: Option<AgentRunSummaryProjection> = self
+            .records
+            .try_read(&self.index_run_summary_path(run_id)?)
+            .await?;
         if let Some(projection) = projection.as_ref()
             && projection.run_id != run_id
         {
@@ -108,17 +112,20 @@ impl AgentRunRepository for FileAgentRepository {
         &self,
         projection: &AgentRunSummaryProjection,
     ) -> Result<(), DomainError> {
-        Self::write_json_atomic(
-            &self.index_run_summary_path(&projection.run_id)?,
-            projection,
-        )
-        .await
+        self.records
+            .write(
+                &self.index_run_summary_path(&projection.run_id)?,
+                projection,
+            )
+            .await
     }
 
     async fn save_run(&self, run: &AgentRun) -> Result<(), DomainError> {
         let run_dir = self.run_dir(run)?;
-        write_agent_run_record(&run_dir.join("run.json"), run).await?;
-        write_agent_run_record(&self.index_path_for_run(run)?, run).await
+        self.records.write(&run_dir.join("run.json"), run).await?;
+        self.records
+            .write(&self.index_path_for_run(run)?, run)
+            .await
     }
 
     async fn save_run_checkpoint(&self, run_id: &str, data: &[u8]) -> Result<(), DomainError> {
@@ -285,40 +292,8 @@ impl FileAgentRepository {
             )));
         }
 
-        let mut entries = fs::read_dir(&index_dir).await.map_err(|error| {
-            DomainError::InternalError(format!(
-                "Failed to read agent run index {}: {}",
-                index_dir.display(),
-                error
-            ))
-        })?;
         let mut runs = Vec::new();
-        while let Some(entry) = entries.next_entry().await.map_err(|error| {
-            DomainError::InternalError(format!(
-                "Failed to scan agent run index {}: {}",
-                index_dir.display(),
-                error
-            ))
-        })? {
-            let path = entry.path();
-            if path.extension().and_then(|value| value.to_str()) != Some("json") {
-                continue;
-            }
-
-            let metadata = fs::symlink_metadata(&path).await.map_err(|error| {
-                DomainError::InternalError(format!(
-                    "Failed to inspect agent run index entry {}: {}",
-                    path.display(),
-                    error
-                ))
-            })?;
-            if metadata.file_type().is_symlink() || !metadata.is_file() {
-                return Err(DomainError::InvalidData(format!(
-                    "Agent run index entry is not a file: {}",
-                    path.display()
-                )));
-            }
-
+        for (path, record) in self.records.read_all::<Value>(&index_dir).await? {
             let run_id = path
                 .file_stem()
                 .and_then(|value| value.to_str())
@@ -330,7 +305,7 @@ impl FileAgentRepository {
                 })?;
             super::paths::validate_segment(run_id, "run_id")?;
 
-            let run = read_agent_run_record(&path).await?;
+            let run = parse_run_record(&path, record)?;
             if run.id != run_id || run.target.session_id().is_some() {
                 return Err(DomainError::InvalidData(format!(
                     "Agent run index id mismatch in {}: expected {}, found {}",

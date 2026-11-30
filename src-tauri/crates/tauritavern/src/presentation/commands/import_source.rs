@@ -22,7 +22,15 @@ pub(super) struct ImportSources<'a> {
 }
 
 impl<'a> ImportSources<'a> {
-    pub(super) fn new(
+    pub(super) fn new(window: &'a WebviewWindow, app_state: &'a AppState, locale: &'a str) -> Self {
+        Self {
+            window,
+            locale,
+            access: &app_state.services.import_source_access_service,
+        }
+    }
+
+    pub(super) fn for_content_import(
         window: &'a WebviewWindow,
         app_state: &'a AppState,
         locale: &'a str,
@@ -32,11 +40,7 @@ impl<'a> ImportSources<'a> {
             app_state.ios_policy.capabilities.content.external_import,
             "content.external_import",
         )?;
-        Ok(Self {
-            window,
-            locale,
-            access: &app_state.services.import_source_access_service,
-        })
+        Ok(Self::new(window, app_state, locale))
     }
 }
 

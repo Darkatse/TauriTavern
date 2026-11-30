@@ -141,6 +141,7 @@ pub struct VolcengineTtsRequest {
     pub app_id: String,
     pub access_key: String,
     pub provider_endpoint: String,
+    pub user_configured_endpoint: bool,
     pub resource_id: String,
     pub text: String,
     pub voice_speaker: String,

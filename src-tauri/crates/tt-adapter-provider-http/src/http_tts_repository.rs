@@ -11,6 +11,7 @@ use tt_adapter_http::{HttpClientPool, HttpClientProfile, upstream};
 use tt_domain::errors::DomainError;
 use tt_ports::repositories::tts_repository::{
     GoogleGeminiTtsRequest, OpenAiTtsRequest, TtsRepository, TtsRequest, TtsRouteResponse,
+    VolcengineTtsRequest,
 };
 
 mod azure;
@@ -98,6 +99,11 @@ fn user_endpoint(request: &TtsRequest) -> Option<&str> {
             user_configured_endpoint: true,
             ..
         }) => Some(base_url),
+        TtsRequest::Volcengine(VolcengineTtsRequest {
+            provider_endpoint,
+            user_configured_endpoint: true,
+            ..
+        }) => Some(provider_endpoint),
         _ => None,
     }
 }
@@ -243,7 +249,7 @@ mod tests {
     use tt_adapter_http::HttpClientPool;
     use tt_domain::models::endpoint_url::http_origin;
     use tt_ports::repositories::tts_repository::{
-        GoogleGeminiTtsRequest, OpenAiTtsRequest, TtsRepository, TtsRequest,
+        GoogleGeminiTtsRequest, OpenAiTtsRequest, TtsRepository, TtsRequest, VolcengineTtsRequest,
     };
     use tt_ports::user_endpoint_access::UserEndpointGrantRuntime;
 
@@ -267,6 +273,16 @@ mod tests {
                 base_url: "http://127.0.0.1:9".into(),
                 user_configured_endpoint: true,
                 api_key: "key".into(),
+            }),
+            TtsRequest::Volcengine(VolcengineTtsRequest {
+                app_id: "app".into(),
+                access_key: "key".into(),
+                provider_endpoint: "http://127.0.0.1:9/api/v3/tts/unidirectional".into(),
+                user_configured_endpoint: true,
+                resource_id: "test".into(),
+                text: "hello".into(),
+                voice_speaker: "test".into(),
+                speed: 0,
             }),
         ] {
             let error = repository.handle(request).await.unwrap_err();

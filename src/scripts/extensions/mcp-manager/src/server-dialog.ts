@@ -43,8 +43,13 @@ function isHttpUrl(value: string): boolean {
     }
 }
 
-type CreateMcpServerInput = Parameters<TauriTavernMcpApi['servers']['create']>[0];
-type ServerDraft = CreateMcpServerInput & { protocolVersion: TauriTavernMcpProtocolVersion };
+/** `SavedValue` is what stands for a header value the host holds: `null` for a saved server, nothing for a new one. */
+type ServerDraft<SavedValue extends null = never> = {
+    displayName: string;
+    endpoint: string;
+    headers: Record<string, string | SavedValue>;
+    protocolVersion: TauriTavernMcpProtocolVersion;
+};
 
 const PROTOCOL_VERSIONS: TauriTavernMcpProtocolVersion[] = [
     'auto',
@@ -118,10 +123,11 @@ export function parseMcpServerJson(raw: string): ServerDraft {
     };
 }
 
-async function openServerDialog(
-    save: (draft: ServerDraft) => Promise<TauriTavernMcpServer>,
-    server?: TauriTavernMcpServer,
-): Promise<TauriTavernMcpServer | null> {
+/** The form hands back only the saved header values `server` came with. */
+async function openServerDialog<Result, SavedValue extends null = never>(
+    save: (draft: ServerDraft<SavedValue>) => Promise<Result>,
+    server?: ServerDraft<SavedValue>,
+): Promise<Result | null> {
     const form = document.createElement('div');
     form.className = 'tt-mcp-add-form';
 
@@ -217,8 +223,14 @@ async function openServerDialog(
 
     const headerList = document.createElement('div');
     headerList.className = 'tt-mcp-header-list';
-    const headerRows = new Set<{ name: HTMLInputElement; value: HTMLInputElement }>();
-    function addHeader(headerName = '', headerValue = '', focus = true): void {
+    const headerRows = new Set<{
+        name: HTMLInputElement;
+        value: HTMLInputElement;
+        savedValue: SavedValue | undefined;
+    }>();
+    /** A value that is not text stands for a saved one; left empty, its row submits it again. */
+    function addHeader(headerName = '', headerValue: string | SavedValue = '', focus = true): void {
+        const savedValue = typeof headerValue === 'string' ? undefined : headerValue;
         const row = document.createElement('div');
         row.className = 'tt-mcp-header-row';
         const name = document.createElement('input');
@@ -228,20 +240,22 @@ async function openServerDialog(
         name.autocomplete = 'off';
         name.setAttribute('aria-label', tr('headerName'));
         name.value = headerName;
+        // The host keeps a saved value by its name.
+        name.readOnly = savedValue !== undefined;
         const value = document.createElement('input');
         value.type = 'password';
         value.className = 'text_pole';
-        value.placeholder = tr('headerValue');
+        value.placeholder = tr(savedValue === undefined ? 'headerValue' : 'headerValueSaved');
         value.autocomplete = 'off';
         value.setAttribute('aria-label', tr('headerValue'));
-        value.value = headerValue;
+        value.value = headerValue ?? '';
         const remove = document.createElement('button');
         remove.type = 'button';
         remove.className = 'tt-mcp-icon-btn is-danger';
         remove.title = tr('removeHeader');
         remove.setAttribute('aria-label', tr('removeHeader'));
         remove.innerHTML = '<i class="fa-solid fa-trash-can" aria-hidden="true"></i>';
-        const fields = { name, value };
+        const fields = { name, value, savedValue };
         remove.addEventListener('click', () => {
             headerRows.delete(fields);
             row.remove();
@@ -336,7 +350,7 @@ async function openServerDialog(
         }
     }
 
-    function manualDraft(): ServerDraft {
+    function manualDraft(): ServerDraft<SavedValue> {
         const name = displayName.value.trim();
         const target = endpoint.value.trim();
         if (!name) {
@@ -348,12 +362,14 @@ async function openServerDialog(
         return {
             displayName: name,
             endpoint: target,
-            headers: Object.fromEntries([...headerRows].map(({ name, value }) => [name.value, value.value])),
+            headers: Object.fromEntries([...headerRows].map(({ name, value, savedValue }) => (
+                [name.value, savedValue !== undefined && value.value === '' ? savedValue : value.value]
+            ))),
             protocolVersion: parseProtocolVersion(protocolVersion.value),
         };
     }
 
-    let saved: TauriTavernMcpServer | null = null;
+    let saved: Result | null = null;
     const popup = createConfirmPopup(form, {
         okButton: tr(server ? 'save' : 'addServer'),
         cancelButton: tr('cancel'),
@@ -364,7 +380,7 @@ async function openServerDialog(
                 return true;
             }
 
-            let draft: ServerDraft;
+            let draft: ServerDraft<SavedValue>;
             try {
                 draft = mode === 'manual' ? manualDraft() : parseMcpServerJson(jsonInput.value);
             } catch (cause) {
@@ -401,12 +417,12 @@ export function openAddServerDialog(
 export function openEditServerDialog(
     server: TauriTavernMcpServer,
     update: TauriTavernMcpApi['servers']['update'],
-): Promise<TauriTavernMcpServer | null> {
+): Promise<TauriTavernMcpServerUpdate | null> {
     return openServerDialog(draft => update({
         registrationId: server.id,
         displayName: draft.displayName,
         endpoint: draft.endpoint,
-        headers: draft.headers ?? {},
+        headers: draft.headers,
         protocolVersion: draft.protocolVersion,
     }), server);
 }

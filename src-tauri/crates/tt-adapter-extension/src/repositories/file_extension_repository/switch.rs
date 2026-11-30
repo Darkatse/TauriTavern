@@ -1,11 +1,12 @@
 use std::path::Path;
 
 use tt_domain::errors::DomainError;
+use tt_domain::models::extension::GitRemote;
 
 use super::FileExtensionRepository;
 use super::directory_ops::{cleanup_temp_directory, create_temp_directory, replace_directory};
 use super::git_http::GitHttp;
-use super::git_remote::{branch_ref, fetch_exact, open_embedded, parse_remote_url};
+use super::git_remote::{branch_ref, fetch_exact, open_embedded};
 use super::git_worktree::{
     ManagedRef, configure_branch_switch, finalize_branch_switch, has_standard_embedded_git,
     materialize_candidate, prepare_candidate, read_managed_state,
@@ -55,7 +56,7 @@ pub(super) async fn switch_extension_branch(
         return Ok(());
     }
 
-    let remote = parse_remote_url(&source.remote_url)?;
+    let remote = GitRemote::parse(&source.remote_url)?;
     let base_dir = extension_path.parent().ok_or_else(|| {
         DomainError::InternalError(format!(
             "Failed to resolve parent directory for '{}'",
@@ -68,7 +69,12 @@ pub(super) async fn switch_extension_branch(
     tokio::task::spawn_blocking(move || {
         let staging_dir = create_temp_directory(&base_dir, "tmp-extension-migration")?;
         let result: Result<(), DomainError> = (|| {
-            stage_embedded_branch(&staging_dir, &remote.url, &target, http_clients.as_ref())?;
+            stage_embedded_branch(
+                &staging_dir,
+                remote.url().as_str(),
+                &target,
+                http_clients.as_ref(),
+            )?;
             replace_directory(&staging_dir, &extension_path)
         })();
         if result.is_err() {

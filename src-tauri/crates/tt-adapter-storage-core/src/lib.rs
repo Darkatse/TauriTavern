@@ -14,6 +14,6 @@ pub use repositories::{
     FileAssetRepository, FileChatRepository, FileExtensionStoreRepository, FileGrantRepository,
     FileGroupRepository, FileLaunchRecordRepository, FileLlmConnectionRepository,
     FileMcpServerRepository, FilePromptCacheRepository, FileQuickReplyRepository,
-    FileSecretRepository, FileSettingsRepository, FileThemeRepository, FileUserDirectoryRepository,
-    FileUserRepository, load_tauritavern_settings_blocking, validate_user_settings_blocking,
+    FileSecretRepository, FileSettingsRepository, FileThemeRepository, FileUserRepository,
+    load_tauritavern_settings_blocking, validate_user_settings_blocking,
 };

@@ -29,9 +29,9 @@ type TauriTavernMcpApi = {
       registrationId: string;
       displayName: string;
       endpoint: string;
-      headers: Record<string, string>;
+      headers: McpHeaderValues;
       protocolVersion: McpProtocolVersion;
-    }): Promise<McpServer>;
+    }): Promise<McpServerUpdate>;
     setState(input: { registrationId: string; state: 'active' | 'paused' }): Promise<McpServer>;
     remove(input: string | { registrationId: string }): Promise<void>;
     discover(input: string | { registrationId: string }): Promise<McpDiscoveryResult>;
@@ -62,15 +62,23 @@ type TauriTavernMcpApi = {
 ## 3. DTO
 
 ```ts
+// null 代表该名称已保存的值
+type McpHeaderValues = Record<string, string | null>;
+
 type McpServer = {
   id: string;                    // canonical lowercase UUID
   displayName: string;
   endpoint: string;              // normalized HTTP(S) URL
-  headers: Record<string, string>;
+  headers: McpHeaderValues;
   protocolVersion: McpProtocolVersion;
   state: 'active' | 'paused';
   toolPermissions: Record<string, 'ask' | 'allow'>;
   toolDescriptionOverrides: Record<string, ToolDescriptionOverride>;
+};
+
+type McpServerUpdate = {
+  server: McpServer;
+  connectionChanged: boolean;    // endpoint、headers 或 protocol version 实际变了
 };
 
 type ToolDescriptionOverride = {
@@ -136,8 +144,9 @@ type McpTestCallOutcome =
 
 - `create()` 总是创建 `paused` registration；Manager 在切换为 Active 前展示并确认 exact endpoint。
 - Manager 首次加载时会通过现有 `create()` 契约添加一次 Paused 的 Exa Search 推荐项；处理标记保存在扩展 store 中。删除该普通 registration 不会清除标记，因此同一 data root 中不会自动恢复。
-- display name、endpoint、custom request headers 与 protocol version 由 `update()` 原子修改，不影响 UUID、ToolId、Active/Paused 或已保存权限。endpoint/headers/protocol 实际变化会删除该 registration 的 memory/disk catalog；仅改名称不清 catalog，也不会联网。
-- headers 的名称和值原样保存；registration 不维护 reserved-header 列表或数量/总量上限，HTTP transport 无法接受的配置（非法 header，或 RMCP 保留的 `Accept`、`Mcp-Session-Id`、`Last-Event-Id`）在发送前返回 `not_sent`。endpoint credentials 与 header values 明文保存在 registration 文件中、由 `servers.list()` 回传给同一 WebView 的编辑器，并随包含该 data root 的备份流转。
+- display name、endpoint、custom request headers 与 protocol version 由 `update()` 原子修改，不影响 UUID、ToolId、Active/Paused 或已保存权限。endpoint/headers/protocol 实际变化会删除该 registration 的 memory/disk catalog，并由 `connectionChanged` 报告；仅改名称不清 catalog，也不会联网。
+- headers 的名称和值原样保存；registration 不维护 reserved-header 列表或数量/总量上限，HTTP transport 无法接受的配置（非法 header，或 RMCP 保留的 `Accept`、`Mcp-Session-Id`、`Last-Event-Id`）在发送前返回 `not_sent`。endpoint credentials 与 header values 明文保存在 registration 文件中，并随包含该 data root 的备份流转。
+- header values 与 API 密钥同一规则：只在允许显示密钥时回传，否则 `McpServer.headers` 中对应的值为 `null`。`update()` 提交的 `null` 沿用该名称已保存的值。已保存的值只跟随保存它时的来源：endpoint 换了来源，或该名称没有已保存的值时，提交 `null` 的请求被拒绝。endpoint 照常回传，写在其中的凭据也在内。
 - protocol version 缺省为 `auto`。固定 `2026-07-28` 只走 `server/discover` lifecycle，不回退 legacy；固定 2025 版本直接以该版本 `initialize`，不发 discover 探测。server 最终协商出的版本不在该偏好的接受范围内时，连接作为启动失败处理。当前选项与 Streamable HTTP transport 实际支持集一致。
 - `off` 是缺省值，不写入 `toolPermissions`；`setPermission(..., 'off')` 删除对应持久设置。
 - `setDescriptionOverride()` 按 native name 保存 model-facing description/property-description 覆盖；字符串原样保存，不做 trim 或改写。`override: null` 是唯一删除语义，空对象显式拒绝。值不写入或改写 discovery catalog，也不改变 ToolId、schema 结构、permission 或执行目标。

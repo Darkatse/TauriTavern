@@ -5,7 +5,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use serde::Serialize;
 
-use crate::client_asset_paths::{UserDataAssetKind, parse_user_data_asset_request_path};
+use crate::client_asset_paths::{UserDataAssetKind, user_data_reference};
 use tt_domain::errors::DomainError;
 use tt_domain::models::filename::sanitize_filename;
 #[cfg(test)]
@@ -167,7 +167,7 @@ impl UserMediaService {
     }
 
     pub async fn delete_user_image(&self, path_or_url: &str) -> Result<(), DomainError> {
-        let relative = normalize_user_image_reference(path_or_url)?;
+        let relative = user_data_reference(path_or_url, UserDataAssetKind::UserImage)?;
         self.store
             .delete_file(&relative)
             .await
@@ -240,34 +240,6 @@ fn media_matches(mime_type: Option<&str>, media_type: u32) -> bool {
     ((media_type & MEDIA_REQUEST_IMAGE) != 0 && mime_type.starts_with("image/"))
         || ((media_type & MEDIA_REQUEST_VIDEO) != 0 && mime_type.starts_with("video/"))
         || ((media_type & MEDIA_REQUEST_AUDIO) != 0 && mime_type.starts_with("audio/"))
-}
-
-fn normalize_user_image_reference(raw: &str) -> Result<PathBuf, DomainError> {
-    let mut value = raw.trim().to_string();
-    if value.is_empty() {
-        return Err(DomainError::InvalidData("No path specified".to_string()));
-    }
-
-    if let Ok(parsed_url) = url::Url::parse(&value) {
-        value = parsed_url.path().to_string();
-    }
-
-    let normalized = value.replace('\\', "/");
-    let normalized = if normalized.starts_with('/') {
-        normalized
-    } else {
-        format!("/{}", normalized)
-    };
-
-    let parsed = parse_user_data_asset_request_path(normalized.as_str())
-        .map_err(|_| DomainError::InvalidData("Invalid path".to_string()))?
-        .ok_or_else(|| DomainError::InvalidData("Invalid path".to_string()))?;
-
-    if parsed.kind != UserDataAssetKind::UserImage {
-        return Err(DomainError::InvalidData("Invalid path".to_string()));
-    }
-
-    Ok(parsed.relative_path)
 }
 
 #[cfg(test)]

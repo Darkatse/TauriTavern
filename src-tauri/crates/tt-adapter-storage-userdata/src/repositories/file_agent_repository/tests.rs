@@ -560,7 +560,9 @@ async fn list_runs_accepts_legacy_index_without_presentation() {
         .as_object_mut()
         .expect("run json object")
         .remove("presentation");
-    FileAgentRepository::write_json_atomic(&index_path, &legacy)
+    repository
+        .records
+        .write(&index_path, &legacy)
         .await
         .expect("write legacy index");
 
@@ -855,12 +857,11 @@ async fn list_runs_rejects_index_file_with_mismatched_run_id() {
     let repository = FileAgentRepository::new(temp.path().to_path_buf());
     let run = sample_run_with_id("run_index_real");
     repository.create_run(&run).await.expect("create run");
-    FileAgentRepository::write_json_atomic(
-        &temp.path().join("index/runs/run_index_wrong.json"),
-        &run,
-    )
-    .await
-    .expect("write mismatched index");
+    repository
+        .records
+        .write(&temp.path().join("index/runs/run_index_wrong.json"), &run)
+        .await
+        .expect("write mismatched index");
 
     let error = repository
         .list_runs(AgentRunListQuery {
@@ -1080,6 +1081,16 @@ async fn repository_round_trips_invocations() {
         .expect("try load invocation")
         .expect("invocation exists");
     assert_eq!(loaded_optional.profile_id, "default-writer");
+
+    let directory = temp
+        .path()
+        .join("chats/chat_test/runs/run_invocation/invocations");
+    fs::copy(
+        directory.join("inv_root.json"),
+        directory.join(".tauritavern-staged.tmp"),
+    )
+    .await
+    .expect("leave a staged copy");
     assert_eq!(repository.list_invocations(&run.id).await.unwrap().len(), 1);
 }
 

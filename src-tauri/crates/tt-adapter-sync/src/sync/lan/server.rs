@@ -669,6 +669,37 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn unpinned_probe_reports_a_refusal_by_status_alone() {
+        install_rustls_crypto_provider();
+        let temp = tempfile::tempdir().expect("create temp dir");
+        let tls = SelfManagedTls::load_or_create(temp.path()).expect("create TLS identity");
+        let spki_sha256 = tls.spki_sha256().to_string();
+        let app = Router::new().route(
+            "/v2/status",
+            get(|| async { (StatusCode::NOT_FOUND, "some other service's page") }),
+        );
+        let handle = spawn_router(
+            "127.0.0.1:0".parse().unwrap(),
+            Arc::new(tls),
+            spki_sha256,
+            app,
+            recording_events(),
+        )
+        .await
+        .expect("spawn HTTPS server");
+
+        let error = HttpLanPairingClient::new(TEST_USER_AGENT)
+            .probe_device(&format!("https://127.0.0.1:{}", handle.addr.port()), None)
+            .await
+            .expect_err("a refusal is an error")
+            .to_string();
+
+        assert!(error.contains("404 Not Found"), "{error}");
+        assert!(!error.contains("some other service's page"), "{error}");
+        handle.shutdown();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn pair_complete_exchanges_identity_over_pinned_https() {
         let temp = tempfile::tempdir().expect("create temp dir");
         let store = LanPeerStore::new(

@@ -23,11 +23,12 @@ impl AgentInvocationRepository for FileAgentRepository {
                 error
             ))
         })?;
-        Self::write_json_atomic(
-            &directory.join(format!("{}.json", invocation.id)),
-            invocation,
-        )
-        .await
+        self.records
+            .write(
+                &directory.join(format!("{}.json", invocation.id)),
+                invocation,
+            )
+            .await
     }
 
     async fn load_invocation(
@@ -42,7 +43,7 @@ impl AgentInvocationRepository for FileAgentRepository {
             .await?
             .join("invocations")
             .join(format!("{invocation_id}.json"));
-        Self::read_json(&path).await
+        self.records.read(&path).await
     }
 
     async fn try_load_invocation(
@@ -57,42 +58,19 @@ impl AgentInvocationRepository for FileAgentRepository {
             .await?
             .join("invocations")
             .join(format!("{invocation_id}.json"));
-        Self::try_read_json(&path).await
+        self.records.try_read(&path).await
     }
 
     async fn list_invocations(&self, run_id: &str) -> Result<Vec<AgentInvocation>, DomainError> {
         validate_segment(run_id, "run_id")?;
         let directory = self.load_run_dir(run_id).await?.join("invocations");
-        let mut entries = match fs::read_dir(&directory).await {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(error) => {
-                return Err(DomainError::InternalError(format!(
-                    "Failed to read agent invocation directory {}: {}",
-                    directory.display(),
-                    error
-                )));
-            }
-        };
-
-        let mut invocations = Vec::new();
-        while let Some(entry) = entries.next_entry().await.map_err(|error| {
-            DomainError::InternalError(format!(
-                "Failed to read agent invocation directory entry {}: {}",
-                directory.display(),
-                error
-            ))
-        })? {
-            if !entry
-                .file_type()
-                .await
-                .map(|file_type| file_type.is_file())
-                .unwrap_or(false)
-            {
-                continue;
-            }
-            invocations.push(Self::read_json::<AgentInvocation>(&entry.path()).await?);
-        }
+        let mut invocations: Vec<AgentInvocation> = self
+            .records
+            .read_all(&directory)
+            .await?
+            .into_iter()
+            .map(|(_, invocation)| invocation)
+            .collect();
         invocations.sort_by(|left, right| {
             left.created_at
                 .cmp(&right.created_at)
@@ -112,7 +90,9 @@ impl AgentInvocationRepository for FileAgentRepository {
                 error
             ))
         })?;
-        Self::write_json_atomic(&directory.join(format!("{}.json", task.id)), task).await
+        self.records
+            .write(&directory.join(format!("{}.json", task.id)), task)
+            .await
     }
 
     async fn load_task(&self, run_id: &str, task_id: &str) -> Result<AgentTaskRecord, DomainError> {
@@ -123,42 +103,19 @@ impl AgentInvocationRepository for FileAgentRepository {
             .await?
             .join("tasks")
             .join(format!("{task_id}.json"));
-        Self::read_json(&path).await
+        self.records.read(&path).await
     }
 
     async fn list_tasks(&self, run_id: &str) -> Result<Vec<AgentTaskRecord>, DomainError> {
         validate_segment(run_id, "run_id")?;
         let directory = self.load_run_dir(run_id).await?.join("tasks");
-        let mut entries = match fs::read_dir(&directory).await {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(error) => {
-                return Err(DomainError::InternalError(format!(
-                    "Failed to read agent task directory {}: {}",
-                    directory.display(),
-                    error
-                )));
-            }
-        };
-
-        let mut tasks = Vec::new();
-        while let Some(entry) = entries.next_entry().await.map_err(|error| {
-            DomainError::InternalError(format!(
-                "Failed to read agent task directory entry {}: {}",
-                directory.display(),
-                error
-            ))
-        })? {
-            if !entry
-                .file_type()
-                .await
-                .map(|file_type| file_type.is_file())
-                .unwrap_or(false)
-            {
-                continue;
-            }
-            tasks.push(Self::read_json::<AgentTaskRecord>(&entry.path()).await?);
-        }
+        let mut tasks: Vec<AgentTaskRecord> = self
+            .records
+            .read_all(&directory)
+            .await?
+            .into_iter()
+            .map(|(_, task)| task)
+            .collect();
         tasks.sort_by(|left, right| {
             left.created_at
                 .cmp(&right.created_at)

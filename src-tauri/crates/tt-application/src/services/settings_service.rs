@@ -307,7 +307,7 @@ impl SettingsService {
         Ok(())
     }
 
-    /// Takes effect at the next launch, when `SecretService` reads it.
+    /// Takes effect at the next launch, when the services that apply it are built.
     pub async fn set_keys_exposure(&self, allowed: bool) -> Result<(), ApplicationError> {
         let _write = self.tauritavern_settings_write_lock.lock().await;
         let mut settings = self.settings_repository.load_tauritavern_settings().await?;

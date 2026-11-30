@@ -1,11 +1,12 @@
 use std::sync::Arc;
 
-use tauri::State;
+use tauri::{State, WebviewWindow};
 
 use crate::app::AppState;
 use crate::presentation::commands::helpers::{
     ensure_ios_policy_allows, log_command, map_command_error,
 };
+use crate::presentation::commands::import_source::ImportSources;
 use crate::presentation::errors::CommandError;
 use tt_domain::ios_policy::IosPolicyScope;
 use tt_domain::models::extension::{
@@ -62,9 +63,11 @@ pub async fn get_extensions(
 
 #[tauri::command]
 pub async fn install_extension(
+    window: WebviewWindow,
     url: String,
     global: bool,
     branch: Option<String>,
+    locale: String,
     app_state: State<'_, Arc<AppState>>,
 ) -> Result<ExtensionInstallResult, CommandError> {
     log_command("install_extension");
@@ -79,10 +82,11 @@ pub async fn install_extension(
         "extensions.third_party_management",
     )?;
 
+    let sources = ImportSources::new(&window, &app_state, &locale);
     app_state
         .services
         .extension_service
-        .install_extension(&url, global, branch)
+        .install_extension(&url, global, branch, &sources)
         .await
         .map_err(map_command_error("Failed to install extension"))
 }

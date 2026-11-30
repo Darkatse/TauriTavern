@@ -8,6 +8,9 @@ use tt_domain::models::{
     tool::{ToolDescriptionOverride, ToolId},
 };
 
+/// Request headers by name. `None` stands for the value saved under that name.
+pub type McpHeaderValuesDto = BTreeMap<String, Option<String>>;
+
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateMcpServerDto {
@@ -31,7 +34,7 @@ pub struct UpdateMcpServerDto {
     pub registration_id: String,
     pub display_name: String,
     pub endpoint: String,
-    pub headers: BTreeMap<String, String>,
+    pub headers: McpHeaderValuesDto,
     pub protocol_version: McpProtocolVersionPreference,
 }
 
@@ -94,11 +97,19 @@ pub struct McpServerDto {
     pub id: String,
     pub display_name: String,
     pub endpoint: String,
-    pub headers: BTreeMap<String, String>,
+    pub headers: McpHeaderValuesDto,
     pub protocol_version: McpProtocolVersionPreference,
     pub state: McpServerState,
     pub tool_permissions: BTreeMap<String, McpToolPermission>,
     pub tool_description_overrides: BTreeMap<String, ToolDescriptionOverride>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateMcpServerResultDto {
+    pub server: McpServerDto,
+    /// The endpoint, a header or the protocol version changed, which drops the tool catalog.
+    pub connection_changed: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]

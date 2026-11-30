@@ -33,6 +33,7 @@
     "mcp_manager.fieldRequired": "必填",
     "mcp_manager.headerName": "請求標頭名稱",
     "mcp_manager.headerValue": "請求標頭值",
+    "mcp_manager.headerValueSaved": "已儲存，留空即保持不變",
     "mcp_manager.headersPlaintext": "端點憑證和請求標頭值會以明文儲存，並包含在資料備份中。",
     "mcp_manager.hostApiUnavailable": "TauriTavern MCP Host API 不可用",
     "mcp_manager.inputMode": "輸入方式",

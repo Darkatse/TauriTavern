@@ -210,8 +210,14 @@ impl LanPairingClient for HttpLanPairingClient {
                 .map_err(|error| {
                     DomainError::Transient(format!("Cannot connect to {base_url}: {error}"))
                 })?;
-            ensure_success(response, "Cannot read LAN device status")
-                .await?
+            // Never show an unpaired peer's error body to the user.
+            if !response.status().is_success() {
+                return Err(DomainError::InvalidData(format!(
+                    "Cannot read LAN device status ({})",
+                    response.status()
+                )));
+            }
+            response
                 .json::<LanStatusResponse>()
                 .await
                 .map_err(|error| DomainError::InvalidData(error.to_string()))?
