@@ -38,24 +38,42 @@ pub(super) struct ModelSpec {
     pub query_prefix: &'static str,
 }
 
-macro_rules! modelscope_files {
+macro_rules! hub_files {
     (
         repo: $repo:literal,
-        commit: $commit:literal,
-        config: $config:literal,
-        tokenizer: $tokenizer:literal,
-        weights: $weights:literal $(,)?
+        huggingface: $huggingface:literal,
+        modelscope: $modelscope:literal,
+        config: ($config_sha256:literal, $config_size:literal $(,)?),
+        tokenizer: ($tokenizer_sha256:literal, $tokenizer_size:literal $(,)?),
+        weights: ($weights_sha256:literal, $weights_size:literal $(,)?) $(,)?
     ) => {
         ModelFiles {
-            config: modelscope_files!(@file $repo, $commit, "config.json", $config),
-            tokenizer: modelscope_files!(@file $repo, $commit, "tokenizer.json", $tokenizer),
-            weights: modelscope_files!(@file $repo, $commit, "model.safetensors", $weights),
+            config: hub_files!(
+                @file $repo, $huggingface, $modelscope, "config.json", $config_sha256, $config_size
+            ),
+            tokenizer: hub_files!(
+                @file $repo, $huggingface, $modelscope, "tokenizer.json", $tokenizer_sha256,
+                $tokenizer_size
+            ),
+            weights: hub_files!(
+                @file $repo, $huggingface, $modelscope, "model.safetensors", $weights_sha256,
+                $weights_size
+            ),
         }
     };
-    (@file $repo:literal, $commit:literal, $name:literal, $sha256:literal) => {
+    (
+        @file $repo:literal, $huggingface:literal, $modelscope:literal, $name:literal,
+        $sha256:literal, $size:literal
+    ) => {
         PinnedFile {
-            url: concat!("https://modelscope.cn/models/", $repo, "/resolve/", $commit, "/", $name),
             sha256: $sha256,
+            size: $size,
+            urls: &[
+                concat!("https://huggingface.co/", $repo, "/resolve/", $huggingface, "/", $name),
+                concat!(
+                    "https://modelscope.cn/models/", $repo, "/resolve/", $modelscope, "/", $name
+                ),
+            ],
         }
     };
 }
@@ -75,12 +93,22 @@ impl ModelSpec {
     pub const fn of(model: LocalEmbeddingModel) -> Self {
         match model {
             LocalEmbeddingModel::Qwen3Embedding06B => Self {
-                files: modelscope_files! {
+                files: hub_files! {
                     repo: "Qwen/Qwen3-Embedding-0.6B",
-                    commit: "dd3e37eb506b3addbd930037796e25d349ae9010",
-                    config: "b5bf1f51fc45be473a54718cef92448d90a1be001bf9b9a44b8c7f10a19feaa9",
-                    tokenizer: "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a",
-                    weights: "0437e45c94563b09e13cb7a64478fc406947a93cb34a7e05870fc8dcd48e23fd",
+                    huggingface: "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3",
+                    modelscope: "dd3e37eb506b3addbd930037796e25d349ae9010",
+                    config: (
+                        "b5bf1f51fc45be473a54718cef92448d90a1be001bf9b9a44b8c7f10a19feaa9",
+                        727,
+                    ),
+                    tokenizer: (
+                        "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a",
+                        11_423_705,
+                    ),
+                    weights: (
+                        "0437e45c94563b09e13cb7a64478fc406947a93cb34a7e05870fc8dcd48e23fd",
+                        1_191_586_416,
+                    ),
                 },
                 architecture: Architecture::Qwen3,
                 dtype: DType::F16,
@@ -88,12 +116,22 @@ impl ModelSpec {
                 query_prefix: instructed_query!(""),
             },
             LocalEmbeddingModel::HarrierOss270M => Self {
-                files: modelscope_files! {
+                files: hub_files! {
                     repo: "microsoft/harrier-oss-v1-270m",
-                    commit: "759d82bcccc39107ae1a466c81dc44d8f704f166",
-                    config: "f77ed9972d4c5d69e58c4e1ee831d8e38bdbacfa358dfe0ce9a9d1885528976c",
-                    tokenizer: "6852f8d561078cc0cebe70ca03c5bfdd0d60a45f9d2e0e1e4cc05b68e9ec329e",
-                    weights: "90933b6826b61afd9331e0ebe3c0598b421a32eda5fb301a114fe36f306cb51a",
+                    huggingface: "31de22b673913c7d658c0f03f792d77c2dcf8ebd",
+                    modelscope: "759d82bcccc39107ae1a466c81dc44d8f704f166",
+                    config: (
+                        "f77ed9972d4c5d69e58c4e1ee831d8e38bdbacfa358dfe0ce9a9d1885528976c",
+                        1_326,
+                    ),
+                    tokenizer: (
+                        "6852f8d561078cc0cebe70ca03c5bfdd0d60a45f9d2e0e1e4cc05b68e9ec329e",
+                        33_385_008,
+                    ),
+                    weights: (
+                        "90933b6826b61afd9331e0ebe3c0598b421a32eda5fb301a114fe36f306cb51a",
+                        536_221_640,
+                    ),
                 },
                 architecture: Architecture::Gemma3,
                 // Gemma activations overflow F16.
@@ -102,12 +140,22 @@ impl ModelSpec {
                 query_prefix: instructed_query!(" "),
             },
             LocalEmbeddingModel::BekkoA8M => Self {
-                files: modelscope_files! {
+                files: hub_files! {
                     repo: "hotchpotch/bekko-embedding-v1-a8m",
-                    commit: "c531566b9e2e36e9cf052415956367f9b7766f6a",
-                    config: "950f344b034bb96a6ac3da045b1cd5ba037c08d8e4978471d407324622f8878e",
-                    tokenizer: "8bd47075711f75a143d1b78e01a41cc65c1c591b00d3cfeffc23db07adce1392",
-                    weights: "5db74812b69eb6c17845f5ecaab533e6e0816877fcf9639a25dd187862d0e885",
+                    huggingface: "c721113d59a1d91b447450324f51c4b3332c924a",
+                    modelscope: "c531566b9e2e36e9cf052415956367f9b7766f6a",
+                    config: (
+                        "950f344b034bb96a6ac3da045b1cd5ba037c08d8e4978471d407324622f8878e",
+                        1_207,
+                    ),
+                    tokenizer: (
+                        "8bd47075711f75a143d1b78e01a41cc65c1c591b00d3cfeffc23db07adce1392",
+                        34_363_442,
+                    ),
+                    weights: (
+                        "5db74812b69eb6c17845f5ecaab533e6e0816877fcf9639a25dd187862d0e885",
+                        211_952_896,
+                    ),
                 },
                 architecture: Architecture::ModernBert,
                 dtype: DType::F32,

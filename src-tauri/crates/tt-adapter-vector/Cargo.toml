@@ -18,6 +18,7 @@ tokio = { version = "1", default-features = false, features = ["macros", "rt", "
 tokenizers = { version = "0.23.2", default-features = false, features = ["fancy-regex"] }
 tracing = "0.1"
 tt-adapter-http = { path = "../tt-adapter-http" }
+tt-contracts = { path = "../tt-contracts" }
 tt-domain = { path = "../tt-domain" }
 tt-ports = { path = "../tt-ports" }
 

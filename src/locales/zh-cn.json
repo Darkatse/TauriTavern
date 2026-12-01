@@ -2067,6 +2067,7 @@
     "Harrier 270M · Balanced · 570 MB": "Harrier 270M · 均衡 · 570 MB",
     "Bekko A8M · Fastest · 250 MB": "Bekko A8M · 极速 · 250 MB",
     "Downloaded on first use. Each model keeps its own index, so switching models vectorizes content again.": "首次使用时下载。每个模型有独立的索引，切换模型后会重新向量化。",
+    "Downloading ${0}": "正在下载 ${0}",
     "Hint: Set your Chutes API key in API Connections.": "提示：在 API 连接设置中设置 Chutes API 密钥。",
     "Hint: Set your Electron Hub API key in API Connections.": "提示：在 API 连接设置中设置 Electron Hub API 密钥。",
     "Secondary Embedding endpoint URL": "次级向量化端点 URL",

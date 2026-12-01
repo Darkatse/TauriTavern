@@ -9195,6 +9195,7 @@ name = "tt-adapter-http"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "futures-util",
  "rcgen 0.14.10",
  "reqwest",
  "rustls",
@@ -9410,6 +9411,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tt-adapter-http",
+ "tt-contracts",
  "tt-domain",
  "tt-ports",
 ]

@@ -46,7 +46,7 @@ same-origin route
 
 ## 4. Embedding source
 
-- `transformers`：本地模型由 `LocalEmbeddingModel` 列出，Vector 设置按质量优先、均衡、极速三档提供，未携带 `model` 时使用默认的 `Qwen/Qwen3-Embedding-0.6B`。模型首次使用时从 ModelScope 按固定 commit 与 SHA-256 下载；query 前缀与池化方式遵循各自的模型卡，document 保持原文。
+- `transformers`：本地模型由 `LocalEmbeddingModel` 列出，Vector 设置按质量优先、均衡、极速三档提供，未携带 `model` 时使用默认的 `Qwen/Qwen3-Embedding-0.6B`。模型首次使用时从 Hugging Face 与 ModelScope 按固定 commit 与 SHA-256 下载，下载期间 repository 经 `LocalModelDownloadEventPublisher` 发布进度，Vector 扩展以提示框显示；query 前缀与池化方式遵循各自的模型卡，document 保持原文。
 - `webllm`：沿用前端预计算映射。
 - `koboldcpp`：兼容 `/api/backends/kobold/embed`，并把服务端报告的实际 embedding model 带入 Vector scope，避免同一 endpoint 换模型后混合向量空间。
 - OpenAI-compatible、Cohere、Nomic、Google AI Studio、Vertex AI、Extras、Ollama、llama.cpp、vLLM：由 provider HTTP adapter 按各自协议发送。

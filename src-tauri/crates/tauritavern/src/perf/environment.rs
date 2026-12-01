@@ -22,6 +22,7 @@ use tt_application::services::bundled_template_service::BundledTemplateService;
 use tt_contracts::lan_discovery::LanDiscoveredDevice;
 use tt_contracts::sync::SyncJobEvent;
 use tt_contracts::sync_automation::{SyncAutomationStatus, SyncAutomationToastEvent};
+use tt_contracts::vector::LocalModelDownloadEvent;
 use tt_domain::errors::DomainError;
 use tt_ports::bundled_template::BundledTemplateStore;
 use tt_ports::data_archive::{
@@ -30,6 +31,7 @@ use tt_ports::data_archive::{
 };
 use tt_ports::lan_discovery::LanDiscoveryHost;
 use tt_ports::lan_sync::{LanPairingApprovalRequest, LanServerEvents, PairingApproval};
+use tt_ports::repositories::vector_repository::LocalModelDownloadEventPublisher;
 use tt_ports::sync::SyncJobEventPublisher;
 use tt_ports::sync_automation::SyncAutomationEventPublisher;
 
@@ -118,6 +120,7 @@ pub(super) async fn start_backend(app: &App<MockRuntime>, root: &Path) -> Result
         lan_discovery_host: Arc::new(Detached),
         lan_server_events: Arc::new(Detached),
         sync_automation_events: Arc::new(Detached),
+        local_model_download_events: Arc::new(Detached),
     };
     let state = AppState::new(environment, runtime_paths, startup_profile)
         .await
@@ -226,6 +229,10 @@ impl DataArchiveFileGateway for Detached {
 
 impl SyncJobEventPublisher for Detached {
     fn publish_sync_job(&self, _event: SyncJobEvent) {}
+}
+
+impl LocalModelDownloadEventPublisher for Detached {
+    fn publish_local_model_download(&self, _event: LocalModelDownloadEvent) {}
 }
 
 impl SyncAutomationEventPublisher for Detached {

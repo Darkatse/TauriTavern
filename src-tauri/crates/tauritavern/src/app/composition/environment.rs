@@ -9,6 +9,7 @@ use tt_ports::data_archive::DataArchiveFileGateway;
 use tt_ports::generation_background::GenerationBackgroundRuntime;
 use tt_ports::lan_discovery::LanDiscoveryHost;
 use tt_ports::lan_sync::{LanServerEvents, PairingApproval};
+use tt_ports::repositories::vector_repository::LocalModelDownloadEventPublisher;
 use tt_ports::sync::SyncJobEventPublisher;
 use tt_ports::sync_automation::SyncAutomationEventPublisher;
 
@@ -27,4 +28,5 @@ pub(crate) struct HostEnvironment {
     pub(crate) lan_discovery_host: Arc<dyn LanDiscoveryHost>,
     pub(crate) lan_server_events: Arc<dyn LanServerEvents>,
     pub(crate) sync_automation_events: Arc<dyn SyncAutomationEventPublisher>,
+    pub(crate) local_model_download_events: Arc<dyn LocalModelDownloadEventPublisher>,
 }

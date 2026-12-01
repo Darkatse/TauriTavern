@@ -38,6 +38,7 @@ import { WebLlmVectorProvider } from './webllm.js';
 import { removeReasoningFromString } from '../../reasoning.js';
 import { oai_settings } from '../../openai.js';
 import { reciprocalRankFusion } from './rank-fusion.js';
+import { showLocalModelDownloads } from './local-model-download.js';
 
 /**
  * @typedef {object} HashedMessage
@@ -1864,6 +1865,7 @@ export async function init() {
         Object.assign(extension_settings.vectors, settings);
         saveSettingsDebounced();
     });
+    await showLocalModelDownloads();
     $('#vector_altEndpointUrl_enabled').prop('checked', settings.use_alt_endpoint).on('input', () => {
         settings.use_alt_endpoint = $('#vector_altEndpointUrl_enabled').prop('checked');
         Object.assign(extension_settings.vectors, settings);

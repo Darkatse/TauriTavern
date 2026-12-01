@@ -5,20 +5,23 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
 
-use tt_adapter_http::{HttpClientPool, PinnedFileCache};
+use tt_adapter_http::{HttpClientPool, PinnedFile, PinnedFileCache};
 use tt_domain::errors::DomainError;
 use tt_ports::repositories::vector_repository::{
     LocalEmbeddingModel, LocalEmbeddingRepository, LocalEmbeddingRequest,
+    LocalModelDownloadEventPublisher,
 };
 
 use embedder::Embedder;
 use model_spec::ModelSpec;
+use progress::DownloadProgress;
 
 mod embedder;
 mod gemma3;
 mod layers;
 mod model_spec;
 mod modernbert;
+mod progress;
 
 /// Changing the truncation limit requires a new index profile for every affected model.
 const MAX_TOKENS: usize = 8_192;
@@ -34,14 +37,20 @@ type EmbedderGuard = OwnedRwLockReadGuard<Option<LoadedModel>, Embedder>;
 
 pub struct CandleLocalEmbeddingRepository {
     files: PinnedFileCache,
+    downloads: Arc<dyn LocalModelDownloadEventPublisher>,
     /// Inference holds a read guard until the blocking task finishes; only then can a switch unload it.
     loaded: Arc<RwLock<Option<LoadedModel>>>,
 }
 
 impl CandleLocalEmbeddingRepository {
-    pub fn new(cache_dir: PathBuf, http_clients: Arc<HttpClientPool>) -> Self {
+    pub fn new(
+        cache_dir: PathBuf,
+        http_clients: Arc<HttpClientPool>,
+        downloads: Arc<dyn LocalModelDownloadEventPublisher>,
+    ) -> Self {
         Self {
             files: PinnedFileCache::new(cache_dir, http_clients),
+            downloads,
             loaded: Arc::new(RwLock::new(None)),
         }
     }
@@ -73,9 +82,7 @@ impl CandleLocalEmbeddingRepository {
             tracing::warn!(%error, "Local embedding model cache keeps stale files");
         }
 
-        let config = self.files.get(spec.files.config).await?;
-        let tokenizer = self.files.get(spec.files.tokenizer).await?;
-        let weights = self.files.get(spec.files.weights).await?;
+        let [config, tokenizer, weights] = self.fetch(model, spec.files.all()).await?;
         tokio::task::spawn_blocking(move || Embedder::load(&spec, &config, &tokenizer, &weights))
             .await
             .map_err(|error| {
@@ -87,6 +94,25 @@ impl CandleLocalEmbeddingRepository {
                     model.id()
                 ))
             })
+    }
+
+    async fn fetch<const N: usize>(
+        &self,
+        model: LocalEmbeddingModel,
+        files: [PinnedFile; N],
+    ) -> Result<[PathBuf; N], DomainError> {
+        let total = files.iter().map(|file| file.size).sum();
+        let mut progress = DownloadProgress::new(self.downloads.as_ref(), model, total);
+        let mut paths = Vec::with_capacity(N);
+        for file in files {
+            paths.push(
+                self.files
+                    .get(file, |received| progress.receive(received))
+                    .await?,
+            );
+            progress.complete(file.size);
+        }
+        Ok(paths.try_into().expect("one path for each file"))
     }
 }
 

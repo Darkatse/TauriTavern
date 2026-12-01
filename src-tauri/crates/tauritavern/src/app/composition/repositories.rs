@@ -405,6 +405,7 @@ pub(super) async fn build(
         Arc::new(CandleLocalEmbeddingRepository::new(
             data_root.join("_cache").join("embedding-models"),
             http_client_pool,
+            environment.local_model_download_events.clone(),
         ));
 
     Ok(AppRepositories {

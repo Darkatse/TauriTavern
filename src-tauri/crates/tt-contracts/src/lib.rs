@@ -16,5 +16,6 @@ pub mod safe_mode;
 pub mod settings;
 pub mod sync;
 pub mod sync_automation;
+pub mod vector;
 pub mod window_layout;
 pub mod world_info;

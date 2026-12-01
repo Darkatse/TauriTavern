@@ -165,11 +165,11 @@ impl MiktikTokenizerRepository {
 
     fn registered_source(id: &str) -> Option<TokenizerSource> {
         let bundled = |name, bytes| (name, SourceOrigin::Bundled(bytes));
-        let remote = |name, url, compression, sha256| {
+        let remote = |name, urls: &'static [&'static str], compression, sha256, size| {
             (
                 name,
                 SourceOrigin::Remote {
-                    file: PinnedFile { url, sha256 },
+                    file: PinnedFile { sha256, size, urls },
                     compression,
                 },
             )
@@ -182,73 +182,86 @@ impl MiktikTokenizerRepository {
             "qwen2" => bundled("qwen2.json", QWEN2_JSON_BROTLI),
             "qwen3.5" => bundled("qwen3.5.json", QWEN3_5_JSON_BROTLI),
             "glm" => bundled("glm.json", GLM_JSON_BROTLI),
-            // Downloaded rather than bundled, so that TauriTavern does not redistribute it under
-            // MiniMax's license. ModelScope is reachable where Hugging Face is not.
+            // Download at runtime to avoid redistributing the tokenizer under MiniMax's license.
             "minimax" => remote(
                 "minimax.json",
-                "https://modelscope.cn/models/MiniMax/MiniMax-M3/resolve/master/tokenizer.json",
+                &[
+                    "https://huggingface.co/MiniMaxAI/MiniMax-M3/resolve/8f11016727d9e05be3ca12d45ce8ad88ccb2bafe/tokenizer.json",
+                    "https://modelscope.cn/models/MiniMax/MiniMax-M3/resolve/4b6f7c82f6bb10ca1abeae6edaf97168ec8ae6f3/tokenizer.json",
+                ],
                 ResourceCompression::None,
                 "bb1f1626cf01448f1e3b6036d0a061ffc66c91d9046aada14ea23a5441b5ad6e",
+                9_731_500,
             ),
             "llama3" => remote(
                 "llama3.json",
-                sillytavern!("llama3.json"),
+                &[sillytavern!("llama3.json")],
                 ResourceCompression::None,
                 "7a413fb6f10a3e285a400d7cc9b8959c32116caf81ba8a60a4ec26b9aca2bd25",
+                6_082_250,
             ),
             "llama" => remote(
                 "llama.model",
-                sillytavern!("llama.model"),
+                &[sillytavern!("llama.model")],
                 ResourceCompression::None,
                 "9e556afd44213b6bd1be2b850ebbbd98f5481437a8021afaf58ee7fb1818d347",
+                499_723,
             ),
             "mistral" => remote(
                 "mistral.model",
-                sillytavern!("mistral.model"),
+                &[sillytavern!("mistral.model")],
                 ResourceCompression::None,
                 "dadfd56d766715c61d2ef780a525ab43b8e6da4de6865bda3d95fdef5e134055",
+                493_443,
             ),
             "yi" => remote(
                 "yi.model",
-                sillytavern!("yi.model"),
+                &[sillytavern!("yi.model")],
                 ResourceCompression::None,
                 "386c49cf943d71aa110361135338c50e38beeff0a66593480421f37b319e1a39",
+                1_033_105,
             ),
             "jamba" => remote(
                 "jamba.model",
-                sillytavern!("jamba.model"),
+                &[sillytavern!("jamba.model")],
                 ResourceCompression::None,
                 "8b0df4fb43262c452ef37061951a06df4c63ca191d02a60ea08f14428af24376",
+                1_124_714,
             ),
             "nerdstash" => remote(
                 "nerdstash.model",
-                sillytavern!("nerdstash.model"),
+                &[sillytavern!("nerdstash.model")],
                 ResourceCompression::None,
                 "578fa0ed4d6dbee435f21d7f7a741506d09cdd93cce241008abf725407cbdb41",
+                1_033_724,
             ),
             "nerdstash_v2" => remote(
                 "nerdstash_v2.model",
-                sillytavern!("nerdstash_v2.model"),
+                &[sillytavern!("nerdstash_v2.model")],
                 ResourceCompression::None,
                 "005ad680b10f1abd406bdb0ca9c6a5d83fc1f6e0a855bdd1942c1ceab1fb47ab",
+                1_033_744,
             ),
             "command-r" => remote(
                 "command-r.json",
-                sillytavern_tokenizers!("command-r.json.gz"),
+                &[sillytavern_tokenizers!("command-r.json.gz")],
                 ResourceCompression::Gzip,
                 "132fc87df0e48b604b0888c2519f920f63757b9a85d74be698f3a1851d840007",
+                3_688_933,
             ),
             "command-a" => remote(
                 "command-a.json",
-                sillytavern_tokenizers!("command-a.json.gz"),
+                &[sillytavern_tokenizers!("command-a.json.gz")],
                 ResourceCompression::Gzip,
                 "cb15a5c52a21d51f342cc47360285715364a1cf60eedc078e1f97dd9f0c16e0c",
+                3_689_028,
             ),
             "nemo" => remote(
                 "nemo.json",
-                sillytavern_tokenizers!("nemo.json.gz"),
+                &[sillytavern_tokenizers!("nemo.json.gz")],
                 ResourceCompression::Gzip,
                 "97bb0b00f9c33bd9919283325eca46213c0aa991e984ea6799203d2872a63086",
+                2_345_925,
             ),
             _ => return None,
         };
@@ -371,7 +384,7 @@ impl MiktikTokenizerRepository {
                 .await??,
             ),
             SourceOrigin::Remote { file, compression } => {
-                Some(self.remote_source(file, compression).await?)
+                Some(self.remote_source(source.name, file, compression).await?)
             }
         };
         let artifact = blocking("Tokenizer compile", move || {
@@ -387,13 +400,18 @@ impl MiktikTokenizerRepository {
 
     async fn remote_source(
         &self,
+        name: &'static str,
         file: PinnedFile,
         compression: ResourceCompression,
     ) -> Result<Vec<u8>, PrepareError> {
-        let path = self.sources.get(file).await.map_err(|error| match error {
-            error @ DomainError::FileIo { .. } => PrepareError::Other(error),
-            error => PrepareError::Download(error),
-        })?;
+        let path = self
+            .sources
+            .get(file, |_| {})
+            .await
+            .map_err(|error| match error {
+                error @ DomainError::FileIo { .. } => PrepareError::Other(error),
+                error => PrepareError::Download(error),
+            })?;
         let payload = tokio::fs::read(&path).await.map_err(|error| {
             DomainError::InternalError(format!(
                 "Failed to read tokenizer source '{}': {error}",
@@ -401,7 +419,7 @@ impl MiktikTokenizerRepository {
             ))
         })?;
         Ok(blocking("Tokenizer source", move || {
-            decompress(&payload, compression, file.url)
+            decompress(&payload, compression, name)
         })
         .await??)
     }

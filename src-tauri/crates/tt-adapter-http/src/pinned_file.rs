@@ -5,8 +5,9 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use futures_util::future::select_ok;
 use reqwest::header::RANGE;
-use reqwest::{Response, StatusCode};
+use reqwest::{Client, Response, StatusCode};
 use sha2::{Digest, Sha256};
 use tokio::fs::{self, File, OpenOptions};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt, BufWriter};
@@ -19,8 +20,10 @@ const IO_BUFFER_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PinnedFile {
-    pub url: &'static str,
     pub sha256: &'static str,
+    pub size: u64,
+    /// Mirrors must serve identical bytes so downloads can resume across mirrors.
+    pub urls: &'static [&'static str],
 }
 
 impl PinnedFile {
@@ -45,14 +48,19 @@ impl PinnedFileCache {
         }
     }
 
-    pub async fn get(&self, file: PinnedFile) -> Result<PathBuf, DomainError> {
+    /// Progress counts bytes from the start of the file, including the resumed prefix.
+    pub async fn get(
+        &self,
+        file: PinnedFile,
+        on_progress: impl FnMut(u64),
+    ) -> Result<PathBuf, DomainError> {
         let path = self.dir.join(file.sha256);
         if exists(&path).await? {
             return Ok(path);
         }
         let _writer = self.writer.lock().await;
         if !exists(&path).await? {
-            self.download(file, &path).await?;
+            self.download(file, &path, on_progress).await?;
         }
         Ok(path)
     }
@@ -88,7 +96,12 @@ impl PinnedFileCache {
         Ok(())
     }
 
-    async fn download(&self, file: PinnedFile, path: &Path) -> Result<(), DomainError> {
+    async fn download(
+        &self,
+        file: PinnedFile,
+        path: &Path,
+        mut on_progress: impl FnMut(u64),
+    ) -> Result<(), DomainError> {
         fs::create_dir_all(&self.dir)
             .await
             .map_err(|error| file_error("create", &self.dir, error))?;
@@ -107,17 +120,9 @@ impl PinnedFileCache {
             .await
             .map_err(|error| file_error("read", &partial_path, error))?;
 
-        let mut request = self
-            .http_clients
-            .client(HttpClientProfile::PinnedFile)?
-            .get(file.url);
-        if received > 0 {
-            request = request.header(RANGE, format!("bytes={received}-"));
-        }
-        let response = request.send().await.map_err(upstream::request_failure)?;
-        let rest = match response.status() {
-            StatusCode::PARTIAL_CONTENT if received > 0 => Some(response),
-            StatusCode::OK => {
+        let (location, answer) = self.first_answer(file, received).await?;
+        let rest = match answer {
+            Answer::Full(response) => {
                 partial
                     .set_len(0)
                     .await
@@ -127,19 +132,21 @@ impl PinnedFileCache {
                     .await
                     .map_err(|error| file_error("rewind", &partial_path, error))?;
                 digest = Sha256::new();
-                Some(response)
+                Some((response, 0))
             }
-            // A 416 can mean the partial file is complete; the digest decides.
-            StatusCode::RANGE_NOT_SATISFIABLE if received > 0 => None,
-            status => {
-                return Err(DomainError::InternalError(format!(
-                    "{} responded with HTTP {status}",
-                    file.url
-                )));
-            }
+            Answer::Remainder(response) => Some((response, received)),
+            Answer::NoRemainder => None,
         };
-        if let Some(response) = rest {
-            append(response, &mut partial, &partial_path, &mut digest).await?;
+        if let Some((response, offset)) = rest {
+            append(
+                response,
+                offset,
+                &mut partial,
+                &partial_path,
+                &mut digest,
+                &mut on_progress,
+            )
+            .await?;
         }
         partial
             .sync_all()
@@ -153,14 +160,59 @@ impl PinnedFileCache {
                 .await
                 .map_err(|error| file_error("remove", &partial_path, error))?;
             return Err(DomainError::InternalError(format!(
-                "{} has SHA-256 {actual}, expected {}",
-                file.url, file.sha256
+                "Downloading from {location} produced SHA-256 {actual}, expected {}",
+                file.sha256
             )));
         }
         fs::rename(&partial_path, path)
             .await
             .map_err(|error| file_error("publish", path, error))
     }
+
+    async fn first_answer(
+        &self,
+        file: PinnedFile,
+        received: u64,
+    ) -> Result<(&'static str, Answer), DomainError> {
+        let client = &self.http_clients.client(HttpClientProfile::PinnedFile)?;
+        let asks = file
+            .urls
+            .iter()
+            .map(|&location| Box::pin(ask(client, location, received)));
+        let (answer, _) = select_ok(asks).await?;
+        Ok(answer)
+    }
+}
+
+enum Answer {
+    Full(Response),
+    Remainder(Response),
+    /// A 416, which can mean the partial file is complete; the digest decides.
+    NoRemainder,
+}
+
+async fn ask(
+    client: &Client,
+    location: &'static str,
+    received: u64,
+) -> Result<(&'static str, Answer), DomainError> {
+    let mut request = client.get(location);
+    if received > 0 {
+        request = request.header(RANGE, format!("bytes={received}-"));
+    }
+    let response = request.send().await.map_err(upstream::request_failure)?;
+    let answer = match response.status() {
+        StatusCode::OK => Answer::Full(response),
+        StatusCode::PARTIAL_CONTENT if received > 0 => Answer::Remainder(response),
+        StatusCode::RANGE_NOT_SATISFIABLE if received > 0 => Answer::NoRemainder,
+        status => {
+            tracing::warn!(location, %status, "pinned file location failed");
+            return Err(DomainError::InternalError(format!(
+                "{location} responded with HTTP {status}"
+            )));
+        }
+    };
+    Ok((location, answer))
 }
 
 async fn digest_file(file: &mut File, digest: &mut Sha256) -> io::Result<u64> {
@@ -178,11 +230,14 @@ async fn digest_file(file: &mut File, digest: &mut Sha256) -> io::Result<u64> {
 
 async fn append(
     mut response: Response,
+    offset: u64,
     file: &mut File,
     path: &Path,
     digest: &mut Sha256,
+    on_progress: &mut impl FnMut(u64),
 ) -> Result<(), DomainError> {
     let endpoint = response.url().clone();
+    let mut received = offset;
     let mut writer = BufWriter::with_capacity(IO_BUFFER_BYTES, file);
     while let Some(chunk) = response
         .chunk()
@@ -194,6 +249,8 @@ async fn append(
             .write_all(&chunk)
             .await
             .map_err(|error| file_error("write", path, error))?;
+        received += chunk.len() as u64;
+        on_progress(received);
     }
     writer
         .flush()
@@ -229,6 +286,7 @@ mod tests {
     use std::net::TcpListener;
     use std::sync::mpsc::{self, Receiver};
     use std::thread;
+    use std::time::Duration;
 
     use super::*;
 
@@ -236,6 +294,14 @@ mod tests {
 
     fn leak(text: String) -> &'static str {
         Box::leak(text.into_boxed_str())
+    }
+
+    fn pinned(urls: &[&'static str]) -> PinnedFile {
+        PinnedFile {
+            sha256: leak(hex(&Sha256::digest(CONTENT))),
+            size: CONTENT.len() as u64,
+            urls: Box::leak(urls.into()),
+        }
     }
 
     fn serve_once(response: Vec<u8>) -> (&'static str, Receiver<Option<String>>) {
@@ -292,34 +358,48 @@ mod tests {
         ] {
             let temp = tempfile::tempdir().unwrap();
             let (url, range) = serve_once(answer);
-            let file = PinnedFile {
-                url,
-                sha256: leak(hex(&Sha256::digest(CONTENT))),
-            };
+            let file = pinned(&[url]);
             std::fs::write(temp.path().join(file.partial_name()), head).unwrap();
             std::fs::create_dir_all(temp.path().join("older-layout").join("blobs")).unwrap();
             std::fs::write(temp.path().join("stale"), b"stale").unwrap();
             let cache = cache(temp.path());
+            let mut arrived = 0;
 
             cache.keep_only(&[file]).await.unwrap();
-            let path = cache.get(file).await.unwrap();
+            let path = cache.get(file, |bytes| arrived = bytes).await.unwrap();
 
             assert_eq!(range.recv().unwrap().as_deref(), Some("bytes=10-"));
             assert_eq!(std::fs::read(&path).unwrap(), CONTENT);
+            assert_eq!(arrived, file.size);
             assert_eq!(entries(temp.path()), [OsString::from(file.sha256)]);
         }
+    }
+
+    #[tokio::test]
+    async fn a_location_that_never_answers_does_not_hold_up_the_download() {
+        let temp = tempfile::tempdir().unwrap();
+        // The connection waits in the backlog, so the request is sent but never answered.
+        let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+        let silent_url = leak(format!("http://{}/file", silent.local_addr().unwrap()));
+        let (url, _range) = serve_once(response("200 OK", CONTENT));
+
+        let cache = cache(temp.path());
+        let download = cache.get(pinned(&[silent_url, url]), |_| {});
+        let path = tokio::time::timeout(Duration::from_secs(10), download)
+            .await
+            .expect("the download waited for the silent location")
+            .unwrap();
+
+        assert_eq!(std::fs::read(path).unwrap(), CONTENT);
     }
 
     #[tokio::test]
     async fn a_file_with_another_sha256_is_never_published() {
         let temp = tempfile::tempdir().unwrap();
         let (url, _range) = serve_once(response("200 OK", b"Another file."));
-        let file = PinnedFile {
-            url,
-            sha256: leak(hex(&Sha256::digest(CONTENT))),
-        };
+        let file = pinned(&[url]);
 
-        let error = cache(temp.path()).get(file).await.unwrap_err();
+        let error = cache(temp.path()).get(file, |_| {}).await.unwrap_err();
 
         assert!(
             error

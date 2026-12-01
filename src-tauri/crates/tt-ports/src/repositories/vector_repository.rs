@@ -4,6 +4,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use tt_contracts::vector::LocalModelDownloadEvent;
 use tt_domain::errors::DomainError;
 use tt_domain::models::siliconflow::SiliconFlowEndpoint;
 use tt_domain::models::vertex_ai::VertexAiConnection;
@@ -198,6 +199,10 @@ pub trait RemoteEmbeddingRepository: Send + Sync {
 #[async_trait]
 pub trait LocalEmbeddingRepository: Send + Sync {
     async fn embed(&self, request: LocalEmbeddingRequest) -> Result<Vec<Vec<f32>>, DomainError>;
+}
+
+pub trait LocalModelDownloadEventPublisher: Send + Sync {
+    fn publish_local_model_download(&self, event: LocalModelDownloadEvent);
 }
 
 #[cfg(test)]

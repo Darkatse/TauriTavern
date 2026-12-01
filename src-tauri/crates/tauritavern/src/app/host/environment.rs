@@ -7,7 +7,7 @@ use crate::infrastructure::agent_extension_tools::AgentExtensionTools;
 use crate::infrastructure::bundled_resources::BundledResourceStore;
 use crate::infrastructure::logging::llm_api_logs::LlmApiLogStore;
 use crate::infrastructure::persistence::data_archive_adapters::TauriDataArchiveFileGateway;
-use crate::infrastructure::sync_host;
+use crate::infrastructure::{sync_host, vector_host};
 use tt_adapter_http::HttpClientPool;
 use tt_adapter_storage_core::commit_stage::PageGeneration;
 
@@ -28,5 +28,6 @@ pub(crate) fn host_environment(app_handle: &AppHandle) -> HostEnvironment {
         lan_discovery_host: sync_host::lan_discovery_host(app_handle),
         lan_server_events: sync_host::lan_server_events(app_handle),
         sync_automation_events: sync_host::sync_automation_events(app_handle),
+        local_model_download_events: vector_host::local_model_download_events(app_handle),
     }
 }
