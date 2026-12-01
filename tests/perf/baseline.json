@@ -4,53 +4,53 @@
     "steps": {
         "app/startup": {
             "frontend": {
-                "elements": 13619,
+                "elements": 13628,
                 "scrollContainers": 82,
-                "liveNodes": 42636,
+                "liveNodes": 42672,
                 "layoutObjects": 3857,
-                "eventListeners": 3353
+                "eventListeners": 3358
             },
             "backend": {
-                "allocatedBytes": 35208019,
-                "allocations": 24831,
-                "readBytes": 6278344,
-                "readOps": 396,
-                "resultBytes": 743008,
-                "writeBytes": 34279,
+                "allocatedBytes": 35167956,
+                "allocations": 24840,
+                "readBytes": 6278430,
+                "readOps": 394,
+                "resultBytes": 743066,
+                "writeBytes": 34299,
                 "writeOps": 4,
-                "instructions": 41244832
+                "instructions": 41296771
             }
         },
         "assistant/open-session": {
             "frontend": {
                 "eventDispatches": 28,
-                "styleRecalcs": 19,
+                "styleRecalcs": 21,
                 "forcedStyleRecalcs": 8,
-                "elementsRestyled": 413,
+                "elementsRestyled": 417,
                 "layouts": 7,
                 "forcedLayouts": 4,
-                "layoutObjectsLaidOut": 835,
-                "frames": 9,
-                "compositorUpdates": 2,
+                "layoutObjectsLaidOut": 819,
+                "frames": 11,
+                "compositorUpdates": 4,
                 "requests": 2,
                 "consoleMessages": 0,
                 "hostBytes": 239302,
-                "elements": 14530,
+                "elements": 14539,
                 "scrollContainers": 89,
-                "liveNodes": 43959,
+                "liveNodes": 43995,
                 "layoutObjects": 4360,
-                "eventListeners": 3512,
-                "jsAllocatedBytes": 4673796
+                "eventListeners": 3517,
+                "jsAllocatedBytes": 4658100
             },
             "backend": {
-                "allocatedBytes": 3612173,
-                "allocations": 3504,
-                "readBytes": 1121286,
+                "allocatedBytes": 3607811,
+                "allocations": 3503,
+                "readBytes": 1122508,
                 "readOps": 189,
                 "resultBytes": 247855,
                 "writeBytes": 0,
                 "writeOps": 0,
-                "instructions": 50781459
+                "instructions": 50859444
             }
         },
         "assistant/load-older": {
@@ -67,22 +67,22 @@
                 "requests": 0,
                 "consoleMessages": 0,
                 "hostBytes": 221488,
-                "elements": 17742,
+                "elements": 17751,
                 "scrollContainers": 98,
-                "liveNodes": 48329,
+                "liveNodes": 48365,
                 "layoutObjects": 4726,
-                "eventListeners": 3995,
-                "jsAllocatedBytes": 4923748
+                "eventListeners": 4000,
+                "jsAllocatedBytes": 4928392
             },
             "backend": {
-                "allocatedBytes": 3854763,
+                "allocatedBytes": 3854329,
                 "allocations": 1479,
                 "readBytes": 1180026,
                 "readOps": 24,
                 "resultBytes": 221769,
                 "writeBytes": 0,
                 "writeOps": 0,
-                "instructions": 5770210
+                "instructions": 5783689
             }
         },
         "character/open-heavy-card": {
@@ -98,109 +98,109 @@
                 "compositorUpdates": 0,
                 "requests": 1,
                 "consoleMessages": 19,
-                "hostBytes": 4490165,
-                "elements": 7928,
+                "hostBytes": 4490185,
+                "elements": 7937,
                 "scrollContainers": 14,
-                "liveNodes": 28137,
+                "liveNodes": 28173,
                 "layoutObjects": 499,
-                "eventListeners": 3343,
-                "jsAllocatedBytes": 10429296
+                "eventListeners": 3348,
+                "jsAllocatedBytes": 10414580
             },
             "backend": {
-                "allocatedBytes": 44939573,
-                "allocations": 32293,
-                "readBytes": 2964389,
+                "allocatedBytes": 44938374,
+                "allocations": 32295,
+                "readBytes": 2964429,
                 "readOps": 21,
-                "resultBytes": 4299594,
-                "writeBytes": 42061,
+                "resultBytes": 4299593,
+                "writeBytes": 42101,
                 "writeOps": 3,
-                "instructions": 152022105
+                "instructions": 152527422
             }
         },
         "character/open-back": {
             "frontend": {
                 "eventDispatches": 24,
-                "styleRecalcs": 17,
+                "styleRecalcs": 18,
                 "forcedStyleRecalcs": 11,
-                "elementsRestyled": 760,
-                "layouts": 5,
+                "elementsRestyled": 761,
+                "layouts": 6,
                 "forcedLayouts": 2,
-                "layoutObjectsLaidOut": 811,
-                "frames": 6,
-                "compositorUpdates": 0,
+                "layoutObjectsLaidOut": 814,
+                "frames": 7,
+                "compositorUpdates": 1,
                 "requests": 1,
                 "consoleMessages": 36,
-                "hostBytes": 77754,
-                "elements": 13724,
+                "hostBytes": 77774,
+                "elements": 13733,
                 "scrollContainers": 88,
-                "liveNodes": 42886,
+                "liveNodes": 42922,
                 "layoutObjects": 4118,
-                "eventListeners": 3417,
-                "jsAllocatedBytes": 38253344
+                "eventListeners": 3422,
+                "jsAllocatedBytes": 38225952
             },
             "backend": {
-                "allocatedBytes": 17308192,
-                "allocations": 1566,
-                "readBytes": 105621,
+                "allocatedBytes": 17307331,
+                "allocations": 1568,
+                "readBytes": 105661,
                 "readOps": 15,
-                "resultBytes": 48702,
-                "writeBytes": 29110,
+                "resultBytes": 48701,
+                "writeBytes": 29130,
                 "writeOps": 2,
-                "instructions": 4453108
+                "instructions": 4462932
             }
         },
         "chat/send-and-stream": {
             "frontend": {
                 "eventDispatches": 10,
-                "styleRecalcs": 27,
+                "styleRecalcs": 26,
                 "forcedStyleRecalcs": 3,
-                "elementsRestyled": 276,
-                "layouts": 26,
+                "elementsRestyled": 270,
+                "layouts": 25,
                 "forcedLayouts": 0,
-                "layoutObjectsLaidOut": 258,
+                "layoutObjectsLaidOut": 255,
                 "frames": 18,
                 "compositorUpdates": 1,
                 "requests": 1,
                 "consoleMessages": 64,
                 "hostBytes": 190910,
-                "elements": 13876,
+                "elements": 13885,
                 "scrollContainers": 84,
-                "liveNodes": 43282,
+                "liveNodes": 43318,
                 "layoutObjects": 3942,
-                "eventListeners": 3419,
-                "jsAllocatedBytes": 19555728
+                "eventListeners": 3424,
+                "jsAllocatedBytes": 19544252
             },
             "backend": {
-                "allocatedBytes": 661454,
+                "allocatedBytes": 660557,
                 "allocations": 681,
                 "readBytes": 32768,
                 "readOps": 4,
                 "resultBytes": 258,
                 "writeBytes": 145871,
                 "writeOps": 2,
-                "instructions": 2930538
+                "instructions": 2965363
             }
         },
         "chat/stream-long-reply": {
             "frontend": {
                 "eventDispatches": 13,
-                "styleRecalcs": 29,
+                "styleRecalcs": 28,
                 "forcedStyleRecalcs": 0,
                 "elementsRestyled": 483,
-                "layouts": 26,
+                "layouts": 25,
                 "forcedLayouts": 0,
-                "layoutObjectsLaidOut": 420,
-                "frames": 29,
-                "compositorUpdates": 12,
+                "layoutObjectsLaidOut": 418,
+                "frames": 28,
+                "compositorUpdates": 11,
                 "requests": 1,
                 "consoleMessages": 0,
                 "hostBytes": 9560,
-                "elements": 14090,
+                "elements": 14099,
                 "scrollContainers": 87,
-                "liveNodes": 43844,
+                "liveNodes": 43880,
                 "layoutObjects": 4171,
-                "eventListeners": 3422,
-                "jsAllocatedBytes": 10519632
+                "eventListeners": 3427,
+                "jsAllocatedBytes": 10498596
             },
             "backend": {
                 "allocatedBytes": 560,
@@ -210,7 +210,7 @@
                 "resultBytes": 0,
                 "writeBytes": 0,
                 "writeOps": 0,
-                "instructions": 20482
+                "instructions": 21105
             }
         },
         "chat/finish-long-reply": {
@@ -226,55 +226,55 @@
                 "compositorUpdates": 1,
                 "requests": 0,
                 "consoleMessages": 32,
-                "hostBytes": 90647,
-                "elements": 14090,
+                "hostBytes": 90645,
+                "elements": 14099,
                 "scrollContainers": 88,
-                "liveNodes": 43848,
+                "liveNodes": 43884,
                 "layoutObjects": 4186,
-                "eventListeners": 3421,
-                "jsAllocatedBytes": 14162204
+                "eventListeners": 3426,
+                "jsAllocatedBytes": 14158964
             },
             "backend": {
-                "allocatedBytes": 383851,
+                "allocatedBytes": 383478,
                 "allocations": 362,
                 "readBytes": 16384,
                 "readOps": 2,
                 "resultBytes": 129,
-                "writeBytes": 85756,
+                "writeBytes": 85754,
                 "writeOps": 1,
-                "instructions": 1802510
+                "instructions": 1815676
             }
         },
         "frontend-card/open-chat": {
             "frontend": {
                 "eventDispatches": 40,
-                "styleRecalcs": 23,
+                "styleRecalcs": 22,
                 "forcedStyleRecalcs": 13,
                 "elementsRestyled": 1292,
                 "layouts": 13,
-                "forcedLayouts": 7,
+                "forcedLayouts": 8,
                 "layoutObjectsLaidOut": 1826,
                 "frames": 5,
                 "compositorUpdates": 0,
                 "requests": 4,
                 "consoleMessages": 432,
-                "hostBytes": 1308025,
-                "elements": 21528,
+                "hostBytes": 1308045,
+                "elements": 21537,
                 "scrollContainers": 91,
-                "liveNodes": 76346,
+                "liveNodes": 76382,
                 "layoutObjects": 43330,
-                "eventListeners": 3498,
-                "jsAllocatedBytes": 109909436
+                "eventListeners": 3503,
+                "jsAllocatedBytes": 109881796
             },
             "backend": {
-                "allocatedBytes": 19929571,
-                "allocations": 3715,
-                "readBytes": 999668,
+                "allocatedBytes": 19928281,
+                "allocations": 3717,
+                "readBytes": 999708,
                 "readOps": 21,
                 "resultBytes": 1031597,
-                "writeBytes": 42518,
+                "writeBytes": 42558,
                 "writeOps": 4,
-                "instructions": 20093928
+                "instructions": 19512582
             }
         },
         "frontend-card/send": {
@@ -291,22 +291,22 @@
                 "requests": 1,
                 "consoleMessages": 172,
                 "hostBytes": 1708770,
-                "elements": 21676,
+                "elements": 21685,
                 "scrollContainers": 86,
-                "liveNodes": 76698,
+                "liveNodes": 76734,
                 "layoutObjects": 43131,
-                "eventListeners": 3501,
-                "jsAllocatedBytes": 7684744
+                "eventListeners": 3506,
+                "jsAllocatedBytes": 7688788
             },
             "backend": {
-                "allocatedBytes": 4734791,
+                "allocatedBytes": 4734258,
                 "allocations": 351,
                 "readBytes": 16384,
                 "readOps": 2,
                 "resultBytes": 102,
                 "writeBytes": 1542191,
                 "writeOps": 2,
-                "instructions": 22202075
+                "instructions": 22457747
             }
         },
         "frontend-card/stream-reply": {
@@ -323,12 +323,12 @@
                 "requests": 0,
                 "consoleMessages": 0,
                 "hostBytes": 46867,
-                "elements": 22212,
+                "elements": 22221,
                 "scrollContainers": 89,
-                "liveNodes": 79137,
+                "liveNodes": 79173,
                 "layoutObjects": 45126,
-                "eventListeners": 3501,
-                "jsAllocatedBytes": 65398768
+                "eventListeners": 3506,
+                "jsAllocatedBytes": 65348064
             },
             "backend": {
                 "allocatedBytes": 560,
@@ -338,14 +338,14 @@
                 "resultBytes": 0,
                 "writeBytes": 0,
                 "writeOps": 0,
-                "instructions": 22617
+                "instructions": 23143
             }
         },
         "frontend-card/finish-reply": {
             "frontend": {
                 "eventDispatches": 8,
                 "styleRecalcs": 6,
-                "forcedStyleRecalcs": 4,
+                "forcedStyleRecalcs": 3,
                 "elementsRestyled": 580,
                 "layouts": 5,
                 "forcedLayouts": 4,
@@ -355,22 +355,22 @@
                 "requests": 0,
                 "consoleMessages": 175,
                 "hostBytes": 1618044,
-                "elements": 22217,
+                "elements": 22226,
                 "scrollContainers": 90,
-                "liveNodes": 82589,
+                "liveNodes": 82625,
                 "layoutObjects": 45611,
-                "eventListeners": 3507,
-                "jsAllocatedBytes": 26397808
+                "eventListeners": 3512,
+                "jsAllocatedBytes": 26393184
             },
             "backend": {
-                "allocatedBytes": 4902127,
+                "allocatedBytes": 4901763,
                 "allocations": 308,
                 "readBytes": 16384,
                 "readOps": 2,
                 "resultBytes": 98,
                 "writeBytes": 1617529,
                 "writeOps": 2,
-                "instructions": 23339646
+                "instructions": 23611477
             }
         },
         "prompt-manager/open-message-entry": {
@@ -387,12 +387,12 @@
                 "requests": 0,
                 "consoleMessages": 0,
                 "hostBytes": 0,
-                "elements": 14322,
+                "elements": 14331,
                 "scrollContainers": 91,
-                "liveNodes": 44628,
+                "liveNodes": 44664,
                 "layoutObjects": 5321,
-                "eventListeners": 3554,
-                "jsAllocatedBytes": 3241264
+                "eventListeners": 3559,
+                "jsAllocatedBytes": 3198564
             }
         },
         "prompt-manager/open-tool-entry": {
@@ -409,12 +409,12 @@
                 "requests": 0,
                 "consoleMessages": 0,
                 "hostBytes": 0,
-                "elements": 14324,
+                "elements": 14333,
                 "scrollContainers": 91,
-                "liveNodes": 44669,
+                "liveNodes": 44705,
                 "layoutObjects": 5290,
-                "eventListeners": 3604,
-                "jsAllocatedBytes": 3395464
+                "eventListeners": 3609,
+                "jsAllocatedBytes": 3397716
             }
         },
         "prompt-manager/type-fields-10-keys": {
@@ -431,12 +431,12 @@
                 "requests": 0,
                 "consoleMessages": 0,
                 "hostBytes": 0,
-                "elements": 14324,
+                "elements": 14333,
                 "scrollContainers": 91,
-                "liveNodes": 44671,
+                "liveNodes": 44707,
                 "layoutObjects": 5290,
-                "eventListeners": 3604,
-                "jsAllocatedBytes": 910884
+                "eventListeners": 3609,
+                "jsAllocatedBytes": 897464
             }
         },
         "prompt-manager/close-entry": {
@@ -453,12 +453,12 @@
                 "requests": 0,
                 "consoleMessages": 0,
                 "hostBytes": 0,
-                "elements": 14322,
+                "elements": 14331,
                 "scrollContainers": 90,
-                "liveNodes": 44653,
+                "liveNodes": 44689,
                 "layoutObjects": 5070,
-                "eventListeners": 3539,
-                "jsAllocatedBytes": 1676312
+                "eventListeners": 3544,
+                "jsAllocatedBytes": 1676288
             }
         },
         "world-info/open-list": {
@@ -475,54 +475,54 @@
                 "requests": 2,
                 "consoleMessages": 0,
                 "hostBytes": 701,
-                "elements": 15399,
+                "elements": 15408,
                 "scrollContainers": 92,
-                "liveNodes": 50146,
+                "liveNodes": 50182,
                 "layoutObjects": 5643,
-                "eventListeners": 3891,
-                "jsAllocatedBytes": 4532264
+                "eventListeners": 3896,
+                "jsAllocatedBytes": 4528460
             },
             "backend": {
-                "allocatedBytes": 5504,
+                "allocatedBytes": 5573,
                 "allocations": 38,
                 "readBytes": 622,
                 "readOps": 2,
                 "resultBytes": 662,
                 "writeBytes": 0,
                 "writeOps": 0,
-                "instructions": 46490
+                "instructions": 46890
             }
         },
         "world-info/type-title-10-keys": {
             "frontend": {
                 "eventDispatches": 70,
-                "styleRecalcs": 29,
-                "forcedStyleRecalcs": 11,
-                "elementsRestyled": 29,
-                "layouts": 28,
-                "forcedLayouts": 11,
-                "layoutObjectsLaidOut": 414,
-                "frames": 11,
+                "styleRecalcs": 25,
+                "forcedStyleRecalcs": 9,
+                "elementsRestyled": 25,
+                "layouts": 24,
+                "forcedLayouts": 9,
+                "layoutObjectsLaidOut": 366,
+                "frames": 10,
                 "compositorUpdates": 0,
                 "requests": 0,
                 "consoleMessages": 0,
                 "hostBytes": 447214,
-                "elements": 15399,
+                "elements": 15408,
                 "scrollContainers": 92,
-                "liveNodes": 50146,
-                "layoutObjects": 5614,
-                "eventListeners": 3891,
-                "jsAllocatedBytes": 35166204
+                "liveNodes": 50187,
+                "layoutObjects": 5643,
+                "eventListeners": 3896,
+                "jsAllocatedBytes": 35164524
             },
             "backend": {
-                "allocatedBytes": 1956070,
+                "allocatedBytes": 1955875,
                 "allocations": 142,
                 "readBytes": 447052,
                 "readOps": 2,
                 "resultBytes": 86,
                 "writeBytes": 894074,
                 "writeOps": 2,
-                "instructions": 13207950
+                "instructions": 13282106
             }
         },
         "world-info/open-entry": {
@@ -530,21 +530,21 @@
                 "eventDispatches": 13,
                 "styleRecalcs": 7,
                 "forcedStyleRecalcs": 5,
-                "elementsRestyled": 649,
+                "elementsRestyled": 650,
                 "layouts": 7,
                 "forcedLayouts": 5,
-                "layoutObjectsLaidOut": 466,
+                "layoutObjectsLaidOut": 467,
                 "frames": 3,
                 "compositorUpdates": 0,
                 "requests": 0,
                 "consoleMessages": 0,
                 "hostBytes": 100566,
-                "elements": 15620,
+                "elements": 15629,
                 "scrollContainers": 96,
-                "liveNodes": 52382,
+                "liveNodes": 52418,
                 "layoutObjects": 5612,
-                "eventListeners": 4069,
-                "jsAllocatedBytes": 7062136
+                "eventListeners": 4074,
+                "jsAllocatedBytes": 7062776
             },
             "backend": {
                 "allocatedBytes": 210950,
@@ -554,7 +554,7 @@
                 "resultBytes": 41,
                 "writeBytes": 0,
                 "writeOps": 0,
-                "instructions": 555955
+                "instructions": 556569
             }
         },
         "world-info/type-10-keys": {
@@ -571,22 +571,22 @@
                 "requests": 0,
                 "consoleMessages": 0,
                 "hostBytes": 547670,
-                "elements": 15620,
+                "elements": 15629,
                 "scrollContainers": 96,
-                "liveNodes": 52384,
+                "liveNodes": 52420,
                 "layoutObjects": 5612,
-                "eventListeners": 4069,
-                "jsAllocatedBytes": 5062260
+                "eventListeners": 4074,
+                "jsAllocatedBytes": 5061764
             },
             "backend": {
-                "allocatedBytes": 2165166,
+                "allocatedBytes": 2164971,
                 "allocations": 189,
                 "readBytes": 446932,
                 "readOps": 2,
                 "resultBytes": 127,
                 "writeBytes": 893834,
                 "writeOps": 2,
-                "instructions": 13735225
+                "instructions": 13810193
             }
         },
         "world-info/close-entry": {
@@ -594,21 +594,21 @@
                 "eventDispatches": 12,
                 "styleRecalcs": 8,
                 "forcedStyleRecalcs": 4,
-                "elementsRestyled": 1161,
+                "elementsRestyled": 1252,
                 "layouts": 4,
                 "forcedLayouts": 0,
-                "layoutObjectsLaidOut": 710,
+                "layoutObjectsLaidOut": 767,
                 "frames": 5,
                 "compositorUpdates": 0,
                 "requests": 0,
                 "consoleMessages": 0,
                 "hostBytes": 0,
-                "elements": 15399,
+                "elements": 15408,
                 "scrollContainers": 92,
-                "liveNodes": 52385,
-                "layoutObjects": 5614,
-                "eventListeners": 3926,
-                "jsAllocatedBytes": 3265724
+                "liveNodes": 52426,
+                "layoutObjects": 5643,
+                "eventListeners": 3931,
+                "jsAllocatedBytes": 3266292
             }
         },
         "agent/stream-chat-write": {
@@ -625,12 +625,12 @@
                 "requests": 1,
                 "consoleMessages": 1,
                 "hostBytes": 0,
-                "elements": 15517,
+                "elements": 15526,
                 "scrollContainers": 88,
-                "liveNodes": 52576,
+                "liveNodes": 52612,
                 "layoutObjects": 4329,
-                "eventListeners": 3927,
-                "jsAllocatedBytes": 7278512
+                "eventListeners": 3932,
+                "jsAllocatedBytes": 7278568
             }
         },
         "agent/stream-timeline-reasoning": {
@@ -647,12 +647,12 @@
                 "requests": 0,
                 "consoleMessages": 0,
                 "hostBytes": 0,
-                "elements": 15742,
+                "elements": 15751,
                 "scrollContainers": 89,
-                "liveNodes": 52938,
+                "liveNodes": 52974,
                 "layoutObjects": 4739,
-                "eventListeners": 3955,
-                "jsAllocatedBytes": 368252
+                "eventListeners": 3960,
+                "jsAllocatedBytes": 368228
             }
         }
     }
