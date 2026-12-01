@@ -37,10 +37,12 @@
                     Vectorization Model
                 </label>
                 <select id="vectors_transformers_model" class="text_pole">
-                    <option value="Qwen/Qwen3-Embedding-0.6B">Qwen3-Embedding-0.6B</option>
+                    <option value="Qwen/Qwen3-Embedding-0.6B" data-i18n="Qwen3-Embedding-0.6B · Best quality · 1.2 GB (default)">Qwen3-Embedding-0.6B · Best quality · 1.2 GB (default)</option>
+                    <option value="microsoft/harrier-oss-v1-270m" data-i18n="Harrier 270M · Balanced · 570 MB">Harrier 270M · Balanced · 570 MB</option>
+                    <option value="hotchpotch/bekko-embedding-v1-a8m" data-i18n="Bekko A8M · Fastest · 250 MB">Bekko A8M · Fastest · 250 MB</option>
                 </select>
-                <small>
-                    The model is downloaded on first use.
+                <small data-i18n="Downloaded on first use. Each model keeps its own index, so switching models vectorizes content again.">
+                    Downloaded on first use. Each model keeps its own index, so switching models vectorizes content again.
                 </small>
             </div>
             <div class="flex-container flexFlowColumn" id="chutes_vectorsModel">
