@@ -13,20 +13,32 @@ use tt_domain::models::workers_ai::WorkersAiAccount;
 pub enum LocalEmbeddingModel {
     #[default]
     Qwen3Embedding06B,
+    HarrierOss270M,
+    BekkoA8M,
 }
 
 impl LocalEmbeddingModel {
-    pub const SUPPORTED: [Self; 1] = [Self::Qwen3Embedding06B];
+    pub const SUPPORTED: [Self; 3] = [
+        Self::Qwen3Embedding06B,
+        Self::HarrierOss270M,
+        Self::BekkoA8M,
+    ];
 
     pub const fn id(self) -> &'static str {
         match self {
             Self::Qwen3Embedding06B => "Qwen/Qwen3-Embedding-0.6B",
+            Self::HarrierOss270M => "microsoft/harrier-oss-v1-270m",
+            Self::BekkoA8M => "hotchpotch/bekko-embedding-v1-a8m",
         }
     }
 
     pub const fn profile(self) -> &'static str {
         match self {
             Self::Qwen3Embedding06B => "Qwen/Qwen3-Embedding-0.6B|f16-v1|max=8192|query-prompt-v1",
+            Self::HarrierOss270M => {
+                "microsoft/harrier-oss-v1-270m|bf16-v1|max=8192|query-prompt-v1"
+            }
+            Self::BekkoA8M => "hotchpotch/bekko-embedding-v1-a8m|f32-v1|max=8192",
         }
     }
 
