@@ -47,6 +47,7 @@ pub enum HttpClientProfile {
     ProviderMetadata,
     WebSearch,
     ImageGeneration,
+    ImageGenerationNoRedirect,
     Translation,
     Tts,
     Mcp,
@@ -353,7 +354,7 @@ fn build_profile_client(
         HttpClientProfile::WebSearch => builder
             .connect_timeout(WEB_SEARCH_CONNECT_TIMEOUT)
             .timeout(WEB_SEARCH_REQUEST_TIMEOUT),
-        HttpClientProfile::ImageGeneration => {
+        HttpClientProfile::ImageGeneration | HttpClientProfile::ImageGenerationNoRedirect => {
             builder.connect_timeout(IMAGE_GENERATION_CONNECT_TIMEOUT)
         }
         HttpClientProfile::Translation => builder
@@ -369,10 +370,11 @@ fn build_profile_client(
 
     builder = match (profile, user_endpoint_route) {
         // Download callers follow redirects themselves, so each URL can be allowed before it is
-        // requested; the other two never follow them. A user endpoint only narrows redirects.
+        // requested; authenticated requests must not forward keys to a redirect target.
         (
             HttpClientProfile::Download
             | HttpClientProfile::ProviderAuthentication
+            | HttpClientProfile::ImageGenerationNoRedirect
             | HttpClientProfile::Mcp,
             _,
         ) => builder.redirect(Policy::none()),
