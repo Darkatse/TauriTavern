@@ -75,7 +75,7 @@ const observer = new MutationObserver(mutations => {
                 });
             }
         });
-        if (mutation.attributeName === 'data-i18n' && mutation.target instanceof Element) {
+        if (mutation.attributeName === 'data-i18n' && mutation.target instanceof Element && mutation.target.hasAttribute('data-i18n')) {
             translateElement(mutation.target);
         }
     });
