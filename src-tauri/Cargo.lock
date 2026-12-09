@@ -9196,6 +9196,7 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "futures-util",
+ "hyper",
  "rcgen 0.14.10",
  "reqwest",
  "rustls",

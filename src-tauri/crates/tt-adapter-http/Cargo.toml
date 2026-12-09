@@ -8,6 +8,7 @@ publish = false
 [dependencies]
 bytes = "1"
 futures-util = "0.3"
+hyper = { version = "1", default-features = false }
 reqwest = { workspace = true, features = ["blocking", "http2", "rustls", "socks"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 serde = { workspace = true }

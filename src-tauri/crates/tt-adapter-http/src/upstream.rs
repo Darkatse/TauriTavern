@@ -1,6 +1,7 @@
 //! Transport failures of outbound requests, classified and logged once for every caller.
 
 use std::error::Error;
+use std::io;
 
 use bytes::Bytes;
 use reqwest::{Response, Url};
@@ -52,7 +53,7 @@ fn classify(
 ) -> UpstreamFailure {
     let cause = source_chain_text(error);
     let signals = cause.to_ascii_lowercase();
-    let code = if error.is_timeout() {
+    let code = if error.is_timeout() && !peer_stopped_answering(error) {
         UPSTREAM_NETWORK_TIMEOUT
     } else if error.is_connect() && contains_proxy_signal(&signals) {
         UPSTREAM_NETWORK_PROXY_FAILED
@@ -103,6 +104,26 @@ fn source_chain_text(error: &(dyn Error + 'static)) -> String {
         current = source.source();
     }
     parts.join(": ")
+}
+
+// Client-side hyper times out only on HTTP/2 keep-alive; only OS timeouts carry an error code.
+fn peer_stopped_answering(error: &reqwest::Error) -> bool {
+    let mut current = error.source();
+    while let Some(source) = current {
+        if source
+            .downcast_ref::<hyper::Error>()
+            .is_some_and(hyper::Error::is_timeout)
+        {
+            return true;
+        }
+        if source.downcast_ref::<io::Error>().is_some_and(|error| {
+            error.kind() == io::ErrorKind::TimedOut && error.raw_os_error().is_some()
+        }) {
+            return true;
+        }
+        current = source.source();
+    }
+    false
 }
 
 fn contains_proxy_signal(text: &str) -> bool {

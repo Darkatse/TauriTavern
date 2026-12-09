@@ -15,6 +15,8 @@ Rust 普通日志统一使用 `tracing::{debug, info, warn, error}` 宏，不再
 
 出站 HTTP 请求的传输失败统一由 `tt-adapter-http` 的 `upstream` 分类为 `UpstreamFailure`，并在分类时记录一次 warn。调用方只判断状态码与响应格式，不另行记录。
 
+`network.timeout` 只表示客户端自己设的时限到了。对端不再回应时（HTTP/2 PING 没有回应，或操作系统报告连接超时），按请求所处阶段归为连接失败、请求失败或响应读取中断。
+
 ## 2. 用户可见错误
 
 backend error toast 不是普通 error 日志的副作用，而是显式产品事件：
