@@ -8714,6 +8714,7 @@ export function isAudioInliningSupported(settings = oai_settings) {
         'gpt-4o-mini-realtime',
         'gpt-audio',
         'gpt-realtime',
+        'gpt-6.3-astra',
     ];
 
     switch (settings.chat_completion_source) {
