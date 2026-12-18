@@ -73,7 +73,11 @@ pub(super) struct GeminiModel(VersionedModel);
 
 impl GeminiModel {
     pub(super) fn parse(model: &str) -> Option<Self> {
-        VersionedModel::parse(model, "gemini-").map(Self)
+        // Google serves Gemini 4 Helium as `gemini-helium`, without its generation.
+        let model = model
+            .to_ascii_lowercase()
+            .replace("gemini-helium", "gemini-4-helium");
+        VersionedModel::parse(&model, "gemini-").map(Self)
     }
 
     pub(super) fn is_gemini3_or_later(&self) -> bool {
@@ -96,6 +100,7 @@ enum GeminiThinkingModel {
     LowToHighLevels,
     LowToXHighLevels,
     MinimalToHighLevels,
+    MinimalToXHighLevels,
 }
 
 pub(super) fn parse_known_reasoning_effort(
@@ -233,6 +238,9 @@ pub(super) fn map_gemini_thinking_control(
         GeminiThinkingModel::LowToXHighLevels => {
             low_to_xhigh_level(effort).map(GeminiThinkingControl::Level)
         }
+        GeminiThinkingModel::MinimalToXHighLevels => {
+            minimal_to_xhigh_level(effort).map(GeminiThinkingControl::Level)
+        }
     };
 
     Ok(control)
@@ -252,7 +260,10 @@ fn classify_gemini_thinking_model(model: &GeminiModel) -> Option<GeminiThinkingM
         (4, _) if model.is("argon") || model.is("carbon") => {
             Some(GeminiThinkingModel::LowToHighLevels)
         }
-        (4, _) => Some(GeminiThinkingModel::LowToXHighLevels),
+        (4, _) if model.is("hydrogen") || model.is("neon") => {
+            Some(GeminiThinkingModel::LowToXHighLevels)
+        }
+        (4, _) => Some(GeminiThinkingModel::MinimalToXHighLevels),
         _ => None,
     }
 }
@@ -317,6 +328,18 @@ fn minimal_to_high_level(effort: RequestedReasoningEffort) -> Option<&'static st
         RequestedReasoningEffort::High
         | RequestedReasoningEffort::Max
         | RequestedReasoningEffort::XHigh => Some("high"),
+        RequestedReasoningEffort::None => unreachable!("Gemini reasoning mapper rejects none"),
+    }
+}
+
+fn minimal_to_xhigh_level(effort: RequestedReasoningEffort) -> Option<&'static str> {
+    match effort {
+        RequestedReasoningEffort::Auto => None,
+        RequestedReasoningEffort::Minimal => Some("minimal"),
+        RequestedReasoningEffort::Low => Some("low"),
+        RequestedReasoningEffort::Medium => Some("medium"),
+        RequestedReasoningEffort::High => Some("high"),
+        RequestedReasoningEffort::XHigh | RequestedReasoningEffort::Max => Some("xhigh"),
         RequestedReasoningEffort::None => unreachable!("Gemini reasoning mapper rejects none"),
     }
 }
@@ -452,6 +475,12 @@ mod tests {
                 "gemini-4-hydrogen",
                 RequestedReasoningEffort::XHigh,
                 "xhigh",
+            ),
+            ("gemini-4-neon", RequestedReasoningEffort::Minimal, "low"),
+            (
+                "gemini-helium",
+                RequestedReasoningEffort::Minimal,
+                "minimal",
             ),
         ] {
             let model = GeminiModel::parse(model).expect("model must be Gemini");
