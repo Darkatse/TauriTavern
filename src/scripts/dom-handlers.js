@@ -210,6 +210,7 @@ export function initDomHandlers() {
  */
 function handleInputWheel() {
     const minInterval = 25; // ms
+    const freeStep = 0.01; // Wheel increment for counters that allow arbitrary precision.
 
     /**
      * @param {HTMLInputElement} input The number input element
@@ -218,11 +219,29 @@ function handleInputWheel() {
     function updateValue(input, deltaY) {
         const range = rangeFor(input);
         if (range) syncConstraints(input, range);
-        if (!Number.isFinite(input.valueAsNumber) || !(Number(input.step) > 0) || deltaY === 0) return;
-        if (deltaY < 0) input.stepUp();
-        else input.stepDown();
+        if (!Number.isFinite(input.valueAsNumber) || deltaY === 0) return;
+        if (Number(input.step) > 0) {
+            if (deltaY < 0) input.stepUp();
+            else input.stepDown();
+        } else {
+            stepFreeInput(input, deltaY);
+        }
         input.dispatchEvent(new Event('input', { bubbles: true }));
         input.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+
+    /**
+     * `step="any"` counters accept arbitrary precision, so they have no native step to move by.
+     * Adjust them by a fixed increment while staying inside their bounds.
+     */
+    function stepFreeInput(input, deltaY) {
+        const min = input.min === '' ? -Infinity : Number(input.min);
+        const max = input.max === '' ? Infinity : Number(input.max);
+        // Trim the binary rounding artifacts of the addition (`1.13 + 0.01` → `1.1400000000000001`)
+        // without narrowing the value's own precision.
+        const next = Number((input.valueAsNumber + (deltaY < 0 ? freeStep : -freeStep)).toPrecision(12));
+        const value = Math.min(max, Math.max(min, next));
+        if (Number.isFinite(value)) input.value = String(value);
     }
 
     const updateValueThrottled = throttle(updateValue, minInterval);
