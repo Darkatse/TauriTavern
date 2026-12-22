@@ -249,6 +249,13 @@ fn build_claude_payload_inner(
                 }
             }
         }
+
+        if contract.rejects_thinking_after_prompt_change && replays_thinking(&messages) {
+            request
+                .entry("thinking")
+                .or_insert_with(|| build_claude_adaptive_thinking(payload))["block_binding"] =
+                json!({ "prefix_mismatch_behavior": "drop_block" });
+        }
     } else if let Some(reasoning_effort) = payload.get("reasoning_effort") {
         output_config.insert("effort".to_string(), reasoning_effort.clone());
     }
@@ -379,6 +386,14 @@ fn build_claude_adaptive_thinking(payload: &Map<String, Value>) -> Value {
         "type": "adaptive",
         "display": display,
     })
+}
+
+fn replays_thinking(messages: &[Value]) -> bool {
+    messages
+        .iter()
+        .filter_map(|message| message["content"].as_array())
+        .flatten()
+        .any(|block| block["type"] == "thinking")
 }
 
 fn claude_web_search_enabled(payload: &Map<String, Value>) -> bool {

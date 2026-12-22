@@ -149,6 +149,37 @@ async fn described_request_is_the_sent_one_with_credentials_replaced() {
 }
 
 #[test]
+fn thinking_block_binding_is_sent_with_its_beta() {
+    let payload = json!({
+        "thinking": { "type": "adaptive", "block_binding": { "prefix_mismatch_behavior": "drop_block" } },
+        "messages": []
+    });
+    for (source, endpoint_path) in [
+        (ChatCompletionSource::Claude, "/messages"),
+        (
+            ChatCompletionSource::VertexAi,
+            "/publishers/anthropic/models/claude-opus-5-6:rawPredict",
+        ),
+    ] {
+        let description = repository()
+            .describe_request(
+                source,
+                &config("https://example.test/v1".to_string()),
+                endpoint_path,
+                &payload,
+                GenerationCall::Generate,
+            )
+            .unwrap()
+            .http;
+        assert_eq!(
+            headers(&description).get("anthropic-beta"),
+            Some(&"thinking-binding-controls-2026-08-01"),
+            "{source:?}"
+        );
+    }
+}
+
+#[test]
 fn description_replaces_credentials_by_name_and_by_value_and_keeps_other_headers() {
     let mut config = config("https://generativelanguage.googleapis.com".to_string());
     config.extra_headers = HashMap::from([("x-goog-api-key".to_string(), "moved".to_string())]);

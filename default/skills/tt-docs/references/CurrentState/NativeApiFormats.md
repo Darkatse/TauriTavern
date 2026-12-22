@@ -46,6 +46,7 @@ Custom 连接不按模型名启用、校验或降级参数。显式值按格式�
 - `native` 与 `signature` 是 TT 的扩展字段。`build_payload` 在 Prompt Post-Processing 与格式构造之前统一投影：`native` 只保留本次格式的键，不是对象时报错；`signature` 只保留给两种 Gemini 格式与 OpenRouter。
 - OpenRouter 只从 `reasoning.encrypted` 类型的 `reasoning_details` 项读取签名，构造器把 `signature` 改写为这类项。
 - 原生内容原样保存，不清洗未知字段。回放前由 `provider-replay.js` 核对正文、来源、模型与格式。Legacy 按请求格式回放：两种 Gemini 格式回放每个回合的原生内容，Claude Messages 回放含 client `tool_use` 的回合，其他格式由消息重建。
+- 部分 Claude 模型在思考块之前的内容变化后拒绝回放它。这些模型的请求设置 `thinking.block_binding`，由服务商丢弃失效的思考块，其余照常使用。
 - SillyTavern 会把一次工具回合拆成相邻的可见消息与 invocation 消息。两份原生内容完全相同时只回放一次；Claude 在两者不一致时报错，编辑其中任一条会使两份同时失效。
 - `extra_content` 由服务商定义，流式时以最新的非 null 快照整体替换。Legacy 与 Agent 按原 tool call 位置保存，切换 provider 或模型后不携带旧值。
 - Legacy 工具续轮在开启“请求思维链”、模型与说话角色不变时，随 assistant tool call 消息回传该轮的 `reasoning_content`。使用这一字段的连接是 DeepSeek、Moonshot、Z.AI、MiniMax 原生渠道，以及兼容格式下的 DeepSeek V4。OpenRouter 与其余 Custom 连接按 `tool_reasoning_mode` 转发 interleaved `reasoning`。一个连接只使用其中一种。
@@ -74,7 +75,7 @@ Custom 连接不按模型名启用、校验或降级参数。显式值按格式�
 ### Claude Messages
 
 - 工具调用与结果总是编码为 `tool_use` 与 `tool_result`，与请求是否带工具定义无关。
-- Custom Claude Messages 默认不发送 `anthropic-beta`。显式开启 prompt caching 或快速模式时补充对应 header；prompt caching 还需满足 TT 的缓存策略。
+- Custom Claude Messages 默认不发送 `anthropic-beta`。请求体带有 prompt caching、快速模式或 `thinking.block_binding` 时补充对应 header；prompt caching 还需满足 TT 的缓存策略。
 - `enable_web_search` 在直连与 Custom 中加入 `web_search_20250305` 工具。`server_tool_use` 与 `web_search_tool_result` 留在原生内容中，不投影为本地工具调用。Vertex 与 Bedrock 上的 Claude 不使用该设置。
 - 图片：data URL 转为 base64 source；直连与 Custom 的远端 URL 转为 url source。Bedrock 只接受 base64，无法保真的输入报错。`input_image.file_id` 不转换为 Files API 引用。
 - 后端透传 Anthropic 事件，前端 Claude 分支按 content block index 累积各类 delta。`stop_reason` 为 `refusal` 时保留输出并提示；为 `max_tokens` 或 `model_context_window_exceeded` 时保留部分文本并提示截断。这些终态都不执行未完成的 tool call。

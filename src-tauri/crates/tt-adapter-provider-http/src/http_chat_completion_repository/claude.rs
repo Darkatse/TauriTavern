@@ -5,6 +5,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use tt_domain::errors::DomainError;
+use tt_domain::models::claude_model::thinking_binding_beta;
 use tt_ports::generation_stream::{GenerationCancelReceiver, GenerationStreamSender};
 use tt_ports::repositories::chat_completion_repository::{
     AnthropicBetaHeaderMode, ChatCompletionApiConfig, ChatCompletionRepositoryGenerateResponse,
@@ -485,24 +486,23 @@ fn build_anthropic_beta_values(
         }
     }
 
+    let mut required = Vec::new();
     if super::payload_contains_cache_control(payload) {
-        for value in [
+        required.extend([
             ANTHROPIC_BETA_PROMPT_CACHING,
             ANTHROPIC_BETA_EXTENDED_CACHE_TTL,
-        ] {
-            if !beta_values.iter().any(|existing| existing == value) {
-                beta_values.push(value.to_string());
-            }
-        }
+        ]);
     }
-
     // Body `speed: "fast"` is only honoured alongside the fast-mode beta.
-    if payload.get("speed").and_then(Value::as_str) == Some("fast")
-        && !beta_values
-            .iter()
-            .any(|existing| existing == ANTHROPIC_BETA_FAST_MODE)
-    {
-        beta_values.push(ANTHROPIC_BETA_FAST_MODE.to_string());
+    if payload.get("speed").and_then(Value::as_str) == Some("fast") {
+        required.push(ANTHROPIC_BETA_FAST_MODE);
+    }
+    required.extend(thinking_binding_beta(payload));
+
+    for value in required {
+        if !beta_values.iter().any(|existing| existing == value) {
+            beta_values.push(value.to_string());
+        }
     }
 
     beta_values

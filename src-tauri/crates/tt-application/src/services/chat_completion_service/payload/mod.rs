@@ -460,6 +460,65 @@ mod tests {
     }
 
     #[test]
+    fn claude_drops_replayed_thinking_that_the_model_would_reject() {
+        let request = |source: ChatCompletionSource, model: &str, thinking: Value| {
+            let payload = json!({
+                "chat_completion_source": source.key(),
+                "model": model,
+                "messages": [
+                    {"role": "user", "content": "Weather?"},
+                    {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "weather", "arguments": "{}"}}],
+                        "native": {"claude": {"content": [
+                            thinking,
+                            {"type": "tool_use", "id": "call_1", "name": "weather", "input": {}}
+                        ]}}
+                    },
+                    {"role": "tool", "tool_call_id": "call_1", "content": "Sunny"}
+                ]
+            });
+            let (_, body) = build_payload(source, payload.as_object().unwrap().clone()).unwrap();
+            body
+        };
+        let thinking = json!({"type": "thinking", "thinking": "", "signature": "sig"});
+
+        for (source, model) in [
+            (ChatCompletionSource::Claude, "claude-opus-5-6"),
+            (ChatCompletionSource::VertexAi, "claude-opus-5-6"),
+            (
+                ChatCompletionSource::AwsBedrock,
+                "us.anthropic.claude-opus-5-6",
+            ),
+        ] {
+            let body = request(source, model, thinking.clone());
+            assert_eq!(
+                body["thinking"],
+                json!({
+                    "type": "adaptive",
+                    "display": "omitted",
+                    "block_binding": {"prefix_mismatch_behavior": "drop_block"}
+                }),
+                "{source:?}"
+            );
+            assert_eq!(
+                body["anthropic_beta"].is_array(),
+                source == ChatCompletionSource::AwsBedrock,
+                "{source:?}"
+            );
+        }
+
+        for (model, block) in [
+            ("claude-opus-5-5", thinking),
+            ("claude-opus-5-6", json!({"type": "text", "text": "Hi"})),
+        ] {
+            let body = request(ChatCompletionSource::Claude, model, block);
+            assert!(body.get("thinking").is_none(), "{model}");
+        }
+    }
+
+    #[test]
     fn compat_deepseek_preserves_explicit_parameters() {
         for (source, model, effort) in [
             (

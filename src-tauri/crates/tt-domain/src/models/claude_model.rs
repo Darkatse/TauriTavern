@@ -1,3 +1,5 @@
+use serde_json::Value;
+
 /// Shared Claude model-id helpers that are intentionally provider-agnostic.
 ///
 /// Google Vertex AI exposes Anthropic partner models as `claude-*` ids, but
@@ -32,6 +34,12 @@ pub fn supports_one_hour_prompt_cache(model_id: &str) -> bool {
     !model.starts_with("claude-3-7-sonnet")
         && !model.starts_with("claude-3-5-sonnet")
         && !model.starts_with("claude-3-opus")
+}
+
+pub fn thinking_binding_beta(request: &Value) -> Option<&'static str> {
+    request
+        .pointer("/thinking/block_binding")
+        .map(|_| "thinking-binding-controls-2026-08-01")
 }
 
 #[cfg(test)]

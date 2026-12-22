@@ -3,6 +3,7 @@ use std::borrow::Cow;
 use serde_json::{Value, json};
 
 use tt_domain::errors::DomainError;
+use tt_domain::models::claude_model::thinking_binding_beta;
 use tt_ports::generation_stream::{GenerationCancelReceiver, GenerationStreamSender};
 use tt_ports::repositories::chat_completion_repository::{
     ChatCompletionApiConfig, ChatCompletionRepositoryGenerateResponse, ChatCompletionStreamDelta,
@@ -275,6 +276,9 @@ fn generation_request<'a>(
     }
     if stream && !claude {
         request.query("alt", "sse");
+    }
+    if let Some(beta) = thinking_binding_beta(payload) {
+        request.header("anthropic-beta", beta)?;
     }
     HttpChatCompletionRepository::apply_extra_headers(&mut request, &config.extra_headers)?;
     HttpChatCompletionRepository::apply_additional_headers(&mut request, config)?;

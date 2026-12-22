@@ -16,6 +16,7 @@ pub(super) struct ClaudeModelContract {
     pub(super) thinking_defaults_on: bool,
     pub(super) supports_assistant_prefill: bool,
     pub(super) supports_forced_tool_choice: bool,
+    pub(super) rejects_thinking_after_prompt_change: bool,
 }
 
 impl ClaudeModelContract {
@@ -64,6 +65,13 @@ impl ClaudeModelContract {
                 "claude-opus-5-5",
                 "claude-opus-5-6",
                 "claude-sonnet-5-5",
+                "claude-sonnet-5-6",
+            ]),
+            // Other models still read outdated blocks, so listing them would discard reasoning.
+            rejects_thinking_after_prompt_change: matches(&[
+                "claude-fable-5-2",
+                "claude-mythos-5-2",
+                "claude-opus-5-6",
                 "claude-sonnet-5-6",
             ]),
         }

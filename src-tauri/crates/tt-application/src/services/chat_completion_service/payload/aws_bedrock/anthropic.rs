@@ -14,12 +14,13 @@
 //!   `claude-sonnet-4-5-20250929`, ...) so we normalize the id before
 //!   delegating to the Claude builder.
 
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use super::super::claude;
 use super::shared::BEDROCK_INVOKE_SUFFIX;
 use crate::errors::ApplicationError;
 use tt_domain::models::bedrock_model::strip_inference_profile_prefix;
+use tt_domain::models::claude_model::thinking_binding_beta;
 
 const BEDROCK_ANTHROPIC_VERSION: &str = "bedrock-2023-05-31";
 const BEDROCK_ANTHROPIC_PREFIX: &str = "anthropic.";
@@ -39,6 +40,7 @@ pub(super) fn build(
     payload.insert("model".to_string(), Value::String(normalized_model));
 
     let (_, request) = claude::build(payload)?;
+    let beta = thinking_binding_beta(&request);
 
     let mut request_object = match request {
         Value::Object(map) => map,
@@ -59,6 +61,9 @@ pub(super) fn build(
         "anthropic_version".to_string(),
         Value::String(BEDROCK_ANTHROPIC_VERSION.to_string()),
     );
+    if let Some(beta) = beta {
+        request_object.insert("anthropic_beta".to_string(), json!([beta]));
+    }
 
     // The endpoint path always carries the *original* Bedrock model id
     // (with inference-profile + provider prefix + version suffix intact).
