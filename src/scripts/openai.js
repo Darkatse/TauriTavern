@@ -8681,6 +8681,8 @@ export function isVideoInliningSupported(settings = oai_settings) {
             return videoSupportedModels.some(model => settings.vertexai_model.includes(model));
         case chat_completion_sources.OPENROUTER:
             return (Array.isArray(model_list) && model_list.find(m => m.id === settings.openrouter_model)?.architecture?.input_modalities?.includes('video'));
+        case chat_completion_sources.MOONSHOT:
+            return Boolean(model_list.find(model => model.id === settings.moonshot_model)?.supports_video_in);
         case chat_completion_sources.ZAI:
             return videoSupportedModels.some(model => settings.zai_model.includes(model));
         case chat_completion_sources.MINIMAX:
