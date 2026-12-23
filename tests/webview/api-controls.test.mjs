@@ -75,6 +75,34 @@ test('Select2 keeps the field name and accepts native, generic and jQuery activa
     source.select2('destroy');
 });
 
+test('the compact preset menu exports the preset without or with its connection', async () => {
+    const openai = (await load('scripts/openai.js'));
+    const { eventSource, event_types } = (await load('scripts/events.js'));
+    const { Popup } = (await load('scripts/popup.js'));
+    const { installCompactPresetRows } = (await load('scripts/tauri/compact-rows/preset-rows.js'));
+    const stored = { temperature: 0.5, chat_completion_source: 'custom', custom_model: 'stored-model', custom_url: 'http://localhost:5001/v1' };
+    openai.loadOpenAISettings({ openai_setting_names: ['Exported'], openai_settings: [JSON.stringify(stored)] },
+        { ...openai.oai_settings, preset_settings_openai: 'Exported' });
+    installCompactPresetRows();
+    const exportFrom = label => {
+        const exported = new Promise(resolve => eventSource.once(event_types.OAI_PRESET_EXPORT_READY, preset => resolve({ ...preset })));
+        window.document.getElementById('tt_preset_menu_openai_button').click();
+        [...window.document.querySelectorAll('#tt_preset_menu_openai button')].find(item => item.textContent === label).click();
+        return exported;
+    };
+
+    const withoutConnection = await exportFrom('Export preset');
+    expect(withoutConnection.temperature).toBe(0.5);
+    for (const field of ['chat_completion_source', 'custom_model', 'custom_url']) expect(withoutConnection).not.toHaveProperty(field);
+    expect(Popup.util.popups).toHaveLength(0);
+
+    const withConnection = exportFrom('Export preset with connection');
+    await expect.poll(() => Popup.util.popups.length).toBe(1);
+    // Only the sensitive-field question remains; keeping the fields exports at once.
+    await Popup.util.popups[0].completeNegative();
+    expect(await withConnection).toEqual(stored);
+});
+
 test('a saved key rejects on refresh failure and clears the input to avoid a duplicate write', async () => {
     const secrets = (await load('scripts/secrets.js'));
     $('#api_key_openai').val('TEST-ONLY');

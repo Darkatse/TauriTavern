@@ -5,6 +5,7 @@ import { reportAgentSystemError, requireAgentApi, waitForHostReady } from './hos
 import { translateAgentSystem as tr } from './i18n';
 import { mountChatInputAgentToggle } from './chat-input-toggle';
 import { mountEmbeddedAssetButtons } from './embedded-assets-buttons';
+import { mountPresetAgentRow } from './preset-agent-row';
 import { mountAgentRunTimelinePanel } from './run-timeline-panel';
 import { mountSkillManagerSettingsPanel } from './skill-manager/settings-entry';
 import { openAgentSystemPanel } from './panel-popup';
@@ -56,6 +57,7 @@ async function mountAgentSystem(): Promise<void> {
     mountEmbeddedAssetButtons();
     await Promise.all([
         entryInitialization,
+        mountPresetAgentRow(controller),
         mountChatInputAgentToggle(),
         mountAgentRunTimelinePanel(),
     ]);

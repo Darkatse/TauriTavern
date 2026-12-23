@@ -51,6 +51,12 @@ export function loadCodeMirrorEditor() {
     return import(url /* webpackIgnore: true */) as Promise<typeof import('../../../tauri/codemirror-editor.js')>;
 }
 
+export function loadRowMenu() {
+    // The host module registers the menu with the page's own back navigation and i18n.
+    const url = '/scripts/tauri/compact-rows/row-menu.js';
+    return import(url /* webpackIgnore: true */) as Promise<typeof import('../../../tauri/compact-rows/row-menu.js')>;
+}
+
 export function requireLlmConnectionsApi(): TauriTavernLlmConnectionsApi {
     return requireHostApi('llmConnections');
 }

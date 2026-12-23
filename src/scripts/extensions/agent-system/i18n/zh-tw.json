@@ -1,5 +1,6 @@
 {
     "agent_system.advancedJson": "進階 JSON",
+    "agent_system.agentMode": "Agent 模式",
     "agent_system.agentModeOff": "Agent 模式已關閉",
     "agent_system.agentModeOn": "Agent 模式已開啟",
     "agent_system.agentProfileBuiltInDelete": "default-writer 為內建設定檔，不能刪除。",

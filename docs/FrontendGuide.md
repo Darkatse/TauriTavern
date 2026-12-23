@@ -253,6 +253,15 @@ src/
 - 模态 `<dialog>` 打开后，页面其余部分不可选。Chromium 仍保留原来的选区，并在每一帧为它在页面里搜索显示位置，页面越大越慢；WebKit 会丢掉这个选区。`scripts/tauri/perf/modal-selection.js` 在焦点从外部进入模态对话框时清除选区；焦点落在可编辑元素上时不清除，由它接管选区。
 - WebKit 每次按下鼠标、或删除持有选区的节点时，会在页面里搜索放置选区的位置，在由表单组成的长列表里要好几秒。世界书列表因此对字段以外的按下调用 `preventDefault()`，同时让当前焦点 `blur()`（`change` 时保存的字段靠失焦提交）；拆除列表前先清除其中的选区。不要用 `user-select: none` 代替，WKWebView 仍会搜索。
 
+## 6.7 紧凑选择行
+
+`src/scripts/tauri/compact-rows/` 提供「标签 | 下拉框 | 常用按钮 | ⋯」紧凑行的样式与 ⋯ 菜单。AI 响应配置面板顶部的各行都用它，标签等宽，上下对齐。
+
+- 「预设」行：`installCompactPresetRows()` 为每个 API 的预设区安装，在系统扩展挂载按钮和 Panel Runtime 停放面板之前执行。原控件加 `FOLDED_CLASS`（`.tt-row-folded`）收起，id 与事件处理不变，由菜单项点击；它们离开焦点顺序与可访问树，菜单项就是键盘、读屏与 Agent 入口。标题栏为 `display: contents`，扩展加在标题栏或按钮栏里的按钮仍然可见。下拉框的名称仍来自收起的标题。
+- Chat Completion 的两个导出项对应导出弹窗「是否导出连接数据」的两个选项（`exportOpenAIPreset({ includeConnection })`），文件格式与上游相同。「导出预设」先去掉连接字段，再就剩下的敏感字段询问；直接点击 `#export_oai_preset` 仍走原来的弹窗。
+- 「Agent」行：Agent System 挂在 Chat Completion 预设行下方（`agent-system/src/preset-agent-row.ts`），可选择生效的 Profile、开关 Agent 模式，⋯ 中打开 Agent 系统与当前预设的 Agent 资源。它与扩展设置里的入口共用一个 controller。Agent 模式只支持 Chat Completion，其他预设区没有这一行，Agent 资源按钮仍在按钮栏里。
+- ⋯ 菜单由 `createRowMenu({ id, subjectId, items })` 创建，打开、关闭与焦点交给 `initPopupMenu`（见 [FrontendAccessibility](FrontendAccessibility.md)）。菜单挂在 `body` 上，抽屉裁剪不到它，并列入「按下抽屉外即收起抽屉」的排除目标；Android 返回键先关闭菜单，再关闭抽屉。菜单项每次打开时重新读取。
+
 ## 7. 插件系统前端适配
 
 ### 7.1 设计目标

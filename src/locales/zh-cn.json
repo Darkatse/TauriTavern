@@ -4881,5 +4881,6 @@
     "Prompt will be sent as a tool definition": "作为工具定义发送",
     "Sent as content. Do not repeat it in the fields.": "作为 content 发送，不要在字段中重复填写。",
     "Sent as description. Do not repeat it in the fields.": "作为 description 发送，不要在字段中重复填写。",
-    "Format JSON": "格式化 JSON"
+    "Format JSON": "格式化 JSON",
+    "Export preset with connection": "导出预设与配置"
 }

@@ -5394,5 +5394,6 @@
     "Prompt will be sent as a tool definition": "作為工具定義送出",
     "Sent as content. Do not repeat it in the fields.": "作為 content 送出，不要在欄位中重複填寫。",
     "Sent as description. Do not repeat it in the fields.": "作為 description 送出，不要在欄位中重複填寫。",
-    "Format JSON": "格式化 JSON"
+    "Format JSON": "格式化 JSON",
+    "Export preset with connection": "匯出預設設定檔與連線資料"
 }

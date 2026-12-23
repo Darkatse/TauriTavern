@@ -361,6 +361,7 @@ import {
     registerHtmlCodePreviewParticipant,
 } from './scripts/html-code-preview.js';
 import { getPresetManager, initPresetManager } from './scripts/preset-manager.js';
+import { installCompactPresetRows } from './scripts/tauri/compact-rows/preset-rows.js';
 import {
     getLastMessageId,
     initMacros,
@@ -1251,6 +1252,7 @@ async function firstLoadInit() {
         initExtensionSlashCommands();
         ToolManager.initToolSlashCommands();
         await initPresetManager();
+        installCompactPresetRows();
         await initSystemMessages();
         await applySettingsSnapshot(settingsSnapshot);
         void prefetchBackgrounds();
@@ -13984,6 +13986,7 @@ jQuery(async function () {
             '.text_pole',
             '#toast-container',
             '.select2-results',
+            '.tt-row-menu', // Compact-row menus sit on <body> but belong to their drawer.
         ];
 
         for (const id of forbiddenTargets) {

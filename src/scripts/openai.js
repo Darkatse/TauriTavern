@@ -6962,13 +6962,30 @@ async function onPresetImportFileChange(e) {
     }
 }
 
-async function onExportPresetClick() {
+/**
+ * Downloads the selected preset as a preset file.
+ * @param {object} [options]
+ * @param {boolean} [options.includeConnection] Whether the file keeps the connection fields stored
+ *   in the preset. When omitted, the user is asked after the sensitive-field check.
+ */
+export async function exportOpenAIPreset({ includeConnection } = {}) {
     if (!oai_settings.preset_settings_openai) {
         toastr.error(t`No preset selected`);
         return;
     }
 
     const preset = structuredClone(openai_settings[openai_setting_names[oai_settings.preset_settings_openai]]);
+    const removeConnectionData = () => {
+        for (const [, [, settingName, , isConnection]] of Object.entries(settingsToUpdate)) {
+            if (isConnection) {
+                delete preset[settingName];
+            }
+        }
+    };
+    // Removed first, so the sensitive-field check only asks about fields the file keeps.
+    if (includeConnection === false) {
+        removeConnectionData();
+    }
 
     const fieldValues = sensitiveFields
         .filter(field => hasSensitiveFieldValue(preset[field]))
@@ -6990,15 +7007,11 @@ async function onExportPresetClick() {
         }
     }
 
-    const exportConnectionTemplate = $(await renderTemplateAsync('exportPreset'));
-    await new Popup(exportConnectionTemplate, POPUP_TYPE.TEXT).show();
-
-    const removeConnectionData = exportConnectionTemplate.find('input[name="export_connection_data"]:checked').val() === 'false';
-    if (removeConnectionData) {
-        for (const [, [, settingName, , isConnection]] of Object.entries(settingsToUpdate)) {
-            if (isConnection) {
-                delete preset[settingName];
-            }
+    if (includeConnection === undefined) {
+        const exportConnectionTemplate = $(await renderTemplateAsync('exportPreset'));
+        await new Popup(exportConnectionTemplate, POPUP_TYPE.TEXT).show();
+        if (exportConnectionTemplate.find('input[name="export_connection_data"]:checked').val() === 'false') {
+            removeConnectionData();
         }
     }
 
@@ -9825,7 +9838,7 @@ export function initOpenAI() {
     $('#openai_logit_bias_new_entry').on('click', createNewLogitBiasEntry);
     $('#openai_logit_bias_import_file').on('input', onLogitBiasPresetImportFileChange);
     $('#openai_preset_import_file').on('input', onPresetImportFileChange);
-    $('#export_oai_preset').on('click', onExportPresetClick);
+    $('#export_oai_preset').on('click', () => exportOpenAIPreset());
     $('#openai_logit_bias_import_preset').on('click', onLogitBiasPresetImportClick);
     $('#openai_logit_bias_export_preset').on('click', onLogitBiasPresetExportClick);
     $('#openai_logit_bias_delete_preset').on('click', onLogitBiasPresetDeleteClick);

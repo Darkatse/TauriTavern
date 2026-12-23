@@ -3,6 +3,7 @@ export const DEFAULT_MESSAGES = {
     "agentAssets": "Agent Assets",
     "agentAssetsDialogUnsupported": "Agent Assets requires dialog.showModal support",
     "agentAssetsElementUnsupported": "Agent Assets requires HTMLDialogElement support",
+    "agentMode": "Agent Mode",
     "agentModeOff": "Agent Mode Off",
     "agentModeOn": "Agent Mode On",
     "agentProfileBuiltInDelete": "default-writer cannot be deleted.",
