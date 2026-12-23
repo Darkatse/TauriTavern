@@ -9,3 +9,86 @@
 #connection_profile_spinner {
     margin-left: 5px;
 }
+
+#tt_channel_models {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    margin-block: 5px;
+}
+
+.tt-channel-toolbar,
+.tt-channel-model {
+    display: flex;
+    align-items: stretch;
+    gap: 5px;
+}
+
+.tt-channel-toolbar > h4 {
+    flex: 1;
+    align-self: center;
+    margin: 0;
+}
+
+.tt-channel-toolbar .menu_button,
+.tt-channel-model .menu_button,
+.tt-channel-model .text_pole {
+    flex: none;
+    margin: 0;
+}
+
+.tt-channel-model .text_pole {
+    flex: 1;
+    min-width: 0;
+}
+
+.tt-channel-models {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    max-height: 45dvh;
+    overflow-y: auto;
+}
+
+.tt-channel-picker {
+    flex: none;
+    padding: 5px;
+    border: 1px solid var(--SmartThemeBorderColor);
+    border-radius: 5px;
+}
+
+.tt-channel-choices {
+    max-height: 30dvh;
+    overflow-y: auto;
+}
+
+.tt-channel-choices .list-group-item {
+    width: 100%;
+    text-align: start;
+    overflow-wrap: anywhere;
+    opacity: 1;
+}
+
+.tt-channel-choices .list-group-item:not(:disabled):is(:hover, :focus-visible) {
+    background-color: var(--white30a);
+}
+
+.tt-channel-choices .list-group-item:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.tt-channel-model > input[type="radio"] {
+    flex: none;
+    align-self: center;
+    margin: 0;
+}
+
+@media (pointer: coarse) {
+    .tt-channel-toolbar .menu_button,
+    .tt-channel-model .menu_button,
+    .tt-channel-choices .list-group-item {
+        min-width: 36px;
+        min-height: 36px;
+    }
+}

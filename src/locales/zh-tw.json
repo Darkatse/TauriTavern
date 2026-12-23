@@ -5400,5 +5400,19 @@
     "Create new": "新增",
     "Show details": "顯示詳細資料",
     "The selected model decides the connection": "已選擇模型，連線由模型決定",
-    "\"${0}\" has no saved Additional Parameters, so the previous endpoint's were cleared. If it needs any, enter them and save it again.": "「${0}」沒有儲存過附加參數，已清空上一個端點留下的附加參數。如果它需要，請重新填寫並儲存。"
+    "\"${0}\" has no saved Additional Parameters, so the previous endpoint's were cleared. If it needs any, enter them and save it again.": "「${0}」沒有儲存過附加參數，已清空上一個端點留下的附加參數。如果它需要，請重新填寫並儲存。",
+    "Search models": "搜尋模型",
+    "Loading models…": "正在載入模型…",
+    "No models received. Check the connection, or enter a model ID.": "沒有取得模型。請檢查連線，或直接填寫模型 ID。",
+    "Pick a model": "載入並選擇模型",
+    "Add all models": "全部加入",
+    "Added ${0} models.": "已加入 ${0} 個模型。",
+    "Use this model": "使用這個模型",
+    "Remove all but the model in use": "只保留正在使用的模型",
+    "Save above to keep this model list.": "點選上方的儲存，才會記住這組模型。",
+    "New model connection": "新增渠道",
+    "Could not switch to \"${0}\"": "無法切換到「${0}」",
+    "Could not apply everything this item saves": "無法完整套用這個項目",
+    "New full connection profile": "新增完整連線設定檔",
+    "Saves the preset and other settings together with the connection": "把預設等其他設定和連線一起儲存"
 }

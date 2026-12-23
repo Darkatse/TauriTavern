@@ -5,6 +5,8 @@ import {
     listSavedModelTargets as listSavedModelTargetsFromContext,
     modelBindingFromTarget,
     modelTargetConnectionRef,
+    modelTargetKey,
+    modelTargetLabel,
     modelTargetIdFromConnectionRef,
     saveModelTargetAsLlmConnection as saveModelTargetAsLlmConnectionWithApi,
 } from '../../../tauritavern/agent/model-target-llm-connection.js';
@@ -32,7 +34,7 @@ type ModelTargetInvalidation = {
     deleted: boolean;
     error?: unknown;
 };
-export { findModelTargetForBinding, modelBindingFromTarget, modelTargetIdFromConnectionRef };
+export { findModelTargetForBinding, modelBindingFromTarget, modelTargetIdFromConnectionRef, modelTargetKey, modelTargetLabel };
 
 let stopModelTargetLlmConnectionSync: (() => void) | null = null;
 
@@ -73,9 +75,10 @@ export async function saveModelTargetAsLlmConnection(
 }
 
 export async function syncSavedModelTargetLlmConnections(): Promise<void> {
-    const targets = listSavedModelTargets();
+    // A channel's models share one connection.
+    const targets = new Map(listSavedModelTargets().map((target) => [target.id, target]));
 
-    for (const target of targets) {
+    for (const target of targets.values()) {
         try {
             await saveModelTargetAsLlmConnection(target);
         } catch (error) {

@@ -271,6 +271,17 @@ src/
 - 预设不携带连接时，加载不改变当前连接；覆盖、另存与重命名保留预设原先存储的连接字段，不写入当前连接。
 - 附加参数（请求头、附加与排除 body）常含密钥，属于输入时所在的 Custom 端点。Model Target 与 Profile 把它们记录在 `adapterHints`；应用没有记录的旧条目且端点改变时清空并提示。切换之前，先替当前端点的全部旧条目记录（`connection-manager/request-hints.js`）。
 
+### 一个渠道多个模型
+
+界面里的「渠道」就是 Model Target：一份连接配置（API、地址、密钥、代理、附加参数）加一组模型。
+
+- `model` 是默认模型；只有多个模型时才写 `models`（默认模型在首位）。单模型的 Target 与旧数据完全相同，不迁移，也不自动合并。读取一律经过 `modelTargetModels()`。
+- 选中的模型记在 `selectedItem.model`。下拉选项的值在单模型时是 `modelTarget:<id>`，多模型时是 `modelTarget:<id>:<model>`。
+- 需要平铺模型的界面使用 `listSavedModelTargets()`，它为每个模型返回一项；用 `modelTargetKey()` 区分，用 `modelTargetLabel()` 显示。
+- 模型列表（`connection-manager/channel-models.js`）位于 API 面板中各来源的模型控件处，和面板其他字段一样是草稿：保存、另存或新建时写入，切换条目时丢弃。单选按钮标出正在使用的模型，选择它等同于执行 `/model`。Custom 来源隐藏原有的模型 ID 与可用模型控件，但它们仍是设置的所有者；其他来源保留自己的下拉框。
+- 「+」新建 Model Target，只问名称。Connection Profile 还打包预设等其他设置，由 API 面板的 ⋯ 菜单新建。
+- 模型在别处被改变时（预设、`/model`、原下拉框），列表只有一个模型则替换它，有多个则加入列表。拉取模型会用面板当前的设置连接一次，连接失败时仍可手填。
+
 ## 7. 插件系统前端适配
 
 ### 7.1 设计目标

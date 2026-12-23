@@ -8,6 +8,7 @@
  *   name?: string;
  *   api?: string;
  *   model?: string;
+ *   models?: string[];
  *   'custom-api-format'?: string;
  *   'api-url'?: string;
  *   secretRef?: { key?: string; id?: string; labelSnapshot?: string };
@@ -84,6 +85,38 @@ const SOURCE_SPECIFIC_API_URL_KEYS = Object.freeze({
 });
 
 /**
+ * The models a saved channel offers, its default first. `models` is only stored for several.
+ * @param {{ model?: string; models?: string[] }} target
+ * @returns {string[]}
+ */
+export function modelTargetModels(target) {
+    const model = String(target.model || '');
+    const models = Array.isArray(target.models) ? target.models : [];
+    // Earlier versions replace `model` and leave `models` as it is.
+    return models.includes(model) ? models : [model, ...models];
+}
+
+/**
+ * Identifies one entry of `listSavedModelTargets()`: the channel's id, with the model when it offers several.
+ * @param {AgentModelTarget} target
+ */
+export function modelTargetKey(target) {
+    return modelTargetModels(target).length > 1 ? `${target.id}:${target.model}` : target.id;
+}
+
+/**
+ * How one entry of `listSavedModelTargets()` reads in a flat list.
+ * @param {AgentModelTarget} target
+ */
+export function modelTargetLabel(target) {
+    return modelTargetModels(target).length > 1
+        ? `${target.model} · ${target.name || target.id}`
+        : target.name || target.model || target.id;
+}
+
+/**
+ * Every saved Chat Completion model, one entry per model: a channel with several models is
+ * listed once for each, with `model` set to it.
  * @param {unknown} [context]
  * @returns {AgentModelTarget[]}
  */
@@ -96,8 +129,8 @@ export function listSavedModelTargets(context = requireSillyTavernContext()) {
 
     return targets
         .filter((target) => target?.kind === MODEL_TARGET_KIND && target.mode === 'cc')
-        .map((target) => structuredClone(target))
-        .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+        .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')))
+        .flatMap((target) => modelTargetModels(target).map((model) => ({ ...structuredClone(target), model })));
 }
 
 /**
@@ -236,11 +269,7 @@ export function findModelTargetForBinding(modelTargets, model) {
         return null;
     }
 
-    const target = findModelTargetForConnectionRef(modelTargets, connectionRef);
-    if (!target || target.model !== model.modelId) {
-        return null;
-    }
-    return target;
+    return findModelTargetForConnectionRef(modelTargets.filter((target) => target.model === model.modelId), connectionRef);
 }
 
 /**

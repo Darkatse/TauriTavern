@@ -54,7 +54,7 @@ type LlmConnectionDefinition = {
 
 Profile 使用 `model.mode = "connectionRef"`，保存 `connectionRef` 和 `modelId`。具体配置见 [Profile 与预设](../Agent/ProfilesAndPreset.md)。
 
-Agent System 将 Connection Manager 的 Model Target 物化为 `model-target-<target.id>` 连接，在启动、Target 更新、Profile 保存和 Run 启动时同步。无法表示的 Target 配置会报告错误，并移除对应旧连接，供 Profile 诊断显示。
+Agent System 将 Connection Manager 的 Model Target 物化为 `model-target-<target.id>` 连接，在启动、Target 更新、Profile 保存和 Run 启动时同步。无法表示的 Target 配置会报告错误，并移除对应旧连接，供 Profile 诊断显示。含多个模型的 Target 只对应一个连接，Profile 用 `modelId` 指定其中的模型。
 
 连接同步会更新 provider、端点、凭据和 adapter 选项。`adapterHints` 包含保存模型时的提示词后处理，以及 Custom 端点的附加参数（`customIncludeHeaders`、`customIncludeBody`、`customExcludeBody`），Agent 请求因此与聊天使用相同的请求头与 body。`modelId` 属于 Profile，修改 Target 的模型名后，需要在 Profile 中重新选择才会采用新值。删除 Target 会保留已经物化的连接。
 

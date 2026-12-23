@@ -4887,5 +4887,19 @@
     "Create new": "新建",
     "Show details": "显示详情",
     "The selected model decides the connection": "已选择模型，连接由模型决定",
-    "\"${0}\" has no saved Additional Parameters, so the previous endpoint's were cleared. If it needs any, enter them and save it again.": "「${0}」没有保存过附加参数，已清空上一个端点留下的附加参数。如果它需要，请重新填写并保存。"
+    "\"${0}\" has no saved Additional Parameters, so the previous endpoint's were cleared. If it needs any, enter them and save it again.": "「${0}」没有保存过附加参数，已清空上一个端点留下的附加参数。如果它需要，请重新填写并保存。",
+    "Search models": "搜索模型",
+    "Loading models…": "正在拉取模型…",
+    "No models received. Check the connection, or enter a model ID.": "没有拉取到模型。请检查连接，或直接填写模型 ID。",
+    "Pick a model": "拉取并选择模型",
+    "Add all models": "拉取全部",
+    "Added ${0} models.": "已添加 ${0} 个模型。",
+    "Use this model": "使用这个模型",
+    "Remove all but the model in use": "只保留正在使用的模型",
+    "Save above to keep this model list.": "点上方的保存，才会记住这组模型。",
+    "New model connection": "新建渠道",
+    "Could not switch to \"${0}\"": "无法切换到「${0}」",
+    "Could not apply everything this item saves": "没能完整应用这个条目",
+    "New full connection profile": "新建完整连接配置",
+    "Saves the preset and other settings together with the connection": "把预设等其他设置和连接一起保存"
 }

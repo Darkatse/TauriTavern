@@ -251,3 +251,17 @@ test('Agent model targets omit non-applicable proxy state and allow keyless or a
         sourceSpecific: { pollinations_endpoint: 'anonymous' },
     });
 });
+
+test('A channel with several models is listed once per model and bound by connection and model', async () => {
+    const { listSavedModelTargets, findModelTargetForBinding, modelBindingFromTarget, modelTargetKey } = await importConversion();
+    const channel = sampleTarget({ id: 'relay', name: 'Relay', model: 'a', models: ['a', 'vendor/b:free'] });
+    const single = sampleTarget({ id: 'single', name: 'Single', model: 'a' });
+    const listed = listSavedModelTargets({ extensionSettings: { connectionManager: { modelTargets: [single, channel] } } });
+
+    assert.deepEqual(listed.map(target => [target.id, target.model]), [['relay', 'a'], ['relay', 'vendor/b:free'], ['single', 'a']]);
+    assert.equal(new Set(listed.map(modelTargetKey)).size, 3);
+    assert.equal(new Set(listed.slice(0, 2).map(target => modelBindingFromTarget(target).connectionRef)).size, 1);
+    for (const target of listed) {
+        assert.equal(findModelTargetForBinding(listed, modelBindingFromTarget(target)), target);
+    }
+});
