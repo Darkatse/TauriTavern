@@ -6691,6 +6691,58 @@ export function getChatCompletionPreset(settings = oai_settings) {
     return structuredClone(presetBody);
 }
 
+/** @type {() => boolean} */
+let isConnectionOwned = () => false;
+
+/**
+ * Registers who can own the connection. While it is owned, presets neither load nor save one.
+ * @param {() => boolean} isOwned
+ */
+export function setConnectionOwner(isOwned) {
+    isConnectionOwned = isOwned;
+}
+
+/** Connection settings that no saved model or profile records. They stay with the preset while one is selected. */
+const PRESET_ROUTING_KEYS = new Set([
+    'openrouter_use_fallback', 'openrouter_providers', 'openrouter_quantizations', 'openrouter_allow_fallbacks', 'openrouter_middleout',
+    'nanogpt_provider', 'nanogpt_payg_override',
+    'azure_base_url', 'azure_deployment_name', 'azure_api_version',
+    'aws_bedrock_region', 'aws_bedrock_use_custom_template', 'aws_bedrock_custom_template', 'aws_bedrock_custom_response_path', 'aws_bedrock_custom_stream_path',
+    'workers_ai_account_id', 'vertexai_express_project_id',
+]);
+
+/**
+ * Whether presets carry the connection: loading one applies it, saving one records it.
+ * @param {string} [presetKey] Asks about one connection setting only
+ */
+function presetsCarryConnection(presetKey) {
+    return oai_settings.bind_preset_to_connection && (!isConnectionOwned() || PRESET_ROUTING_KEYS.has(presetKey));
+}
+
+/** @type {{ newName: string, preset: object } | null} The preset being renamed, before its old entry goes away. */
+let renamedPreset = null;
+
+/**
+ * Replaces the connection fields of a preset about to be saved with the ones it already stores.
+ * @param {string} name Preset name
+ * @param {object} presetBody Changed in place
+ */
+function keepStoredConnection(name, presetBody) {
+    // A rename overwrites an empty placeholder; a new name starts from the loaded preset.
+    const stored = (renamedPreset?.newName === name ? renamedPreset.preset : null)
+        ?? openai_settings[openai_setting_names[name]]
+        ?? openai_settings[openai_setting_names[oai_settings.preset_settings_openai]]
+        ?? {};
+    for (const [presetKey, [, , , isConnection]] of Object.entries(settingsToUpdate)) {
+        if (!isConnection || presetsCarryConnection(presetKey)) continue;
+        if (Object.hasOwn(stored, presetKey)) {
+            presetBody[presetKey] = structuredClone(stored[presetKey]);
+        } else {
+            delete presetBody[presetKey];
+        }
+    }
+}
+
 /**
  * Persist a settings preset with the given name
  *
@@ -6701,6 +6753,8 @@ export function getChatCompletionPreset(settings = oai_settings) {
  */
 async function saveOpenAIPreset(name, settings, triggerUi = true) {
     const presetBody = getChatCompletionPreset(settings);
+    keepStoredConnection(name, presetBody);
+    renamedPreset = null;
     const savePresetSettings = await fetch('/api/presets/save', {
         method: 'POST',
         headers: getRequestHeaders(),
@@ -7171,12 +7225,13 @@ function onSettingsPresetChange() {
     }).finally(async () => {
         if (oai_settings.preset_settings_openai !== presetName) return;
 
-        if (oai_settings.bind_preset_to_connection) {
+        const carriesConnection = presetsCarryConnection();
+        if (carriesConnection) {
             $('.model_custom_select').empty();
         }
 
         for (const [key, [selector, setting, isCheckbox, isConnection]] of Object.entries(settingsToUpdate)) {
-            if (isConnection && !oai_settings.bind_preset_to_connection) {
+            if (isConnection && !presetsCarryConnection(key)) {
                 continue;
             }
 
@@ -7200,9 +7255,13 @@ function onSettingsPresetChange() {
         if (oai_settings.bind_preset_to_connection) {
             applySavedModelProviders('#openrouter_providers_chat', oai_settings.openrouter_providers);
             applySavedModelProviders('#nanogpt_provider', [oai_settings.nanogpt_provider]);
+        }
+        if (carriesConnection) {
             syncChatCompletionSourceSelector();
             applyCustomModelOptionsToAllSources();
             $('#chat_completion_source').trigger('change');
+        }
+        if (oai_settings.bind_preset_to_connection) {
             $('#openrouter_quantizations_chat').trigger('change');
         }
 
@@ -9271,6 +9330,12 @@ export function initOpenAI() {
     $('#group_nudge_prompt_textarea').on('input', function () {
         oai_settings.group_nudge_prompt = String($('#group_nudge_prompt_textarea').val());
         saveSettingsDebounced();
+    });
+
+    eventSource.on(event_types.PRESET_RENAMED_BEFORE, ({ apiId, oldName, newName }) => {
+        if (apiId === 'openai') {
+            renamedPreset = { newName, preset: structuredClone(openai_settings[openai_setting_names[oldName]]) };
+        }
     });
 
     $('#update_oai_preset').on('click', async function () {

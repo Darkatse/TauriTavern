@@ -4882,5 +4882,10 @@
     "Sent as content. Do not repeat it in the fields.": "作为 content 发送，不要在字段中重复填写。",
     "Sent as description. Do not repeat it in the fields.": "作为 description 发送，不要在字段中重复填写。",
     "Format JSON": "格式化 JSON",
-    "Export preset with connection": "导出预设与配置"
+    "Export preset with connection": "导出预设与配置",
+    "Save as": "另存为",
+    "Create new": "新建",
+    "Show details": "显示详情",
+    "The selected model decides the connection": "已选择模型，连接由模型决定",
+    "\"${0}\" has no saved Additional Parameters, so the previous endpoint's were cleared. If it needs any, enter them and save it again.": "「${0}」没有保存过附加参数，已清空上一个端点留下的附加参数。如果它需要，请重新填写并保存。"
 }

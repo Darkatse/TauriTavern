@@ -39,6 +39,11 @@
     margin: 0;
 }
 
+/* Above whichever API's preset block is shown. */
+.tt-model-row {
+    margin-bottom: 5px;
+}
+
 /* The Chat Completion block is a column that also holds the Agent row. */
 .tt-compact-presets {
     gap: 5px;
@@ -75,6 +80,18 @@
 
 .tt-row-menu .list-group-item:is(:hover, :focus-visible) {
     opacity: 1;
+}
+
+.tt-row-menu .list-group-item[aria-disabled="true"] {
+    flex-wrap: wrap;
+    cursor: default;
+    opacity: 0.5;
+}
+
+/* Why an item is unavailable, under its label. */
+.tt-row-menu .list-group-item > small {
+    flex-basis: 100%;
+    padding-inline-start: calc(1.25em + 10px);
 }
 
 .tt-row-menu .tt-row-menu-separated {

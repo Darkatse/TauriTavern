@@ -2,6 +2,7 @@
 
 import { Popper } from '../../../lib.js';
 import { pushBackNavigationHandler } from '../../../tauri/main/services/back-navigation/back-handler-stack.js';
+import { setAriaRelation } from '../../dom-handlers.js';
 import { translate } from '../../i18n.js';
 import { initPopupMenu } from '../../popup-menu.js';
 
@@ -22,6 +23,7 @@ export const FOLDED_CLASS = 'tt-row-folded';
  * @property {boolean} [pressed] Makes the item a toggle in this state
  * @property {boolean} [danger] Destructive action, drawn in the warning color
  * @property {boolean} [separatorBefore] Draws a rule above the item
+ * @property {string | undefined} [disabledReason] Makes the item unavailable, saying why
  */
 
 /** Loads the compact-row and row-menu styles once; `FOLDED_CLASS` is defined there. */
@@ -61,7 +63,17 @@ function renderItem(item) {
     if (item.description) button.title = item.description;
     if (item.pressed !== undefined) button.setAttribute('aria-pressed', String(item.pressed));
     button.append(renderIcon(item.icon), item.label);
-    button.addEventListener('click', item.onSelect);
+    if (item.disabledReason === undefined) {
+        button.addEventListener('click', item.onSelect);
+        return button;
+    }
+    // Not native `disabled`: the item stays in the focus order, so its reason can be read.
+    button.setAttribute('aria-disabled', 'true');
+    const reason = document.createElement('small');
+    reason.textContent = item.disabledReason;
+    reason.setAttribute('aria-hidden', 'true');
+    button.append(reason);
+    setAriaRelation(button, 'describedby', reason);
     return button;
 }
 
@@ -107,7 +119,7 @@ export function createRowMenu({ id, subjectId, items }) {
             });
             void popper.update();
         },
-        closesOnClick: target => Boolean(target.closest('button')),
+        closesOnClick: target => Boolean(target.closest('button:not([aria-disabled="true"])')),
     });
     // The Android back button closes the menu before its drawer.
     pushBackNavigationHandler(() => {

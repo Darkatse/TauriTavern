@@ -257,10 +257,19 @@ src/
 
 `src/scripts/tauri/compact-rows/` 提供「标签 | 下拉框 | 常用按钮 | ⋯」紧凑行的样式与 ⋯ 菜单。AI 响应配置面板顶部的各行都用它，标签等宽，上下对齐。
 
+- 「模型」行：Connection Manager 选择器的第二视图（`connection-manager/model-row.js`），在所有 API 的预设行上方。选项、选择与菜单动作都交回 API 连接面板里的选择器和按钮，应用、事件与斜杠命令只有一条路径。
 - 「预设」行：`installCompactPresetRows()` 为每个 API 的预设区安装，在系统扩展挂载按钮和 Panel Runtime 停放面板之前执行。原控件加 `FOLDED_CLASS`（`.tt-row-folded`）收起，id 与事件处理不变，由菜单项点击；它们离开焦点顺序与可访问树，菜单项就是键盘、读屏与 Agent 入口。标题栏为 `display: contents`，扩展加在标题栏或按钮栏里的按钮仍然可见。下拉框的名称仍来自收起的标题。
 - Chat Completion 的两个导出项对应导出弹窗「是否导出连接数据」的两个选项（`exportOpenAIPreset({ includeConnection })`），文件格式与上游相同。「导出预设」先去掉连接字段，再就剩下的敏感字段询问；直接点击 `#export_oai_preset` 仍走原来的弹窗。
 - 「Agent」行：Agent System 挂在 Chat Completion 预设行下方（`agent-system/src/preset-agent-row.ts`），可选择生效的 Profile、开关 Agent 模式，⋯ 中打开 Agent 系统与当前预设的 Agent 资源。它与扩展设置里的入口共用一个 controller。Agent 模式只支持 Chat Completion，其他预设区没有这一行，Agent 资源按钮仍在按钮栏里。
-- ⋯ 菜单由 `createRowMenu({ id, subjectId, items })` 创建，打开、关闭与焦点交给 `initPopupMenu`（见 [FrontendAccessibility](FrontendAccessibility.md)）。菜单挂在 `body` 上，抽屉裁剪不到它，并列入「按下抽屉外即收起抽屉」的排除目标；Android 返回键先关闭菜单，再关闭抽屉。菜单项每次打开时重新读取。
+- ⋯ 菜单由 `createRowMenu({ id, subjectId, items })` 创建，打开、关闭与焦点交给 `initPopupMenu`（见 [FrontendAccessibility](FrontendAccessibility.md)）。菜单挂在 `body` 上，抽屉裁剪不到它，并列入「按下抽屉外即收起抽屉」的排除目标；Android 返回键先关闭菜单，再关闭抽屉。菜单项每次打开时重新读取；`disabledReason` 让菜单项不可用但仍可聚焦，并说明原因。
+
+### 连接由谁决定
+
+`openai.js` 用同一条规则决定预设是否携带连接字段，加载与保存一致：绑定开关打开，且没有选中的模型拥有连接时才携带。模型条目不记录的连接设置（`PRESET_ROUTING_KEYS`，如 OpenRouter 的供应商、Azure 的地址）始终只看绑定开关，留在预设里。
+
+- 选中 Model Target，或同时记录了 API 与模型的 Connection Profile 时，由它拥有连接（Connection Manager 通过 `setConnectionOwner()` 登记），绑定开关停用。其他 Profile 仍依赖预设补全连接；Profile 应用期间，其中的 `/preset` 也照常按绑定开关加载连接字段。
+- 预设不携带连接时，加载不改变当前连接；覆盖、另存与重命名保留预设原先存储的连接字段，不写入当前连接。
+- 附加参数（请求头、附加与排除 body）常含密钥，属于输入时所在的 Custom 端点。Model Target 与 Profile 把它们记录在 `adapterHints`；应用没有记录的旧条目且端点改变时清空并提示。切换之前，先替当前端点的全部旧条目记录（`connection-manager/request-hints.js`）。
 
 ## 7. 插件系统前端适配
 

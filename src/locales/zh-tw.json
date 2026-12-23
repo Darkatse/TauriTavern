@@ -5395,5 +5395,10 @@
     "Sent as content. Do not repeat it in the fields.": "作為 content 送出，不要在欄位中重複填寫。",
     "Sent as description. Do not repeat it in the fields.": "作為 description 送出，不要在欄位中重複填寫。",
     "Format JSON": "格式化 JSON",
-    "Export preset with connection": "匯出預設設定檔與連線資料"
+    "Export preset with connection": "匯出預設設定檔與連線資料",
+    "Save as": "另存為",
+    "Create new": "新增",
+    "Show details": "顯示詳細資料",
+    "The selected model decides the connection": "已選擇模型，連線由模型決定",
+    "\"${0}\" has no saved Additional Parameters, so the previous endpoint's were cleared. If it needs any, enter them and save it again.": "「${0}」沒有儲存過附加參數，已清空上一個端點留下的附加參數。如果它需要，請重新填寫並儲存。"
 }

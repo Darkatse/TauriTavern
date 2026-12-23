@@ -80,6 +80,8 @@ function installPresetRow(select) {
             label: translate('Bind presets to API connections'),
             icon: bind.checked ? 'link' : 'link-slash',
             pressed: bind.checked,
+            // Connection Manager disables the toggle, saying why, while the selected item decides the connection.
+            disabledReason: bind.disabled ? bind.title : undefined,
             separatorBefore: true,
             onSelect: () => bind.click(),
         }] : []),

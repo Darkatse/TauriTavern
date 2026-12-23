@@ -1,0 +1,96 @@
+import { afterAll, beforeEach, expect, test } from '@rstest/core';
+import { createFrontend } from '../helpers/frontend.mjs';
+
+const { window, load, startHost, close } = await createFrontend();
+await startHost();
+await load('script.js');
+const $ = window.jQuery;
+(await load('tauri/main/adapters/st/host-availability.js')).chatCompletionSources.install('all');
+const openai = await load('scripts/openai.js');
+const { initPresetManager } = await load('scripts/preset-manager.js');
+const { Popup } = await load('scripts/popup.js');
+const { applyRequestHints, getCustomEndpoint, ownsUnrecordedHints, recordRequestHints } = await load('scripts/extensions/connection-manager/request-hints.js');
+const live = openai.oai_settings;
+openai.initOpenAI();
+await initPresetManager();
+afterAll(close);
+
+const STORED = { temperature: 0.3, azure_base_url: 'https://preset.test', chat_completion_source: 'openai', openai_model: 'stored-model' };
+const LIVE_CONNECTION = { chat_completion_source: 'custom', custom_url: 'http://localhost:5001/v1', custom_model: 'live-model' };
+let owned;
+let saved;
+
+beforeEach(() => {
+    owned = false;
+    saved = {};
+    openai.setConnectionOwner(() => owned);
+    openai.loadOpenAISettings({ openai_setting_names: ['Other', 'Writer'], openai_settings: [JSON.stringify({ temperature: 1 }), JSON.stringify(STORED)] },
+        { ...live, preset_settings_openai: 'Other', bind_preset_to_connection: true });
+    window.fetch = async (url, options) => {
+        const body = JSON.parse(options?.body ?? '{}');
+        if (url === '/api/presets/save') saved[body.name] = body.preset;
+        return window.Response.json({ name: body.name, fileName: body.fileName });
+    };
+});
+
+async function selectWriter() {
+    $('#settings_preset_openai option').filter((_, option) => option.textContent === 'Writer').prop('selected', true);
+    $('#settings_preset_openai').trigger('change');
+    await openai.getPresetApplicationPromise();
+}
+
+test('an owned connection survives loading a preset, and saving the preset keeps the connection it stored', async () => {
+    owned = true;
+    Object.assign(live, LIVE_CONNECTION);
+    await selectWriter();
+    expect(live.temp_openai).toBe(0.3);
+    expect(live).toMatchObject(LIVE_CONNECTION);
+
+    // No saved model records it, so it stays with the preset.
+    expect(live.azure_base_url).toBe('https://preset.test');
+
+    live.temp_openai = 0.7;
+    live.azure_base_url = 'https://edited.test';
+    $('#update_oai_preset').trigger('click');
+    await expect.poll(() => saved.Writer?.temperature).toBe(0.7);
+    expect(saved.Writer).toMatchObject({ chat_completion_source: 'openai', openai_model: 'stored-model', azure_base_url: 'https://edited.test' });
+    expect(saved.Writer).not.toHaveProperty('custom_url');
+});
+
+test('presets unbound from the connection keep the one they stored when saved and renamed', async () => {
+    // A rename also retargets the Agent Profiles and Skills that refer to the preset.
+    window.__TAURITAVERN__.api = { agent: { profiles: { retargetPresetRefs: async () => null } }, skill: { retargetScope: async () => {} } };
+    live.bind_preset_to_connection = false;
+    Object.assign(live, LIVE_CONNECTION);
+    await selectWriter();
+    $('[data-preset-manager-rename="openai"]').trigger('click');
+    await expect.poll(() => Popup.util.popups.length).toBe(1);
+    Popup.util.popups[0].mainInput.value = 'Renamed';
+    await Popup.util.popups[0].completeAffirmative();
+    await expect.poll(() => saved.Renamed?.temperature).toBe(0.3);
+    expect(saved.Renamed).toMatchObject({ chat_completion_source: 'openai', openai_model: 'stored-model' });
+    expect(saved.Renamed).not.toHaveProperty('custom_url');
+});
+
+test('custom headers stay with their endpoint', () => {
+    const headers = () => openai.getAdditionalParametersForSource(live).include_headers;
+    const enter = item => {
+        const before = getCustomEndpoint();
+        live.custom_url = item['api-url'];
+        applyRequestHints(item, before);
+    };
+    const a = { name: 'A', api: 'custom', 'api-url': 'http://a.test/v1' };
+    const b = { name: 'B', api: 'custom', 'api-url': 'http://b.test/v1' };
+    Object.assign(live, { chat_completion_source: 'custom', custom_api_format: 'openai_compat', custom_url: a['api-url'] });
+    openai.getAdditionalParametersForSource(live).include_headers = 'Authorization: TEST-ONLY';
+
+    enter(a);
+    expect(headers()).toBe('Authorization: TEST-ONLY');
+    expect(ownsUnrecordedHints(b)).toBe(false);
+    expect(ownsUnrecordedHints(a)).toBe(true);
+    recordRequestHints(a);
+    enter(b);
+    expect(headers()).toBe('');
+    enter(a);
+    expect(headers()).toBe('Authorization: TEST-ONLY');
+});
