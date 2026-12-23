@@ -25,7 +25,7 @@ function isCharacterCardSpec(data) {
 }
 
 function isFlatCharacterCard(data) {
-    return isNonEmptyString(data.name)
+    return (isNonEmptyString(data.name) || isNonEmptyString(data.char_name))
         && CHARACTER_TEXT_FIELDS.some((field) => typeof data[field] === 'string');
 }
 
@@ -67,7 +67,7 @@ export function classifySharedJson(data) {
     if (isOpenAiPresetPayload(data)) {
         matches.push('openai_preset');
     }
-    if (matches.length === 0 && isFlatCharacterCard(data)) {
+    if (isFlatCharacterCard(data)) {
         matches.push('character');
     }
 
@@ -81,38 +81,49 @@ function notifyImportError(message, title = 'Import failed') {
 }
 
 async function handleSharedJsonPayload(payload, { processDroppedFiles, importWorldInfo, importOpenAiPresetFile }) {
-    const file = await window.__TAURITAVERN__.api.characterCards.readSharedJsonFile(payload.id, payload.name);
-    let parsed;
+    let notified = false;
     try {
-        parsed = JSON.parse(await file.text());
-    } catch {
-        const message = `Invalid JSON file: ${file.name}`;
-        notifyImportError(message);
-        throw new Error(message);
-    }
-
-    const kind = classifySharedJson(parsed);
-    switch (kind) {
-        case 'character':
-            await processDroppedFiles([file]);
-            return;
-        case 'lorebook':
-            if (typeof importWorldInfo !== 'function') {
-                throw new Error('World info importer is unavailable');
-            }
-            await importWorldInfo(file);
-            return;
-        case 'openai_preset':
-            if (typeof importOpenAiPresetFile !== 'function') {
-                throw new Error('Chat completion preset importer is unavailable');
-            }
-            await importOpenAiPresetFile(file);
-            return;
-        default: {
-            const message = `Unsupported or unrecognized JSON file: ${file.name}. Import it from the corresponding settings panel instead.`;
+        const file = await window.__TAURITAVERN__.api.characterCards.readSharedJsonFile(payload.id, payload.name);
+        let parsed;
+        try {
+            parsed = JSON.parse(await file.text());
+        } catch {
+            const message = `Invalid JSON file: ${file.name}`;
             notifyImportError(message);
+            notified = true;
             throw new Error(message);
         }
+
+        const kind = classifySharedJson(parsed);
+        switch (kind) {
+            case 'character':
+                await processDroppedFiles([file]);
+                return;
+            case 'lorebook':
+                if (typeof importWorldInfo !== 'function') {
+                    throw new Error('World info importer is unavailable');
+                }
+                await importWorldInfo(file);
+                return;
+            case 'openai_preset':
+                if (typeof importOpenAiPresetFile !== 'function') {
+                    throw new Error('Chat completion preset importer is unavailable');
+                }
+                await importOpenAiPresetFile(file);
+                return;
+            default: {
+                const message = `Unsupported or unrecognized JSON file: ${file.name}. Import it from the corresponding settings panel instead.`;
+                notifyImportError(message);
+                notified = true;
+                throw new Error(message);
+            }
+        }
+    } catch (error) {
+        if (!notified) {
+            const message = error instanceof Error ? error.message : String(error || 'Failed to import JSON file');
+            notifyImportError(message);
+        }
+        throw error;
     }
 }
 

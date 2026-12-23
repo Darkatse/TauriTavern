@@ -37,6 +37,14 @@ test('classifySharedJson distinguishes character cards, lorebooks, OpenAI preset
         }),
         'character',
     );
+    assert.equal(
+        classifySharedJson({
+            char_name: 'Alice',
+            char_persona: 'Guide',
+            char_greeting: 'Hello',
+        }),
+        'character',
+    );
 
     assert.equal(
         classifySharedJson({
@@ -70,6 +78,8 @@ test('classifySharedJson distinguishes character cards, lorebooks, OpenAI preset
     assert.equal(classifySharedJson({}), 'unknown');
     assert.equal(classifySharedJson({ name: 'Just a system prompt', content: 'Hello' }), 'unknown');
     assert.equal(classifySharedJson({ entries: {}, prompts: [] }), 'unknown');
+    assert.equal(classifySharedJson({ name: 'Alice', first_mes: 'Hello', prompts: [] }), 'unknown');
+    assert.equal(classifySharedJson({ name: 'Alice', first_mes: 'Hello', entries: {} }), 'unknown');
 });
 
 test('native share bridge queues and dispatches png, url, and json payloads with fail-fast error isolation', async () => {
@@ -80,6 +90,7 @@ test('native share bridge queues and dispatches png, url, and json payloads with
         ['preset-1', new File([JSON.stringify({ prompts: [{ identifier: 'main', content: 'hi' }], temperature: 0.7 })], 'oai.json', { type: 'application/json' })],
         ['bad-1', new File(['{not-json'], 'broken.json', { type: 'application/json' })],
         ['unknown-1', new File([JSON.stringify({ foo: 'bar' })], 'misc.json', { type: 'application/json' })],
+        ['preset-fail', new File([JSON.stringify({ prompts: [{ identifier: 'main', content: 'hi' }] })], 'broken-preset.json', { type: 'application/json' })],
     ]);
 
     const events = [];
@@ -115,6 +126,7 @@ test('native share bridge queues and dispatches png, url, and json payloads with
         assert.equal(bridge.push({ kind: 'json', id: 'unknown-1', name: 'misc.json' }), true);
         assert.equal(bridge.push({ kind: 'json', id: 'lore-1', name: 'world.json' }), true);
         assert.equal(bridge.push({ kind: 'json', id: 'preset-1', name: 'oai.json' }), true);
+        assert.equal(bridge.push({ kind: 'json', id: 'preset-fail', name: 'broken-preset.json' }), true);
         assert.equal(bridge.push({ kind: 'url', url: 'https://chub.ai/characters/demo/card' }), true);
         assert.equal(bridge.push({ kind: 'zip', id: 'x', name: 'x.zip' }), false);
 
@@ -130,6 +142,9 @@ test('native share bridge queues and dispatches png, url, and json payloads with
                 events.push(['lorebook', file.name]);
             },
             importOpenAiPresetFile: async (file) => {
+                if (file.name === 'broken-preset.json') {
+                    throw new Error('Preset save network error');
+                }
                 events.push(['openai_preset', file.name]);
             },
         });
@@ -144,9 +159,10 @@ test('native share bridge queues and dispatches png, url, and json payloads with
             ['openai_preset', 'oai.json'],
             ['url', 'https://chub.ai/characters/demo/card'],
         ]);
-        assert.equal(errors.length, 2);
+        assert.equal(errors.length, 3);
         assert.match(errors[0].message, /Invalid JSON file: broken\.json/);
         assert.match(errors[1].message, /Unsupported or unrecognized JSON file: misc\.json/);
+        assert.match(errors[2].message, /Preset save network error/);
     } finally {
         if (previousWindow === undefined) {
             delete globalThis.window;
