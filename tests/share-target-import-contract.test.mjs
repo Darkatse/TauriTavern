@@ -45,6 +45,20 @@ test('classifySharedJson distinguishes character cards, lorebooks, OpenAI preset
         }),
         'character',
     );
+    assert.equal(
+        classifySharedJson({
+            char_name: 'Bob',
+            example_dialogue: '<START>\n{{user}}: Hi\n{{char}}: Hello!',
+        }),
+        'character',
+    );
+    assert.equal(
+        classifySharedJson({
+            name: 'Carol',
+            world_scenario: 'A quiet tavern at dusk.',
+        }),
+        'character',
+    );
 
     assert.equal(
         classifySharedJson({
@@ -91,6 +105,8 @@ test('native share bridge queues and dispatches png, url, and json payloads with
         ['bad-1', new File(['{not-json'], 'broken.json', { type: 'application/json' })],
         ['unknown-1', new File([JSON.stringify({ foo: 'bar' })], 'misc.json', { type: 'application/json' })],
         ['preset-fail', new File([JSON.stringify({ prompts: [{ identifier: 'main', content: 'hi' }] })], 'broken-preset.json', { type: 'application/json' })],
+        ['char-notified', new File([JSON.stringify({ spec: 'chara_card_v2', data: { name: 'Busy' } })], 'busy-card.json', { type: 'application/json' })],
+        ['char-unnotified', new File([JSON.stringify({ spec: 'chara_card_v2', data: { name: 'Crash' } })], 'crash-card.json', { type: 'application/json' })],
     ]);
 
     const events = [];
@@ -116,12 +132,14 @@ test('native share bridge queues and dispatches png, url, and json payloads with
 
     try {
         const { installNativeShareBridge } = await importFresh('src/tauri/main/share-target-bridge.js');
-        const { initializeShareTargetImport } = await importFresh('src/scripts/share-target-import.js');
+        const { initializeShareTargetImport, markImportErrorNotified } = await importFresh('src/scripts/share-target-import.js');
 
         const bridge = installNativeShareBridge();
         assert.ok(bridge);
         assert.equal(bridge.push({ kind: 'png', id: 'png-1', name: 'card.png' }), true);
         assert.equal(bridge.push({ kind: 'json', id: 'char-1', name: 'alice.json' }), true);
+        assert.equal(bridge.push({ kind: 'json', id: 'char-notified', name: 'busy-card.json' }), true);
+        assert.equal(bridge.push({ kind: 'json', id: 'char-unnotified', name: 'crash-card.json' }), true);
         assert.equal(bridge.push({ kind: 'json', id: 'bad-1', name: 'broken.json' }), true);
         assert.equal(bridge.push({ kind: 'json', id: 'unknown-1', name: 'misc.json' }), true);
         assert.equal(bridge.push({ kind: 'json', id: 'lore-1', name: 'world.json' }), true);
@@ -136,6 +154,13 @@ test('native share bridge queues and dispatches png, url, and json payloads with
                 resolveDone();
             },
             processDroppedFiles: async (files) => {
+                if (files[0].name === 'busy-card.json') {
+                    window.toastr.error('Cannot import characters while generating.', 'Import aborted');
+                    throw markImportErrorNotified(new Error('Cannot import character while generating'));
+                }
+                if (files[0].name === 'crash-card.json') {
+                    throw new Error('Unexpected character importer crash');
+                }
                 events.push(['character', files[0].name]);
             },
             importWorldInfo: async (file) => {
@@ -159,10 +184,13 @@ test('native share bridge queues and dispatches png, url, and json payloads with
             ['openai_preset', 'oai.json'],
             ['url', 'https://chub.ai/characters/demo/card'],
         ]);
-        assert.equal(errors.length, 3);
-        assert.match(errors[0].message, /Invalid JSON file: broken\.json/);
-        assert.match(errors[1].message, /Unsupported or unrecognized JSON file: misc\.json/);
-        assert.match(errors[2].message, /Preset save network error/);
+        assert.equal(errors.length, 5);
+        assert.equal(errors[0].title, 'Import aborted');
+        assert.match(errors[0].message, /Cannot import characters while generating/);
+        assert.match(errors[1].message, /Unexpected character importer crash/);
+        assert.match(errors[2].message, /Invalid JSON file: broken\.json/);
+        assert.match(errors[3].message, /Unsupported or unrecognized JSON file: misc\.json/);
+        assert.match(errors[4].message, /Preset save network error/);
     } finally {
         if (previousWindow === undefined) {
             delete globalThis.window;

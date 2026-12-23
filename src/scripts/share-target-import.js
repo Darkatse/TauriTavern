@@ -6,7 +6,22 @@ const CHARACTER_TEXT_FIELDS = [
     'scenario',
     'char_persona',
     'char_greeting',
+    'example_dialogue',
+    'world_scenario',
 ];
+
+const IMPORT_ERROR_NOTIFIED = Symbol.for('tauritavern.importErrorNotified');
+
+export function markImportErrorNotified(error) {
+    if (error && typeof error === 'object') {
+        error[IMPORT_ERROR_NOTIFIED] = true;
+    }
+    return error;
+}
+
+function isImportErrorNotified(error) {
+    return Boolean(error && typeof error === 'object' && error[IMPORT_ERROR_NOTIFIED] === true);
+}
 
 function isPlainObject(value) {
     return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -81,7 +96,6 @@ function notifyImportError(message, title = 'Import failed') {
 }
 
 async function handleSharedJsonPayload(payload, { processDroppedFiles, importWorldInfo, importOpenAiPresetFile }) {
-    let notified = false;
     try {
         const file = await window.__TAURITAVERN__.api.characterCards.readSharedJsonFile(payload.id, payload.name);
         let parsed;
@@ -90,8 +104,7 @@ async function handleSharedJsonPayload(payload, { processDroppedFiles, importWor
         } catch {
             const message = `Invalid JSON file: ${file.name}`;
             notifyImportError(message);
-            notified = true;
-            throw new Error(message);
+            throw markImportErrorNotified(new Error(message));
         }
 
         const kind = classifySharedJson(parsed);
@@ -114,12 +127,11 @@ async function handleSharedJsonPayload(payload, { processDroppedFiles, importWor
             default: {
                 const message = `Unsupported or unrecognized JSON file: ${file.name}. Import it from the corresponding settings panel instead.`;
                 notifyImportError(message);
-                notified = true;
-                throw new Error(message);
+                throw markImportErrorNotified(new Error(message));
             }
         }
     } catch (error) {
-        if (!notified) {
+        if (!isImportErrorNotified(error)) {
             const message = error instanceof Error ? error.message : String(error || 'Failed to import JSON file');
             notifyImportError(message);
         }
