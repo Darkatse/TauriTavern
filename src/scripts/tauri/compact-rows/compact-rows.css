@@ -125,3 +125,8 @@
         min-height: 40px;
     }
 }
+
+/* Chat Completion settings that sit outside its own block. */
+body:not([data-main-api="openai"]) .tt-chat-completion-only {
+    display: none;
+}

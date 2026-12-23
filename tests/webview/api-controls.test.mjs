@@ -175,6 +175,52 @@ test('Connection Manager text completion uses quiet errors, profile api_type and
     }
 });
 
+test('extensions send requests with a saved model and their menus follow its channel', async () => {
+    const { CONNECT_API_MAP, initDefaultSlashCommands } = await load('scripts/slash-commands.js');
+    if (Object.keys(CONNECT_API_MAP).length === 0) initDefaultSlashCommands();
+    const { ConnectionManagerRequestService } = await load('scripts/extensions/shared.js');
+    const { extension_settings } = await load('scripts/extensions.js');
+    const { notifyModelsChanged } = await load('scripts/tauritavern/model-list.js');
+    const previousFetch = window.fetch;
+    const previousSettings = extension_settings.connectionManager;
+    const relay = {
+        id: 'relay', kind: 'tauritavern.modelTarget', name: 'Relay', mode: 'cc', api: 'custom', model: 'alpha',
+        'api-url': 'https://relay.example/v1', 'custom-api-format': 'openai_compat', secretRef: { key: 'api_key_custom', id: 'relay-key' },
+        adapterHints: { promptPostProcessing: 'merge', customIncludeHeaders: 'X-Route: relay', customIncludeBody: '', customExcludeBody: '' },
+    };
+    extension_settings.connectionManager = { profiles: [{ id: 'old', name: 'Old', mode: 'cc', api: 'openai' }], modelTargets: [relay] };
+    const menu = window.document.createElement('select');
+    menu.id = 'extension-model-menu';
+    window.document.body.append(menu);
+    let sent;
+    window.fetch = async (_url, options) => {
+        sent = JSON.parse(options.body);
+        return window.Response.json({ choices: [{ message: { content: 'Hello' } }] });
+    };
+
+    try {
+        const options = () => [...menu.querySelectorAll('optgroup option')].map(option => option.value).sort();
+        ConnectionManagerRequestService.handleDropdown('#extension-model-menu', 'modelTarget:relay:alpha');
+        expect(options()).toEqual(['modelTarget:relay:alpha', 'old']);
+
+        relay.models = ['alpha', 'beta'];
+        notifyModelsChanged();
+        await expect.poll(options).toEqual(['modelTarget:relay:alpha', 'modelTarget:relay:beta', 'old']);
+        expect(menu.value).toBe('modelTarget:relay:alpha');
+
+        const reply = await ConnectionManagerRequestService.sendRequest('modelTarget:relay:beta', [{ role: 'user', content: 'Hi' }], 16);
+        expect(reply.content).toBe('Hello');
+        expect(sent).toMatchObject({
+            chat_completion_source: 'custom', model: 'beta', custom_url: 'https://relay.example/v1', secret_id: 'relay-key',
+            custom_prompt_post_processing: 'merge', custom_include_headers: 'X-Route: relay',
+        });
+    } finally {
+        window.fetch = previousFetch;
+        extension_settings.connectionManager = previousSettings;
+        menu.remove();
+    }
+});
+
 afterAll(() => {
     script.cancelPendingSettingsSave();
     close();

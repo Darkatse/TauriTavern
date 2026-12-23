@@ -257,7 +257,7 @@ src/
 
 `src/scripts/tauri/compact-rows/` 提供「标签 | 下拉框 | 常用按钮 | ⋯」紧凑行的样式与 ⋯ 菜单。AI 响应配置面板顶部的各行都用它，标签等宽，上下对齐。
 
-- 「模型」行：Connection Manager 选择器的第二视图（`connection-manager/model-row.js`），在所有 API 的预设行上方。选项、选择与菜单动作都交回 API 连接面板里的选择器和按钮，应用、事件与斜杠命令只有一条路径。
+- 「模型」行（`connection-manager/model-row.js`）在所有 API 的预设行上方。它与 API 面板的渠道选择器都从 [api.models](API/Models.md) 读取清单、切换模型：左侧列出每个模型，面板里每个渠道只占一项，模型在其下的列表中选择。当前 API 类型的条目在前，另一类型归入最后一组。保存与菜单动作交给 API 面板的按钮。
 - 「预设」行：`installCompactPresetRows()` 为每个 API 的预设区安装，在系统扩展挂载按钮和 Panel Runtime 停放面板之前执行。原控件加 `FOLDED_CLASS`（`.tt-row-folded`）收起，id 与事件处理不变，由菜单项点击；它们离开焦点顺序与可访问树，菜单项就是键盘、读屏与 Agent 入口。标题栏为 `display: contents`，扩展加在标题栏或按钮栏里的按钮仍然可见。下拉框的名称仍来自收起的标题。
 - Chat Completion 的两个导出项对应导出弹窗「是否导出连接数据」的两个选项（`exportOpenAIPreset({ includeConnection })`），文件格式与上游相同。「导出预设」先去掉连接字段，再就剩下的敏感字段询问；直接点击 `#export_oai_preset` 仍走原来的弹窗。
 - 「Agent」行：Agent System 挂在 Chat Completion 预设行下方（`agent-system/src/preset-agent-row.ts`），可选择生效的 Profile、开关 Agent 模式，⋯ 中打开 Agent 系统与当前预设的 Agent 资源。它与扩展设置里的入口共用一个 controller。Agent 模式只支持 Chat Completion，其他预设区没有这一行，Agent 资源按钮仍在按钮栏里。
@@ -276,10 +276,11 @@ src/
 界面里的「渠道」就是 Model Target：一份连接配置（API、地址、密钥、代理、附加参数）加一组模型。
 
 - `model` 是默认模型；只有多个模型时才写 `models`（默认模型在首位）。单模型的 Target 与旧数据完全相同，不迁移，也不自动合并。读取一律经过 `modelTargetModels()`。
-- 选中的模型记在 `selectedItem.model`。下拉选项的值在单模型时是 `modelTarget:<id>`，多模型时是 `modelTarget:<id>:<model>`。
+- 选中的模型记在 `selectedItem.model`。模型菜单的选项值是 `api.models` 的 ID（`modelTarget:<id>:<model>`），始终指明模型。
 - 需要平铺模型的界面使用 `listSavedModelTargets()`，它为每个模型返回一项；用 `modelTargetKey()` 区分，用 `modelTargetLabel()` 显示。
 - 模型列表（`connection-manager/channel-models.js`）位于 API 面板中各来源的模型控件处，和面板其他字段一样是草稿：保存、另存或新建时写入，切换条目时丢弃。单选按钮标出正在使用的模型，选择它等同于执行 `/model`。Custom 来源隐藏原有的模型 ID 与可用模型控件，但它们仍是设置的所有者；其他来源保留自己的下拉框。
-- 「+」新建 Model Target，只问名称。Connection Profile 还打包预设等其他设置，由 API 面板的 ⋯ 菜单新建。
+- 「+」新建 Model Target，只问名称。已有的 Connection Profile 继续可用、可改、可删，新建只保留 `/profile-create` 与「另存为」。
+- API 类型 `#main_api` 决定其下的全部内容，渠道选择器紧随其后。`#tt_api_advanced` 收纳不常用的项，放在各 API 区块之外：Panel Runtime 会把未使用的区块移出页面，而自动连接与查看密钥对所有 API 有效。只用于 Chat Completion 的项加 `.tt-chat-completion-only`。
 - 模型在别处被改变时（预设、`/model`、原下拉框），列表只有一个模型则替换它，有多个则加入列表。拉取模型会用面板当前的设置连接一次，连接失败时仍可手填。
 
 ## 7. 插件系统前端适配

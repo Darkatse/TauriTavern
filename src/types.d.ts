@@ -894,6 +894,25 @@ type TauriTavernLlmConnectionDefinition = {
     };
 };
 
+type TauriTavernModel = {
+    /** Identifies the entry here and, as a profile ID, in `ConnectionManagerRequestService`. */
+    id: string;
+    name: string;
+    type: 'chat' | 'text';
+    /** The API as Connection Manager records it, such as `custom` or `koboldcpp`. */
+    api: string;
+    model: string;
+    /** `null` for a connection profile, which bundles the connection with other settings. */
+    channel: { id: string; name: string } | null;
+};
+
+type TauriTavernModelsApi = {
+    list: () => TauriTavernModel[];
+    current: () => TauriTavernModel | null;
+    select: (id: string | null) => Promise<void>;
+    subscribe: (listener: () => void) => TauriTavernHostUnsubscribe;
+};
+
 type TauriTavernLlmConnectionsApi = {
     list: () => Promise<{ connections: TauriTavernLlmConnectionSummary[] }>;
     load: (input: string | { connectionId: string } | { connection_id: string }) => Promise<{
@@ -1438,6 +1457,7 @@ type TauriTavernHostApi = {
     chatSurface?: TauriTavernChatSurfaceApi;
     characterCards?: TauriTavernCharacterCardsApi;
     agent?: TauriTavernAgentApi;
+    models?: TauriTavernModelsApi;
     llmConnections?: TauriTavernLlmConnectionsApi;
     mcp?: TauriTavernMcpApi;
     skill?: TauriTavernSkillApi;

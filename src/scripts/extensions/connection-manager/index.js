@@ -22,9 +22,10 @@ import { StreamingDisplay } from '/scripts/streaming-display.js';
 import { ConnectionManagerRequestService } from '../shared.js';
 import { createRowMenu, FOLDED_CLASS } from '../../tauri/compact-rows/row-menu.js';
 import { installChannelModels } from './channel-models.js';
-import { installModelRow } from './model-row.js';
+import { installModelRow, renderChannelOptions } from './model-row.js';
 import { applyRequestHints, getCustomEndpoint, ownsUnrecordedHints, recordRequestHints } from './request-hints.js';
 import { modelTargetModels, modelTargetSource, modelTargetSupportsReverseProxy } from '../../tauritavern/agent/model-target-llm-connection.js';
+import { connectModelList, notifyModelsChanged, resolveModel, selectModel, subscribeModels } from '../../tauritavern/model-list.js';
 import { formatReasoning } from '/scripts/reasoning.js';
 
 const MODULE_NAME = 'connection-manager';
@@ -235,45 +236,6 @@ const profilesProvider = () => [
  */
 
 /**
- * Builds a stable select option value for a managed item.
- * @param {string} kind Item kind
- * @param {string} id Item identifier
- * @param {string} [model] Model of a channel that offers several
- * @returns {string}
- */
-function makeItemOptionValue(kind, id, model) {
-    if (kind === CONNECTION_ITEM_KIND.PROFILE) {
-        // Keep legacy profile option values as raw IDs; shared consumers and slash commands read this DOM contract directly.
-        return id;
-    }
-
-    if (kind === CONNECTION_ITEM_KIND.MODEL_TARGET) {
-        return model ? `${kind}:${id}:${model}` : `${kind}:${id}`;
-    }
-
-    throw new Error(`Unknown connection manager item kind: ${kind}`);
-}
-
-/**
- * Parses a managed item select option value.
- * @param {string} value Option value
- * @returns {ConnectionManagerItemRef|null}
- */
-function parseItemOptionValue(value) {
-    if (!value) {
-        return null;
-    }
-
-    const separatorIndex = value.indexOf(':');
-    if (separatorIndex === -1) {
-        return { kind: CONNECTION_ITEM_KIND.PROFILE, id: value };
-    }
-
-    const [, id, model] = /^([^:]*):?(.*)$/s.exec(value.slice(separatorIndex + 1));
-    return { kind: value.slice(0, separatorIndex), id, ...(model ? { model } : {}) };
-}
-
-/**
  * Gets the selected managed item reference, migrating legacy selectedProfile on read.
  * @returns {ConnectionManagerItemRef|null}
  */
@@ -351,19 +313,6 @@ function selectionOwnsConnection() {
         return false;
     }
     return selected.kind === CONNECTION_ITEM_KIND.MODEL_TARGET || Boolean(selected.item.api && selected.item.model);
-}
-
-/**
- * Gets the currently selected option value if the referenced item still exists.
- * @returns {string}
- */
-function getSelectedOptionValue() {
-    const selected = getSelectedItem();
-    if (!selected) {
-        return '';
-    }
-    const several = selected.kind === CONNECTION_ITEM_KIND.MODEL_TARGET && modelTargetModels(selected.item).length > 1;
-    return makeItemOptionValue(selected.kind, selected.item.id, several ? selected.model : undefined);
 }
 
 /**
@@ -1151,65 +1100,6 @@ async function editModelTarget(target) {
 }
 
 /**
- * Renders the connection profile details.
- * @param {HTMLSelectElement} profiles Select element containing connection profiles
- */
-function renderConnectionProfiles(profiles) {
-    profiles.innerHTML = '';
-    const noneOption = document.createElement('option');
-    const selectedValue = getSelectedOptionValue();
-
-    noneOption.value = '';
-    noneOption.textContent = NONE;
-    noneOption.selected = !selectedValue;
-    profiles.appendChild(noneOption);
-
-    const profileGroup = document.createElement('optgroup');
-    profileGroup.label = t`Connection Profiles`;
-    for (const profile of extension_settings.connectionManager.profiles.slice().sort((a, b) => a.name.localeCompare(b.name))) {
-        const value = makeItemOptionValue(CONNECTION_ITEM_KIND.PROFILE, profile.id);
-        const option = document.createElement('option');
-        option.value = value;
-        option.textContent = profile.name;
-        option.selected = value === selectedValue;
-        profileGroup.appendChild(option);
-    }
-    if (profileGroup.children.length > 0) {
-        profiles.appendChild(profileGroup);
-    }
-
-    // A channel with several models is a group of its own; one with a single model reads as its name.
-    const modelTargetGroup = document.createElement('optgroup');
-    modelTargetGroup.label = t`Models`;
-    const channelGroups = [];
-    const allModels = extension_settings.connectionManager.modelTargets.flatMap(modelTargetModels);
-    for (const target of extension_settings.connectionManager.modelTargets.slice().sort((a, b) => a.name.localeCompare(b.name))) {
-        const models = modelTargetModels(target);
-        const several = models.length > 1;
-        const group = several ? document.createElement('optgroup') : modelTargetGroup;
-        for (const model of models) {
-            const value = makeItemOptionValue(CONNECTION_ITEM_KIND.MODEL_TARGET, target.id, several ? model : undefined);
-            const option = document.createElement('option');
-            option.value = value;
-            // The closed selector does not show the group, so a model that other channels have too names its channel.
-            const shared = allModels.indexOf(model) !== allModels.lastIndexOf(model);
-            option.textContent = !several ? target.name : shared ? `${model} · ${target.name}` : model;
-            option.selected = value === selectedValue;
-            group.appendChild(option);
-        }
-        if (several) {
-            group.label = target.name;
-            channelGroups.push(group);
-        }
-    }
-    if (modelTargetGroup.children.length > 0) {
-        channelGroups.push(modelTargetGroup);
-    }
-    // Before the profiles, which bundle a model with other settings.
-    noneOption.after(...channelGroups);
-}
-
-/**
  * Renders the content of the details element.
  * @param {HTMLElement} detailsContent Content element of the details
  */
@@ -1440,9 +1330,9 @@ export async function init() {
     }
     normalizeConnectionManagerSettings();
 
-    const container = document.getElementById('rm_api_block');
     const settings = await renderExtensionTemplateAsync(MODULE_NAME, 'settings');
-    container.insertAdjacentHTML('afterbegin', settings);
+    // The API type decides everything below it, the channels offered first included.
+    document.getElementById('main-API-selector-block').insertAdjacentHTML('afterend', settings);
 
     /** @type {HTMLSelectElement} */
     // @ts-ignore
@@ -1471,20 +1361,11 @@ export async function init() {
         subjectId: 'connection_profiles_label',
         items: () => [
             { label: t`Show details`, icon: 'circle-info', pressed: viewButton.classList.contains('active'), onSelect: () => viewButton.click() },
-            {
-                label: t`New full connection profile`,
-                description: t`Saves the preset and other settings together with the connection`,
-                icon: 'folder-plus',
-                onSelect: async () => {
-                    const item = await createConnectionProfile();
-                    if (item) await addConnectionItem({ kind: CONNECTION_ITEM_KIND.PROFILE, item });
-                },
-            },
             ...getManageMenuItems(),
         ],
     }));
-    const modelRow = installModelRow({
-        source: profiles,
+    installModelRow({
+        onSelect: selectFromMenu,
         saveButton: byId('update_connection_profile'),
         items: () => [
             { label: t`Save as`, icon: 'file-circle-plus', disabledReason: getSelectedItem() ? undefined : t`No profile selected`, onSelect: () => byId('save_as_connection_profile').click() },
@@ -1495,8 +1376,7 @@ export async function init() {
 
     /** Brings everything that shows the selected item in line with it. */
     async function refreshSelection() {
-        renderConnectionProfiles(profiles);
-        modelRow.sync();
+        notifyModelsChanged();
         const hasSelection = Boolean(getSelectedItem());
         for (const id of ['update_connection_profile', 'save_as_connection_profile', 'edit_connection_profile', 'reload_connection_profile', 'delete_connection_profile']) {
             byId(id).classList.toggle('disabled', !hasSelection);
@@ -1506,7 +1386,19 @@ export async function init() {
         bindToggle.title = owned ? t`The selected model decides the connection` : '';
         await renderDetailsContent(byId('connection_profile_details_content'));
     }
+    let selectionApplication = Promise.resolve();
+    connectModelList({
+        settings: () => extension_settings.connectionManager,
+        selected: getSelectedItem,
+        select: (id) => {
+            selectionApplication = applySelection(id);
+            return selectionApplication;
+        },
+    });
+    subscribeModels(() => renderChannelOptions(profiles));
     await refreshSelection();
+    // The menus put the current API type first.
+    eventSource.on(event_types.MAIN_API_CHANGED, notifyModelsChanged);
 
     channelModels = installChannelModels({
         useModel: model => requireManagedCommand('model', model, { quiet: 'true' }),
@@ -1554,13 +1446,8 @@ export async function init() {
         loadChannelModels();
     }
 
-    async function applyDropdownSelection() {
-        const selectedOption = profiles.selectedOptions[0];
-        if (!selectedOption) {
-            await eventSource.emit(event_types.CONNECTION_PROFILE_LOADED, NONE);
-            return;
-        }
-
+    /** Selects and applies an item, or none. */
+    async function applySelection(/** @type {string | null} */ id) {
         // Leaving an item saved before Additional Parameters were recorded: record its own first.
         // Every such item of the endpoint owns them, not only the selected one.
         const { profiles: savedProfiles, modelTargets } = extension_settings.connectionManager;
@@ -1572,38 +1459,35 @@ export async function init() {
             left.item.adapterHints = { ...left.item.adapterHints, promptPostProcessing: oai_settings.custom_prompt_post_processing };
         }
 
-        const selectedRef = parseItemOptionValue(selectedOption.value);
-        setSelectedItemRef(selectedRef);
+        const selected = id ? resolveModel(extension_settings.connectionManager, id) : null;
+        setSelectedItemRef(selected && {
+            kind: selected.kind,
+            id: selected.item.id,
+            ...(selected.kind === CONNECTION_ITEM_KIND.MODEL_TARGET ? { model: selected.model } : {}),
+        });
         saveSettingsDebounced();
         await refreshSelection();
 
-        // None option selected
-        if (!selectedRef) {
+        if (selected) {
+            await applyItem(selected);
+        } else {
             await eventSource.emit(event_types.CONNECTION_PROFILE_LOADED, NONE);
-            return;
         }
-
-        const selected = resolveItemRef(selectedRef);
-        if (!selected) {
-            console.log(`Connection Manager item not found: ${selectedRef.kind}:${selectedRef.id}`);
-            return;
-        }
-
-        await applyItem(selected);
     }
 
-    let selectionApplication = Promise.resolve();
-    profiles.addEventListener('change', () => {
-        const application = applyDropdownSelection();
-        selectionApplication = application;
-        application.catch((error) => {
+    /** Selects what a menu shows and reports a failure. */
+    function selectFromMenu(/** @type {string} */ id) {
+        const selection = selectModel(id || null);
+        const application = selectionApplication;
+        selection.catch((error) => {
             console.error('Connection Manager: failed to apply the selection', error);
             // A newer selection aborts the one before it.
             if (selectionApplication === application) {
                 toastr.error(String(error?.message ?? error), t`Could not apply everything this item saves`);
             }
         });
-    });
+    }
+    profiles.addEventListener('change', () => selectFromMenu(profiles.value));
 
     const reloadButton = document.getElementById('reload_connection_profile');
     reloadButton.addEventListener('click', async () => {
@@ -1816,7 +1700,7 @@ export async function init() {
                 return '';
             }
 
-            profiles.selectedIndex = Array.from(profiles.options).findIndex(o => o.value === makeItemOptionValue(CONNECTION_ITEM_KIND.PROFILE, profile.id));
+            profiles.selectedIndex = Array.from(profiles.options).findIndex(o => o.value === profile.id);
             profiles.dispatchEvent(new Event('change'));
 
             if (!isFalseBoolean(String(args?.await))) {

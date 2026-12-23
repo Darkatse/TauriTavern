@@ -4900,6 +4900,8 @@
     "New model connection": "新建渠道",
     "Could not switch to \"${0}\"": "无法切换到「${0}」",
     "Could not apply everything this item saves": "没能完整应用这个条目",
-    "New full connection profile": "新建完整连接配置",
-    "Saves the preset and other settings together with the connection": "把预设等其他设置和连接一起保存"
+    "Model Connection": "渠道",
+    "Single-Model Connections": "单模型渠道",
+    "Older Connection Profiles": "旧连接配置",
+    "Advanced settings": "高级设置"
 }

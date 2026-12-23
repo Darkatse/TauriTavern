@@ -5413,6 +5413,8 @@
     "New model connection": "新增渠道",
     "Could not switch to \"${0}\"": "無法切換到「${0}」",
     "Could not apply everything this item saves": "無法完整套用這個項目",
-    "New full connection profile": "新增完整連線設定檔",
-    "Saves the preset and other settings together with the connection": "把預設等其他設定和連線一起儲存"
+    "Model Connection": "渠道",
+    "Single-Model Connections": "單模型渠道",
+    "Older Connection Profiles": "舊連線設定檔",
+    "Advanced settings": "進階設定"
 }

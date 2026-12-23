@@ -4387,7 +4387,26 @@ Using a draft model is preferred. Speculative ngram is not as effective." id="sp
                                 </div>
                             </div>
                         </div>
-                        <div id="prompt_post_processing_form">
+                        <div class="flex-container alignItemsCenter">
+                            <div class="online_status flex1 margin0">
+                                <div class="online_status_indicator"></div>
+                                <div class="online_status_text" data-i18n="No connection..." role="status">No connection...</div>
+                            </div>
+                            <div data-source="openrouter" class="menu_button menu_button_icon openrouter_authorize" title="Get your OpenRouter API token using OAuth flow. You will be redirected to openrouter.ai" data-i18n="Authorize;[title]Get your OpenRouter API token using OAuth flow. You will be redirected to openrouter.ai">Authorize</div>
+                            <div id="test_api_button" class="menu_button menu_button_icon" title="Verifies your API connection by sending a short test message. Be aware that you'll be credited for it!" data-i18n="Test Message;[title]Verifies your API connection by sending a short test message. Be aware that you'll be credited for it!">Test Message</div>
+                            <div id="api_button_openai" class="api_button menu_button menu_button_icon" type="submit" data-i18n="Connect">Connect</div>
+                            <div class="api_loading menu_button menu_button_icon displayNone" data-i18n="Cancel">Cancel</div>
+                        </div>
+                    </div>
+                </div>
+                <!-- Outside the API blocks: Panel Runtime takes the inactive ones out of the page. -->
+                <div id="tt_api_advanced" class="inline-drawer wide100p">
+                    <div class="inline-drawer-toggle inline-drawer-header">
+                        <b><span id="tt_api_advanced_label" data-i18n="Advanced settings">Advanced settings</span></b>
+                        <div class="fa-solid fa-circle-chevron-down inline-drawer-icon down" aria-labelledby="tt_api_advanced_label"></div>
+                    </div>
+                    <div class="inline-drawer-content">
+                        <div id="prompt_post_processing_form" class="tt-chat-completion-only">
                             <h4>
                                 <span data-i18n="Prompt Post-Processing" id="custom_prompt_post_processing_label">
                                     Prompt Post-Processing
@@ -4411,26 +4430,16 @@ Using a draft model is preferred. Speculative ngram is not as effective." id="sp
                                 </optgroup>
                             </select>
                         </div>
-                        <div class="flex-container flex">
-                            <div id="api_button_openai" class="api_button menu_button menu_button_icon" type="submit" data-i18n="Connect">Connect</div>
-                            <div class="api_loading menu_button menu_button_icon displayNone" data-i18n="Cancel">Cancel</div>
-                            <div id="customize_additional_parameters" class="menu_button menu_button_icon" data-i18n="Additional Parameters">Additional Parameters</div>
-                            <div data-source="openrouter" class="menu_button menu_button_icon openrouter_authorize" title="Get your OpenRouter API token using OAuth flow. You will be redirected to openrouter.ai" data-i18n="Authorize;[title]Get your OpenRouter API token using OAuth flow. You will be redirected to openrouter.ai">Authorize</div>
-                            <div id="test_api_button" class="menu_button menu_button_icon" title="Verifies your API connection by sending a short test message. Be aware that you'll be credited for it!" data-i18n="Test Message;[title]Verifies your API connection by sending a short test message. Be aware that you'll be credited for it!">Test Message</div>
-                        </div>
-                        <div class="online_status">
-                            <div class="online_status_indicator"></div>
-                            <div class="online_status_text" data-i18n="No connection..." role="status">No connection...</div>
+                        <div id="customize_additional_parameters" class="menu_button menu_button_icon tt-chat-completion-only" data-i18n="Additional Parameters">Additional Parameters</div>
+                        <div class="flex-container alignitemscenter spaceBetween wide100p">
+                            <label for="auto-connect-checkbox" class="checkbox_label"><input id="auto-connect-checkbox" type="checkbox" />
+                                <span data-i18n="Auto-connect to Last Server">Auto-connect to Last Server</span>
+                            </label>
+                            <a id="viewSecrets" href="javascript:void(0);" data-i18n="[missing_key_text]Missing key;[key_saved_text]Key saved" missing_key_text="❌ Missing key" key_saved_text="✔️ Key saved">
+                                <span data-i18n="View hidden API keys">View hidden API keys</span>
+                            </a>
                         </div>
                     </div>
-                </div>
-                <div class="flex-container alignitemscenter spaceBetween wide100p">
-                    <label for="auto-connect-checkbox" class="checkbox_label"><input id="auto-connect-checkbox" type="checkbox" />
-                        <span data-i18n="Auto-connect to Last Server">Auto-connect to Last Server</span>
-                    </label>
-                    <a id="viewSecrets" href="javascript:void(0);" data-i18n="[missing_key_text]Missing key;[key_saved_text]Key saved" missing_key_text="❌ Missing key" key_saved_text="✔️ Key saved">
-                        <span data-i18n="View hidden API keys">View hidden API keys</span>
-                    </a>
                 </div>
             </div>
         </div>

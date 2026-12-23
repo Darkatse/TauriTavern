@@ -22,6 +22,7 @@ const GROUPS = [
             ['API/Layout.md', '`api.layout`: the content viewport, system bar areas, and screen capture.'],
             ['API/Extension.md', '`api.extension.store`: the key-value and blob storage extensions use for their data; the limits of WebView localStorage and IndexedDB, and where users review and clear them.'],
             ['API/Migration.md', 'How an extension can use TauriTavern\'s optional chat APIs (finding the last message, search, storage, history) instead of scanning `getContext().chat`.'],
+            ['API/Models.md', '`api.models`: the saved models that every model menu lists, the current one, and switching.'],
             ['API/LlmConnections.md', '`api.llmConnections`: saved model connections that Agent profiles and Model Targets refer to.'],
             ['API/Agent.md', 'The Agent API: runs, Sessions, run history, profiles, tool catalogs, and registering extension tools.'],
             ['API/Skill.md', '`api.skill`: listing, reading, importing and installing Skills, and Skill scopes.'],
