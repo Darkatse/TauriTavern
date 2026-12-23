@@ -138,6 +138,7 @@ import {
     selected_world_info,
     flushWorldInfoSaves,
     deleteWorldInfo,
+    importWorldInfo,
     importEmbeddedWorldInfo,
     completeCharacterLorebookAdoption,
     checkEmbeddedWorld,
@@ -220,6 +221,7 @@ import {
     loadProxyPresets,
     selected_proxy,
     initOpenAI,
+    importOpenAiPresetFile,
 } from './scripts/openai.js';
 
 import {
@@ -14379,6 +14381,8 @@ jQuery(async function () {
     initializeShareTargetImport({
         importFromExternalUrl,
         processDroppedFiles,
+        importWorldInfo,
+        importOpenAiPresetFile,
     });
 
     window.addEventListener('beforeunload', (e) => {

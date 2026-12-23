@@ -15,21 +15,34 @@ class ShareIntentParser(
 ) {
   fun canHandle(intent: Intent?): Boolean {
     val action = intent?.action ?: return false
-    return action == Intent.ACTION_SEND || action == Intent.ACTION_SEND_MULTIPLE
+    return action == Intent.ACTION_SEND
+      || action == Intent.ACTION_SEND_MULTIPLE
+      || action == Intent.ACTION_VIEW
   }
 
   fun parse(intent: Intent): List<NativeSharePayload> {
     return when (intent.action) {
+      Intent.ACTION_VIEW -> parseViewPayload(intent)?.let { listOf(it) } ?: emptyList()
       Intent.ACTION_SEND -> parseSingleSharePayload(intent)?.let { listOf(it) } ?: emptyList()
       Intent.ACTION_SEND_MULTIPLE -> parseMultipleSharePayloads(intent)
       else -> emptyList()
     }
   }
 
+  private fun parseViewPayload(intent: Intent): NativeSharePayload? {
+    val uri = intent.data ?: return null
+    val scheme = uri.scheme?.lowercase(Locale.US)
+    if (scheme != "content" && scheme != "file") {
+      return null
+    }
+    return createFileSharePayload(uri, intent.type)
+  }
+
   private fun parseSingleSharePayload(intent: Intent): NativeSharePayload? {
     val streamUri = intent.getParcelableExtraCompat<Uri>(Intent.EXTRA_STREAM)
+      ?: firstClipDataUri(intent)
     if (streamUri != null) {
-      return createPngSharePayload(streamUri, intent.type)
+      return createFileSharePayload(streamUri, intent.type)
     }
 
     return createUrlSharePayload(intent)
@@ -39,7 +52,7 @@ class ShareIntentParser(
     val payloads = mutableListOf<NativeSharePayload>()
     val streamUris = intent.getParcelableArrayListExtraCompat<Uri>(Intent.EXTRA_STREAM).orEmpty()
     for (uri in streamUris) {
-      createPngSharePayload(uri, intent.type)?.let { payloads.add(it) }
+      createFileSharePayload(uri, intent.type)?.let { payloads.add(it) }
     }
 
     if (payloads.isNotEmpty()) {
@@ -48,6 +61,17 @@ class ShareIntentParser(
 
     createUrlSharePayload(intent)?.let { payloads.add(it) }
     return payloads
+  }
+
+  private fun firstClipDataUri(intent: Intent): Uri? {
+    val clipData = intent.clipData ?: return null
+    for (index in 0 until clipData.itemCount) {
+      val uri = clipData.getItemAt(index)?.uri
+      if (uri != null) {
+        return uri
+      }
+    }
+    return null
   }
 
   private fun createUrlSharePayload(intent: Intent): NativeSharePayload? {
@@ -80,22 +104,41 @@ class ShareIntentParser(
     }
   }
 
-  private fun createPngSharePayload(uri: Uri, mimeTypeHint: String?): NativeSharePayload? {
-    val displayName = queryDisplayName(uri) ?: uri.lastPathSegment ?: "shared-character.png"
-    val resolvedMimeType = mimeTypeHint ?: contentResolver.getType(uri)
-    val isPngFile =
-      isPngMimeType(resolvedMimeType) || displayName.lowercase(Locale.US).endsWith(".png")
-
-    if (!isPngFile) {
-      return null
+  private fun createFileSharePayload(uri: Uri, mimeTypeHint: String?): NativeSharePayload? {
+    val rawDisplayName = queryDisplayName(uri) ?: uri.lastPathSegment
+    val specificHint = mimeTypeHint?.trim()?.takeIf {
+      it.isNotEmpty() && it != "*/*" && !it.equals("application/octet-stream", ignoreCase = true)
     }
+    val resolvedMimeType = specificHint ?: contentResolver.getType(uri) ?: mimeTypeHint
+    val kind = resolveSharedFileKind(resolvedMimeType, rawDisplayName) ?: return null
+    val fallbackName = if (kind == "png") "shared-character.png" else "shared-import.json"
+    val displayName = rawDisplayName?.takeIf { it.isNotBlank() } ?: fallbackName
 
     // The host must stage the URI while this activity still holds its read grant.
-    return NativeSharePayload(kind = "png", id = sharedUris.add(uri), name = displayName)
+    return NativeSharePayload(kind = kind, id = sharedUris.add(uri), name = displayName)
+  }
+
+  private fun resolveSharedFileKind(mimeType: String?, displayName: String?): String? {
+    val lowerName = (displayName ?: "").lowercase(Locale.US)
+    if (isPngMimeType(mimeType) || lowerName.endsWith(".png")) {
+      return "png"
+    }
+    if (isJsonMimeType(mimeType) || lowerName.endsWith(".json")) {
+      return "json"
+    }
+    return null
   }
 
   private fun isPngMimeType(mimeType: String?): Boolean {
-    return (mimeType ?: "").lowercase(Locale.US).startsWith("image/png")
+    val normalized = (mimeType ?: "").substringBefore(';').trim().lowercase(Locale.US)
+    return normalized == "image/png"
+  }
+
+  private fun isJsonMimeType(mimeType: String?): Boolean {
+    val normalized = (mimeType ?: "").substringBefore(';').trim().lowercase(Locale.US)
+    return normalized == "application/json"
+      || normalized == "text/json"
+      || normalized == "application/x-json"
   }
 
   private fun queryDisplayName(uri: Uri): String? {

@@ -8,7 +8,7 @@
 - **交付消费源文件。** 保存、取消或失败都会结束本次产物。
 - **交付结果为 `{ delivered }`。** 完成目标写入或系统交接后为 `true`，取消为 `false`，失败抛错。目标是普通文件时，同步落盘后才算完成。
 - **选取按用途过滤。** 角色卡、Skill 归档、数据归档分别映射为各平台的过滤条件；文件内容由导入方校验。目录只在桌面选取：Skill 目录与数据目录。
-- **暂存文件的扩展名就是格式。** 由产出者确定一次：选取看文件名，Android 分享由 Kotlin 认定 PNG，URL 下载的文件先看 `Content-Type` 再看文件名，宿主写成的卡是 PNG。名称只是标签。
+- **暂存文件的扩展名就是格式。** 由产出者确定一次：选取看文件名，Android 分享/打开由 Kotlin 认定 PNG 或 JSON，URL 下载的文件先看 `Content-Type` 再看文件名，宿主写成的卡是 PNG。名称只是标签。
 - **URL 导入先识别站点。** 已识别站点的链接与 ID 换成站点提供的内容，站点分开提供卡片与图片时由宿主写成 PNG 卡；其余 URL 按直链下载，视为角色卡。站点规则在 `tt-adapter-external-import`。
 - **导入消费暂存文件。** 页面把暂存路径交给导入命令，由 Rust 读取，导入结束后删除。世界书与 ST 兼容路由需要整份内容时，经 `open_staged_file` 读回。
 
@@ -20,7 +20,7 @@
 | Android / OpenHarmony | dialog 插件返回带授权的 URI，通过 fs 插件打开 fd 后复制进暂存 | 保存面板授权目标 URI，通过 fd 写入 |
 | iOS | Document Picker 生成副本，移动进暂存 | Share Sheet；源文件以交付名移入宿主区的独立目录后交接 |
 
-Android 的 content URI 不带文件名，由 `ContentUriPlugin` 查询 `DISPLAY_NAME` 得到。分享给应用的 PNG 卡由 Kotlin 记下 URI，页面只收到分享 id；`stage_shared_file` 凭 id 向 `ContentUriPlugin` 取回 URI，在分享授权有效期间复制进暂存。
+Android 的 content URI 不带文件名，由 `ContentUriPlugin` 查询 `DISPLAY_NAME` 得到。分享给应用或经 `ACTION_VIEW` 打开的 PNG / JSON 文件由 Kotlin 记下 URI，页面只收到分享 id 与类型；`stage_shared_file` 凭 id 向 `ContentUriPlugin` 取回 URI，按 Kotlin 认定的格式（`png` / `json`）在授权有效期间复制进暂存。
 
 Android 与鸿蒙的保存面板只接收文件扩展名，类型由系统按自己的表转换；系统不认识的扩展名不声明具体类型。保存面板会按类型推导后缀，自行指定的类型可能与系统的表不一致，例如 ColorOS 会把 `application/octet-stream` 的 `.jsonl` 存成 `.bin`。
 
@@ -53,8 +53,8 @@ iOS 的 Share Sheet 交接文件本身，接收方按文件名命名，不采用
 | 数据归档导入 | `import_data_archive_from_picker` |
 | 用户备份 | `export_user_backup_archive` |
 | 调试包 | `devlog_export_bundle` |
-| 角色卡导入（选取、Android 分享、URL） | `api.characterCards` 得到 `StagedFile`，再经 `processDroppedFiles` 导入 |
-| 世界书导入（URL） | `api.characterCards.contentFromUrl` 得到 `File`，再经 `importWorldInfo` 导入 |
+| 角色卡导入（选取、Android 分享/打开、URL） | `api.characterCards` 得到 `StagedFile` 或 JSON `File`，再经 `processDroppedFiles` 导入 |
+| 世界书与预设导入（URL、Android 分享/打开 JSON） | `api.characterCards.contentFromUrl` 或 `readSharedJsonFile` 得到 `File`，按内容经 `importWorldInfo` / `importOpenAiPresetFile` 导入 |
 | Skill 归档选取 | `pick_import_files` |
 | Skill 目录选取（桌面） | `pick_skill_import_directories` |
 | 数据目录（桌面） | `pick_data_root` |
