@@ -38,7 +38,7 @@ Each feature lists the files that implement it, as served from the app, and the 
 ## Macros
 
 - `substituteParams` in `/script.js` expands macros in text.
-- The default engine is the legacy one in `/scripts/macros.js`. The new engine in `/scripts/macros/` (`MacroEngine`, `MacroRegistry`) is used when `powerUserSettings.experimental_macro_engine` is on.
+- The default engine is the one in `/scripts/macros/` (`MacroEngine`, `MacroRegistry`). The legacy engine in `/scripts/macros.js` is used when `powerUserSettings.experimental_macro_engine` is off.
 - `SillyTavern.getContext().macros` is documented in `references/API/Macros.md` in the tt-docs skill.
 
 ## Slash commands (STscript)
