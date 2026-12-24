@@ -1,6 +1,6 @@
 import { event_types, eventSource, online_status } from '../../../script.js';
 import { t } from '../../i18n.js';
-import { chat_completion_sources, getChatCompletionModelControl, model_list, oai_settings } from '../../openai.js';
+import { chat_completion_sources, getChatCompletionModelControl, model_list, oai_settings, testApiConnection } from '../../openai.js';
 import { connectCurrentApiAndWait, getModelOptions } from '../../slash-commands.js';
 
 /**
@@ -53,7 +53,8 @@ function hideCustomModelFields() {
 /**
  * The model list of the API panel, at the place of the source's model control. Each model has its
  * own box; filling the last one adds an empty box below. A box's magnifier picks from the models
- * the connection offers, and its radio button selects the model in use.
+ * the connection offers, its paper plane sends that model a test message, and its radio button
+ * selects the model in use.
  *
  * Like the rest of the panel it is a draft: saving a Connection Manager item stores it.
  * @param {object} options
@@ -193,6 +194,19 @@ export function installChannelModels({ useModel, onModelInUse, onSourceChanged }
         boxes()[Math.min(index, boxes().length - 1)].focus();
     }
 
+    /** Tests a box's model without putting it in use. */
+    async function test(/** @type {HTMLInputElement} */ box, /** @type {HTMLButtonElement} */ button) {
+        const icon = button.querySelector('i');
+        button.disabled = true;
+        icon.className = 'fa-fw fa-solid fa-spinner fa-spin';
+        try {
+            await testApiConnection(box.value.trim());
+        } finally {
+            icon.className = 'fa-fw fa-solid fa-paper-plane';
+            keepEmptyBox();
+        }
+    }
+
     function addBox(value = '') {
         const row = document.createElement('div');
         row.className = 'tt-channel-model';
@@ -218,10 +232,14 @@ export function installChannelModels({ useModel, onModelInUse, onSourceChanged }
             const all = boxes();
             all[Math.min(all.indexOf(box) + 1, all.length - 1)].focus();
         });
+        const tester = iconButton('paper-plane', t`Test Message`, () => void test(box, tester));
+        tester.classList.add('tt-channel-test');
+        tester.title = t`Verifies your API connection by sending a short test message. Be aware that you'll be credited for it!`;
         row.append(
             radio,
             box,
             iconButton('magnifying-glass', t`Pick a model`, () => void togglePicker(box)),
+            tester,
             iconButton('xmark', t`Remove`, () => remove(box)),
         );
         list.append(row);
@@ -233,6 +251,8 @@ export function installChannelModels({ useModel, onModelInUse, onSourceChanged }
         if (!last || last.value.trim()) addBox();
         for (const box of boxes()) {
             radioOf(box).disabled = !box.value.trim();
+            const tester = /** @type {HTMLButtonElement} */ (box.parentElement.querySelector('.tt-channel-test'));
+            tester.disabled = !box.value.trim() || tester.querySelector('.fa-spin') !== null;
         }
         status.textContent = read().join('\n') === saved ? '' : t`Save above to keep this model list.`;
     }
@@ -270,6 +290,8 @@ export function installChannelModels({ useModel, onModelInUse, onSourceChanged }
     /** Moves the list to the current source's model control. */
     function place() {
         const control = document.querySelector(getChatCompletionModelControl(oai_settings.chat_completion_source)?.selector);
+        // Each model of the list has its own.
+        document.getElementById('test_api_button').classList.toggle('displayNone', Boolean(control));
         if (!control) return;
         const wrapper = control.parentElement.matches('.flex-container') ? control.parentElement : control;
         const drawn = wrapper.nextElementSibling;

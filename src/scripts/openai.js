@@ -4860,11 +4860,11 @@ export async function createGenerationParameters(settings, model, type, messages
 /**
  * @param {string} type
  * @param {ChatCompletionMessage[]} messages
- * @param {import('../script.js').AdditionalRequestOptions & { toolData?: object|null }} options
+ * @param {import('../script.js').AdditionalRequestOptions & { toolData?: object|null; model?: string }} options
  * @returns {Promise<object>}
  */
-export function createCurrentGenerationParameters(type, messages, { jsonSchema = null, allowToolCalls = true, toolData = undefined } = {}) {
-    return createGenerationParameters(oai_settings, getChatCompletionModel(oai_settings), type, messages, { jsonSchema, allowToolCalls, toolData });
+export function createCurrentGenerationParameters(type, messages, { jsonSchema = null, allowToolCalls = true, toolData = undefined, model = getChatCompletionModel(oai_settings) } = {}) {
+    return createGenerationParameters(oai_settings, model, type, messages, { jsonSchema, allowToolCalls, toolData });
 }
 
 /**
@@ -4872,17 +4872,17 @@ export function createCurrentGenerationParameters(type, messages, { jsonSchema =
  * @param {string} type Request type (impersonate, quiet, continue, etc)
  * @param {ChatCompletionMessage[]} messages Array of chat completion messages
  * @param {AbortSignal?} signal Abort signal for request cancellation
- * @param {import('../script.js').AdditionalRequestOptions & { toolData?: object|null }} options Additional request options
+ * @param {import('../script.js').AdditionalRequestOptions & { toolData?: object|null; model?: string }} options Additional request options; `model` replaces the model in use
  * @returns {Promise<unknown>}
  * @throws {Error}
  */
-async function sendOpenAIRequest(type, messages, signal, { jsonSchema = null, allowToolCalls = true, toolData = undefined, legacyMcpToolRound = null } = {}) {
+async function sendOpenAIRequest(type, messages, signal, { jsonSchema = null, allowToolCalls = true, toolData = undefined, legacyMcpToolRound = null, model = undefined } = {}) {
     // Provide default abort signal
     if (!signal) {
         signal = new AbortController().signal;
     }
 
-    const { generate_data, stream, canMultiSwipe } = await createCurrentGenerationParameters(type, messages, { jsonSchema, allowToolCalls, toolData });
+    const { generate_data, stream, canMultiSwipe } = await createCurrentGenerationParameters(type, messages, { jsonSchema, allowToolCalls, toolData, model });
     if (generate_data.reverse_proxy) {
         await validateReverseProxy();
     }
@@ -8535,7 +8535,11 @@ function toggleChatCompletionForms() {
     setToolReasoningControls();
 }
 
-async function testApiConnection() {
+/**
+ * Sends a short message with the settings in the API panel and reports whether a reply came.
+ * @param {string} [model] The model in use when omitted
+ */
+export async function testApiConnection(model = getChatCompletionModel()) {
     // Check if the previous request is still in progress
     if (is_send_press) {
         toastr.info(t`Please wait for the previous request to complete.`);
@@ -8543,12 +8547,12 @@ async function testApiConnection() {
     }
 
     try {
-        const reply = await sendOpenAIRequest('quiet', [{ 'role': 'user', 'content': 'Hi' }], new AbortController().signal);
+        const reply = await sendOpenAIRequest('quiet', [{ 'role': 'user', 'content': 'Hi' }], new AbortController().signal, { model });
         console.log(reply);
-        toastr.success(t`API connection successful!`);
+        toastr.success(t`API connection successful!`, model);
     }
     catch (err) {
-        toastr.error(t`Could not get a reply from API. Check your connection settings / API key and try again.`);
+        toastr.error(t`Could not get a reply from API. Check your connection settings / API key and try again.`, model);
     }
 }
 
@@ -9199,7 +9203,7 @@ export function initOpenAI() {
         helpString: 'Sets a proxy preset by name.',
     }));
 
-    $('#test_api_button').on('click', testApiConnection);
+    $('#test_api_button').on('click', () => testApiConnection());
 
     $('#temp_openai').on('input', function () {
         oai_settings.temp_openai = Number($(this).val());

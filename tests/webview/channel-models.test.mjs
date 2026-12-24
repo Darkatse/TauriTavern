@@ -49,7 +49,7 @@ test('filling the last box adds an empty one without changing the model in use',
 
     part(1, 'input[type="radio"]')[0].click();
     expect(live.custom_model).toBe('b');
-    part(1, 'button')[1].click();
+    part(1, 'button')[2].click();
     expect(list.read()).toEqual(['a']);
     expect(live.custom_model).toBe('a');
 
@@ -83,4 +83,22 @@ test('an unsaved list survives a source announcement without a new source', asyn
     type(1, 'b');
     await eventSource.emit(event_types.CHATCOMPLETION_SOURCE_CHANGED, live.chat_completion_source);
     expect(list.read()).toEqual(['a', 'b']);
+});
+
+test('a model is tested with its own name while another one stays in use', async () => {
+    const real = window.fetch;
+    const requested = [];
+    window.fetch = async (url, options) => {
+        if (!String(url).includes('/chat-completions/generate')) return real(url, options);
+        requested.push(JSON.parse(options.body).model);
+        return window.Response.json({ choices: [{ message: { content: 'Hello' } }] });
+    };
+    type(1, 'b');
+    const button = part(1, '.tt-channel-test')[0];
+    button.click();
+    expect(button.disabled).toBe(true);
+    await expect.poll(() => button.disabled).toBe(false);
+    window.fetch = real;
+    expect(requested).toEqual(['b']);
+    expect(live.custom_model).toBe('a');
 });
