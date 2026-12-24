@@ -820,6 +820,7 @@ let settingsSavePending = false;
 let pendingSettingsLoopCounter = 0;
 let settingsSavePromise = null;
 let settingsSaveQueued = false;
+let settingsSaveFailed = false;
 const scheduleSettingsSave = debounce((loopCounter = 0) => {
     settingsSavePending = false;
     return saveSettings(loopCounter);
@@ -862,7 +863,8 @@ function flushPendingSettingsSave(force = false) {
  * @returns {Promise<void>} Rejects when they could not be saved
  */
 export async function flushSettings(force = false) {
-    if (await flushPendingSettingsSave(force) === false) {
+    // After a failed save nothing is waiting any more, but the backend still has the old settings.
+    if (await flushPendingSettingsSave(force || settingsSaveFailed) === false) {
         throw new Error(t`Settings could not be saved`);
     }
 }
@@ -9665,6 +9667,7 @@ export async function saveSettings(loopCounter = 0) {
         } finally {
             settingsSavePromise = null;
             settingsSaveQueued = false;
+            settingsSaveFailed = !result;
         }
     })();
 

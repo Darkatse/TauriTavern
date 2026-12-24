@@ -149,6 +149,8 @@ export function createAgentApi({ safeInvoke, loadScript = () => import('../../..
 
         const generationType = normalizeGenerationType(input.generationType);
         const agentOptions = normalizeAgentRunOptions(input.options, input.presentation);
+        // Assembling the prompt already resolves the model.
+        await flushSettings();
         const runProfile = await loadRunProfile(input.profileId, safeInvoke);
         const legacySnapshot = await buildAgentPromptSnapshotSeed({
             generationType,

@@ -125,6 +125,13 @@ test('the limits of a model do not outlast it, and never reach the preset', asyn
     $('#temp_openai').val(0.5).trigger('input');
     await useModel('gemini-a');
     expect(live.temp_openai).toBe(0.5);
+
+    // Also when it ends up at the limit itself.
+    $('#temp_openai').val(1.8).trigger('input');
+    await useModel('gemma-a');
+    $('#temp_openai').val(0.5).trigger('input').val(1).trigger('input');
+    await useModel('gemini-a');
+    expect(live.temp_openai).toBe(1);
 });
 
 test('no model shortens the context length, also when the preset still asks for it', async () => {

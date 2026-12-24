@@ -21,11 +21,13 @@ const setModel = model => $('#custom_model_id').val(model).trigger('input');
 let reported;
 let accepts;
 let stored;
+let saving;
 const list = installChannelModels({
     useModel: async model => setModel(model),
     onModelInUse: model => { reported = model; },
     saveModels: async (models) => {
         if (accepts) stored.push(models);
+        await saving;
         return accepts;
     },
     onSourceChanged: () => list.load([]),
@@ -46,6 +48,7 @@ function type(index, value) {
 beforeEach(() => {
     accepts = true;
     stored = [];
+    saving = null;
     setModel('a');
     list.load([]);
 });
@@ -87,6 +90,24 @@ test('offered models are read after the connection attempt has ended, without du
     type(1, 'typed');
     document.querySelector('.tt-channel-toolbar button').click();
     await expect.poll(values).toEqual(['a', 'typed', 'c', '']);
+    window.fetch = real;
+});
+
+test('an endpoint that sends no list does not offer the models of the one before', async () => {
+    const real = window.fetch;
+    let answers = true;
+    window.fetch = async (url, options) => {
+        if (!String(url).includes('/chat-completions/status')) return real(url, options);
+        return answers ? window.Response.json({ data: [{ id: 'a' }, { id: 'c' }] }) : new window.Response('', { status: 502 });
+    };
+    const pullAll = document.querySelector('.tt-channel-toolbar button');
+    pullAll.click();
+    await expect.poll(values).toEqual(['a', 'c', '']);
+    list.load(['a']);
+    answers = false;
+    pullAll.click();
+    await expect.poll(() => document.querySelector('#tt_channel_models > small').textContent).toContain('No models received');
+    expect(values()).toEqual(['a', '']);
     window.fetch = real;
 });
 
@@ -133,4 +154,15 @@ test('what the user changes is stored at once, and a list that is not taken stay
     accepts = true;
     type(boxes().length - 1, 'd');
     await expect.poll(() => stored).toEqual([['a', 'b', 'z', 'c', 'd']]);
+});
+
+test('undoing an edit while it is being saved is stored too', async () => {
+    list.load(['a']);
+    let finish;
+    saving = new Promise((resolve) => { finish = resolve; });
+    type(1, 'b');
+    await expect.poll(() => stored).toEqual([['a', 'b']]);
+    part(1, '.tt-channel-remove')[0].click();
+    finish();
+    await expect.poll(() => stored).toEqual([['a', 'b'], ['a']]);
 });

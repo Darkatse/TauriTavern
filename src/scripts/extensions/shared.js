@@ -640,6 +640,8 @@ export class ConnectionManagerRequestService {
             option.value = profile.id;
             option.textContent = profile.name;
             group.appendChild(option);
+            // Groups without entries are not in the menu yet.
+            if (!group.parentElement) dropdown.append(group);
 
             await onCreate(profile);
         };
@@ -667,6 +669,7 @@ export class ConnectionManagerRequestService {
             option.value = newProfile.id;
             option.textContent = newProfile.name;
             group.appendChild(option);
+            if (!group.parentElement) dropdown.append(group);
 
             if (isSelectedProfile) {
                 // Ackchyually, we don't need to reselect but what if id changes? It is not possible for now I couldn't stop myself.

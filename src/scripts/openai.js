@@ -9299,6 +9299,13 @@ export function initOpenAI() {
         saveSettingsDebounced();
     });
 
+    for (const [key, selector] of Object.entries(MODEL_LIMITED_SETTINGS)) {
+        // Once edited, a limit no longer stands in for it, even when the same number is entered again.
+        $(selector).on('input', () => {
+            if (modelLimits.get(key)?.applied !== oai_settings[key]) modelLimits.delete(key);
+        });
+    }
+
     $('#top_p_openai').on('input', function () {
         oai_settings.top_p_openai = Number($(this).val());
         $('#top_p_counter_openai').val(Number($(this).val()).toFixed(2));

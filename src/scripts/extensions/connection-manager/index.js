@@ -1411,9 +1411,13 @@ export async function init() {
     connectModelList({
         settings: () => extension_settings.connectionManager,
         selected: getSelectedItem,
-        select: (id) => {
-            selectionApplication = applySelection(id);
-            return selectionApplication;
+        select: async (id) => {
+            const application = applySelection(id);
+            selectionApplication = application;
+            await application;
+            if (selectionApplication !== application) {
+                throw new Error('api.models: another selection replaced this one');
+            }
         },
     });
     subscribeModels(() => renderChannelOptions(profiles));
@@ -1464,7 +1468,7 @@ export async function init() {
         await flushSettings(true);
         await eventSource.emit(event_types.MODEL_TARGET_UPDATED, previous, channel);
         await refreshSelection();
-        return true;
+        return listedChannel === channel;
     }
     /** Shows the selected channel's models in the API panel. */
     function loadChannelModels() {

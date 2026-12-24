@@ -79,7 +79,7 @@ export function modelTargetModels(target) {
     const model = String(target.model || '');
     const models = Array.isArray(target.models) ? target.models : [];
     // Earlier versions replace `model` and leave `models` as it is.
-    return models.includes(model) ? models : [model, ...models];
+    return [...new Set([model, ...models])];
 }
 
 /**

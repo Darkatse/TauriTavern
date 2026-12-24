@@ -37,7 +37,8 @@ export async function mountPresetAgentRow(controller: AgentSystemEntryController
     const select = document.createElement('select');
     select.className = 'text_pole';
     select.setAttribute('aria-label', tr('activeProfile'));
-    select.addEventListener('change', () => void controller.setActiveProfile(select.value));
+    // One that fails changes nothing, so the menu goes back.
+    select.addEventListener('change', () => void controller.setActiveProfile(select.value).catch(render));
 
     const icon = document.createElement('i');
     icon.setAttribute('aria-hidden', 'true');

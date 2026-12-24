@@ -266,7 +266,8 @@ function readExcludedParams() {
     try {
         const parsed = yaml.parse(text);
         const keys = typeof parsed === 'string' ? [parsed] : Array.isArray(parsed) ? parsed : Object.keys(parsed ?? {});
-        return keys.every(key => typeof key === 'string') ? keys : null;
+        // Trimmed, as the backend does.
+        return keys.every(key => typeof key === 'string') ? keys.map(key => key.trim()).filter(Boolean) : null;
     } catch {
         return null;
     }
@@ -366,6 +367,8 @@ export function installGenerationParamsPanel() {
     /** @type {ReturnType<typeof setTimeout> | undefined} */
     let applyTimer;
     let applying = false;
+    /** Counts what can change the request: another preset, channel or model. */
+    let connectionChanges = 0;
 
     function renderPicker() {
         const groups = [
@@ -543,7 +546,12 @@ export function installGenerationParamsPanel() {
                 }
             }
             const listed = (/** @type {string} */ key) => values.has(key) || Object.hasOwn(custom, key);
-            await writeBodyChanges({ custom, excluded: before.excluded.filter(key => !listed(key)) }, before);
+            // Excluded parameters are not in the text, so their absence there removes nothing.
+            const kept = Object.entries(before.custom).filter(([key]) => listed(key) || before.excluded.includes(key));
+            await writeBodyChanges({
+                custom: { ...Object.fromEntries(kept), ...custom },
+                excluded: before.excluded.filter(key => !listed(key)),
+            }, before);
         } finally {
             applying = false;
         }
@@ -593,13 +601,16 @@ export function installGenerationParamsPanel() {
 
     /** Edits the body as the provider receives it, for the channel and model in use. */
     async function editBody() {
-        const changes = readBodyChanges();
-        if (!await applyJson() || !changes) return;
+        if (!await applyJson()) return;
         maximizeButton.disabled = true;
         /** @type {{ endpoint: string, body: Record<string, unknown>, chatKeys: string[] }} */
         let preview;
         try {
-            preview = await window.__TAURITAVERN__.api.dev.requestInspector.previewBaseBody();
+            let connection;
+            do { // Again when the channel, model or preset changed meanwhile.
+                connection = connectionChanges;
+                preview = await window.__TAURITAVERN__.api.dev.requestInspector.previewBaseBody();
+            } while (connection !== connectionChanges);
         } catch (error) {
             console.error('Failed to build the request body', error);
             toastr.error(String(error instanceof Error ? error.message : error), translate('Could not build the request body'));
@@ -607,6 +618,8 @@ export function installGenerationParamsPanel() {
         } finally {
             maximizeButton.disabled = false;
         }
+        const changes = readBodyChanges();
+        if (!changes) return;
         const { endpoint, body } = preview;
         const placeholders = new Map(preview.chatKeys.map(key => [key, `《${translate('Chat content, filled in when sending')}》`]));
         if (Object.hasOwn(body, 'tools')) placeholders.set('tools', `《${translate('Tools, filled in when sending')}》`);
@@ -775,6 +788,7 @@ export function installGenerationParamsPanel() {
         event_types.CONNECTION_PROFILE_LOADED,
     ]) {
         eventSource.on(eventName, () => {
+            connectionChanges++;
             if (applying) return;
             sync();
             if (!jsonMode) return;
@@ -785,6 +799,7 @@ export function installGenerationParamsPanel() {
     }
     // Another model can limit the values shown.
     eventSource.on(event_types.CHATCOMPLETION_MODEL_CHANGED, () => {
+        connectionChanges++;
         if (!applying && jsonMode && !hasDraft()) renderJson();
     });
     sync();

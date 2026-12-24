@@ -10,10 +10,13 @@ import { connectCurrentApiAndWait, getModelOptions } from '../../slash-commands.
  * @returns {Promise<string[]>}
  */
 async function fetchOfferedModels() {
+    const previous = model_list;
     await connectCurrentApiAndWait();
-    // A failed attempt can leave the previous connection's list behind.
-    if (online_status === 'no_connection') return [];
-    const received = model_list.map(model => String(model.id ?? '')).filter(Boolean);
+    // A failed attempt can leave the previous connection's list behind. Custom endpoints count as
+    // connected even then, so only a list that arrived now is theirs.
+    const isReceived = model_list !== previous;
+    if (online_status === 'no_connection' || (!isReceived && oai_settings.chat_completion_source === chat_completion_sources.CUSTOM)) return [];
+    const received = (isReceived ? model_list : []).map(model => String(model.id ?? '')).filter(Boolean);
     const listed = (getModelOptions(true).options ?? []).map(option => option.value);
     // A source that sends no list has a built-in one.
     if (received.length === 0) return [...new Set(listed)];
@@ -184,8 +187,14 @@ export function installChannelModels({ useModel, onModelInUse, saveModels, onSou
         await save();
     }
 
-    /** Stores what the user changed. */
-    async function save() {
+    let saving = Promise.resolve();
+    /** Stores what the user changed. One at a time: undoing a change that is still being saved is a change too. */
+    function save() {
+        saving = saving.then(saveNow, saveNow);
+        return saving;
+    }
+
+    async function saveNow() {
         const models = read();
         // An emptied list is still being edited.
         if (models.length === 0 || models.join('\n') === saved) return;
