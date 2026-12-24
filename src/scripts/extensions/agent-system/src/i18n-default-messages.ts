@@ -154,8 +154,6 @@ export const DEFAULT_MESSAGES = {
     "modelRequiresConfiguration": "Select a model before running",
     "modelRetries": "Model Retries",
     "modelSource": "Model Source",
-    "modelTargetInvalidationFailed": "Saved model \"{name}\" could not remove its stale Agent LLM connection: {error}",
-    "modelTargetSyncFailed": "Saved model \"{name}\" could not be synced to Agent LLM connections: {error}",
     "noSavedModelTargets": "No saved models. Save a model in Connection Manager first.",
     "moveToScope": "Move to",
     "name": "Name",

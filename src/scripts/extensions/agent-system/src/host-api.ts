@@ -57,10 +57,6 @@ export function loadRowMenu() {
     return import(url /* webpackIgnore: true */) as Promise<typeof import('../../../tauri/compact-rows/row-menu.js')>;
 }
 
-export function requireLlmConnectionsApi(): TauriTavernLlmConnectionsApi {
-    return requireHostApi('llmConnections');
-}
-
 export function requireSillyTavernContext(): unknown {
     const context = getSillyTavernContext();
     if (!context) {

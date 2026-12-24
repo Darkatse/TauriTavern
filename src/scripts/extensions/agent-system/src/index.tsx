@@ -10,15 +10,12 @@ import { mountAgentRunTimelinePanel } from './run-timeline-panel';
 import { mountSkillManagerSettingsPanel } from './skill-manager/settings-entry';
 import { openAgentSystemPanel } from './panel-popup';
 import { loadSettings, patchSettings, subscribeSettings } from './settings-store';
-import { startModelTargetLlmConnectionSync, syncSavedModelTargetLlmConnections } from './model-target-connection';
 import { subscribeAgentProfilesChanged } from '../../../tauritavern/agent/agent-profile-events.js';
 import { AgentSystemEntryApp } from './AgentSystemEntryApp';
 import { createAgentSystemEntryController } from './AgentSystemEntryController';
 
 async function mountAgentSystem(): Promise<void> {
     await waitForHostReady();
-    startModelTargetLlmConnectionSync();
-    await syncSavedModelTargetLlmConnections();
 
     const container = document.getElementById('agent_system_container');
     if (!(container instanceof HTMLElement)) {

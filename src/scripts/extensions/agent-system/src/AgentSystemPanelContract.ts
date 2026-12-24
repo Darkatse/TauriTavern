@@ -240,7 +240,6 @@ export type AgentSystemPanelControllerDeps = {
     }>;
     listPresetOptions: () => string[];
     listModelTargets: () => AgentModelTarget[];
-    saveModelTargetConnection: (target: AgentModelTarget) => Promise<unknown>;
     subscribeProfilesChanged: (listener: () => void) => () => void;
     subscribeModelTargetsChanged: (listener: () => void) => () => void;
     subscribeLlmConnectionsChanged: (listener: () => void) => () => void;

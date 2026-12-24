@@ -14,7 +14,6 @@ import { createAgentSessionsApi } from './agent-sessions.js';
 import { createAgentToolsApi } from './agent-tools.js';
 import { confirmEmptyAgentPersist } from '../adapters/st/agent-empty-persist-popup.js';
 import { DEFAULT_AGENT_PROFILE_ID } from '../../../scripts/tauritavern/agent/agent-system-settings.js';
-import { ensureModelTargetLlmConnectionForProfile } from '../../../scripts/tauritavern/agent/model-target-llm-connection.js';
 import { restoreHostPresentation } from './agent-chat-presentation-checkpoint.js';
 
 /**
@@ -32,6 +31,8 @@ export function createAgentApi({ safeInvoke, loadScript = () => import('../../..
     const runtime = createAgentRunRuntimeApi({ safeInvoke });
     const subscribeLiveProjection = createAgentRunLiveSubscribe({ safeInvoke });
     const commitBridges = new Map();
+    // The backend resolves the model from the saved settings.
+    const flushSettings = async () => (await loadScript()).flushSettings();
 
     function subscribeRunEvents(run) {
         return createSharedRunEventSubscribe(run.runId, runtime.subscribe, run.afterSeq);
@@ -47,13 +48,13 @@ export function createAgentApi({ safeInvoke, loadScript = () => import('../../..
     }
 
     async function startRunWithPromptSnapshot(input) {
-        return startRunWithPromptSnapshotInternal(input, { ensureModelTargetConnection: true });
+        return startRunWithPromptSnapshotInternal(input);
     }
 
-    async function startRunWithPromptSnapshotInternal(input, { ensureModelTargetConnection, runProfile = null } = {}) {
+    async function startRunWithPromptSnapshotInternal(input, { runProfile = null } = {}) {
+        await flushSettings();
         const dto = await normalizePromptSnapshotRunInput(input, {
             safeInvoke,
-            ensureModelTargetConnection,
             runProfile,
         });
         const chatLength = (await loadScript()).chat.length;
@@ -120,6 +121,7 @@ export function createAgentApi({ safeInvoke, loadScript = () => import('../../..
         if (checkpoint.blockedReason || (!revision && checkpoint.nextStep === 'finished')) {
             throw new Error(`agent.resume_unavailable: ${checkpoint.blockedReason || 'this run has already finished'}`);
         }
+        await flushSettings();
         const presentation = await restoreHostPresentation(runId, checkpoint.presentation, await loadScript(), revision);
         const chatRef = window.__TAURITAVERN__?.api?.chat?.current?.ref?.();
         const stableChatId = await resolveStableChatId(chatRef);
@@ -147,7 +149,7 @@ export function createAgentApi({ safeInvoke, loadScript = () => import('../../..
 
         const generationType = normalizeGenerationType(input.generationType);
         const agentOptions = normalizeAgentRunOptions(input.options, input.presentation);
-        const runProfile = await ensureRunProfileModelTargetConnection(input.profileId, safeInvoke);
+        const runProfile = await loadRunProfile(input.profileId, safeInvoke);
         const legacySnapshot = await buildAgentPromptSnapshotSeed({
             generationType,
             generateOptions: input.generateOptions,
@@ -172,7 +174,6 @@ export function createAgentApi({ safeInvoke, loadScript = () => import('../../..
             generationIntent: mergePlainObject(snapshot.generationIntent, input.generationIntent),
             options: agentOptions,
         }, {
-            ensureModelTargetConnection: false,
             runProfile,
         });
     }
@@ -205,7 +206,7 @@ export function createAgentApi({ safeInvoke, loadScript = () => import('../../..
         subscribeLiveProjection,
         settleChatPresentation,
         profiles,
-        sessions: createAgentSessionsApi({ safeInvoke, promptAssembly, attachAssemblyBridge }),
+        sessions: createAgentSessionsApi({ safeInvoke, flushSettings, promptAssembly, attachAssemblyBridge }),
         tools: createAgentToolsApi({ safeInvoke }),
         promptAssembly,
         approveToolCall() {
@@ -220,7 +221,7 @@ function normalizeGenerationType(value) {
     return String(value || 'normal').trim() || 'normal';
 }
 
-async function normalizePromptSnapshotRunInput(input, { safeInvoke, ensureModelTargetConnection = true, runProfile = null }) {
+async function normalizePromptSnapshotRunInput(input, { safeInvoke, runProfile }) {
     if (!input || typeof input !== 'object') {
         throw new Error('Agent startRunWithPromptSnapshot input is required');
     }
@@ -236,10 +237,7 @@ async function normalizePromptSnapshotRunInput(input, { safeInvoke, ensureModelT
     }
 
     const options = normalizeAgentRunOptions(input.options, input.presentation);
-    let resolvedRunProfile = runProfile;
-    if (ensureModelTargetConnection) {
-        resolvedRunProfile = await ensureRunProfileModelTargetConnection(input.profileId ?? input.profile_id, safeInvoke);
-    }
+    const resolvedRunProfile = runProfile ?? await loadRunProfile(input.profileId ?? input.profile_id, safeInvoke);
 
     return {
         ...input,
@@ -248,7 +246,7 @@ async function normalizePromptSnapshotRunInput(input, { safeInvoke, ensureModelT
         persistBaseStateId: normalizeOptionalString(input.persistBaseStateId),
         options: { ...normalizeAgentRunOptions(
             options,
-            options.presentation ?? resolvedRunProfile?.run?.presentation,
+            options.presentation ?? resolvedRunProfile.run?.presentation,
         ), hostPresentation: true },
     };
 }
@@ -264,12 +262,6 @@ async function loadRunProfile(profileId, safeInvoke) {
     if (!profile) {
         throw new Error(`agent.profile_not_found: Agent Profile '${resolvedProfileId}' was not found`);
     }
-    return profile;
-}
-
-async function ensureRunProfileModelTargetConnection(profileId, safeInvoke) {
-    const profile = await loadRunProfile(profileId, safeInvoke);
-    await ensureModelTargetLlmConnectionForProfile(profile);
     return profile;
 }
 

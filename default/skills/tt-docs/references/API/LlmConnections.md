@@ -54,9 +54,13 @@ type LlmConnectionDefinition = {
 
 Profile 使用 `model.mode = "connectionRef"`，保存 `connectionRef` 和 `modelId`。具体配置见 [Profile 与预设](../Agent/ProfilesAndPreset.md)。
 
-Agent System 将 Connection Manager 的 Model Target 物化为 `model-target-<target.id>` 连接，在启动、Target 更新、Profile 保存和 Run 启动时同步。无法表示的 Target 配置会报告错误，并移除对应旧连接，供 Profile 诊断显示。含多个模型的 Target 只对应一个连接，Profile 用 `modelId` 指定其中的模型。
+Connection Manager 的 Model Target（渠道）以 `model-target-<target.id>` 作为连接 ID。它没有单独的副本：后端每次解析时读取用户设置中的 `extension_settings.connectionManager.modelTargets`，聊天与 Agent 因此始终使用相同的地址、密钥与参数。含多个模型的渠道只有一个连接 ID，Profile 用 `modelId` 指定其中的模型。
 
-连接同步会更新 provider、端点、凭据和 adapter 选项。`adapterHints` 包含保存模型时的提示词后处理，以及 Custom 端点的附加参数（`customIncludeHeaders`、`customIncludeBody`、`customExcludeBody`），Agent 请求因此与聊天使用相同的请求头与 body。`modelId` 属于 Profile，修改 Target 的模型名后，需要在 Profile 中重新选择才会采用新值。删除 Target 会保留已经物化的连接。
+- `load` 返回渠道当前的连接，`list` 不包含渠道（渠道清单见 [Models API](Models.md)），`save` 拒绝这类 ID。
+- 渠道不是 Chat Completion 或配置无效时报告错误。渠道删除后，引用它的 Profile 报告连接不存在，需要重新选择模型。旧版本留下的副本文件不再读取。
+- `adapterHints` 包含保存渠道时的提示词后处理，以及 Custom 端点的附加参数（`customIncludeHeaders`、`customIncludeBody`、`customExcludeBody`）。
+- `modelId` 属于 Profile，修改渠道的模型名后，需要在 Profile 中重新选择才会采用新值。
+- Run 启动、续跑与 Session 发送之前，前端先写完等待保存的设置（`flushSettings()`），因此总能读到刚刚的修改；写入失败时不启动。
 
 已经准备好的 Invocation 继续使用其模型请求，连接更新供后续解析使用。独立模型绑定导出时会移除本机引用，导入后重新配置。
 
@@ -64,4 +68,5 @@ Agent System 将 Connection Manager 的 Model Target 物化为 `model-target-<ta
 
 - [llm_connection.rs](../../src-tauri/crates/tt-domain/src/models/llm_connection.rs)：连接结构。
 - [llm_connection_service.rs](../../src-tauri/crates/tt-application/src/services/llm_connection_service.rs)：解析与请求字段应用。
-- [model-target-llm-connection.js](../../src/scripts/tauritavern/agent/model-target-llm-connection.js)：Model Target 同步。
+- [channel.rs](../../src-tauri/crates/tt-application/src/services/llm_connection_service/channel.rs)：从渠道得到连接。
+- [model-target-llm-connection.js](../../src/scripts/tauritavern/agent/model-target-llm-connection.js)：前端的渠道清单与 Profile 绑定。

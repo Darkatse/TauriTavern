@@ -1,6 +1,6 @@
 import { DOMPurify, Fuse } from '../../../lib.js';
 
-import { activateSendButtons, deactivateSendButtons, event_types, eventSource, flushSettings, main_api, online_status, saveSettingsDebounced, withConnectionValidationSuspended } from '../../../script.js';
+import { activateSendButtons, deactivateSendButtons, event_types, eventSource, flushSettings, main_api, online_status, saveSettings, saveSettingsDebounced, withConnectionValidationSuspended } from '../../../script.js';
 import { extension_settings, getContext, renderExtensionTemplateAsync } from '../../extensions.js';
 import { callGenericPopup, Popup, POPUP_RESULT, POPUP_TYPE } from '../../popup.js';
 import { SlashCommand } from '../../slash-commands/SlashCommand.js';
@@ -768,7 +768,7 @@ async function deleteModelTarget() {
 
     extension_settings.connectionManager.modelTargets.splice(index, 1);
     setSelectedItemRef(null);
-    saveSettingsDebounced();
+    await saveSettings();
 
     await eventSource.emit(event_types.MODEL_TARGET_DELETED, target);
     return true;
@@ -1486,9 +1486,10 @@ export async function init() {
         const isProfile = kind === CONNECTION_ITEM_KIND.PROFILE;
         extension_settings.connectionManager[isProfile ? 'profiles' : 'modelTargets'].push(item);
         setSelectedItemRef({ kind, id: item.id, ...(isProfile ? {} : { model: channelModels.current() }) });
+        // At once, not debounced: Agents read the channel from the saved settings.
+        await saveSettings();
         await eventSource.emit(isProfile ? event_types.CONNECTION_PROFILE_CREATED : event_types.MODEL_TARGET_CREATED, item);
         await eventSource.emit(isProfile ? event_types.CONNECTION_PROFILE_LOADED : event_types.MODEL_TARGET_LOADED, item.name);
-        saveSettingsDebounced();
         await refreshSelection();
         loadChannelModels();
     }
@@ -1620,7 +1621,7 @@ export async function init() {
             if (!oldTarget) {
                 return;
             }
-            saveSettingsDebounced();
+            await saveSettings();
             await eventSource.emit(event_types.MODEL_TARGET_UPDATED, oldTarget, selected.item);
             await refreshSelection();
             return;
