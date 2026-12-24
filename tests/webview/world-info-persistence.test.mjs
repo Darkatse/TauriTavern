@@ -98,6 +98,39 @@ test('editing after a backend lorebook update preserves the new document', async
     expect(saved.entries[0].order).toBe(101);
 });
 
+test('applying the current sorting gives every entry of a large lorebook its own Order', async () => {
+    const { window, load, startHost, close } = await createFrontend();
+    onTestFinished(close);
+    await startHost();
+    await load('script.js');
+    const worldInfo = (await load('scripts/world-info.js'));
+    const { Popup } = (await load('scripts/popup.js'));
+    const $ = window.jQuery;
+    const waitForPagination = createPaginationWaiter(window);
+
+    const entries = Object.fromEntries(Array.from({ length: 102 }, (_, uid) =>
+        [uid, { ...structuredClone(worldInfo.newWorldInfoEntryTemplate), uid }]));
+    let saved;
+    window.fetch = async (url, init) => {
+        if (url === '/api/settings/get') return window.Response.json({ world_names: ['Book'] });
+        if (url === '/api/worldinfo/edit') {
+            saved = JSON.parse(init.body).data;
+            return window.Response.json({});
+        }
+        throw new Error(`Unexpected request: ${url}`);
+    };
+    await worldInfo.updateWorldInfoList();
+    worldInfo.initWorldInfo();
+    $('#world_editor_select').val('0');
+    worldInfo.worldInfoCache.set('Book', { entries });
+    await waitForPagination(() => worldInfo.showWorldEditor('Book'));
+
+    const applied = $('#world_apply_current_sorting').triggerHandler('click');
+    await Promise.all([applied, Popup.util.popups.at(-1).completeAffirmative()]);
+    expect(Object.values(saved.entries).map(entry => entry.order))
+        .toEqual(Array.from({ length: 102 }, (_, index) => 101 - index));
+});
+
 test('immediate and debounced world info saves keep their snapshots and later edits', async () => {
     const { window, load, startHost, close } = await createFrontend();
     onTestFinished(close);

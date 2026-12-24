@@ -2621,7 +2621,7 @@ async function displayWorldEntries(name, data, navigation = navigation_option.no
                 label: t`Starting value`,
                 tooltip: t`The Order value assigned to the first entry. In descending mode, values count down from here; in ascending mode, values count up from here.` + ' ' + t`(${entryCount} entries total)`,
                 type: 'number',
-                defaultState: '100',
+                defaultState: String(Math.max(newWorldInfoEntryTemplate.order, entryCount - 1)),
                 min: 0,
                 step: 1,
                 autoFocus: true,
@@ -2656,7 +2656,6 @@ async function displayWorldEntries(name, data, navigation = navigation_option.no
         startInput.addEventListener('input', () => updateWarning(startInput, stepInput, ascendingInput));
         stepInput.addEventListener('input', () => updateWarning(startInput, stepInput, ascendingInput));
         ascendingInput.addEventListener('change', () => updateWarning(startInput, stepInput, ascendingInput));
-        updateWarning(startInput, stepInput, ascendingInput);
 
         const result = await popup.show();
         if (result !== POPUP_RESULT.AFFIRMATIVE) return;
