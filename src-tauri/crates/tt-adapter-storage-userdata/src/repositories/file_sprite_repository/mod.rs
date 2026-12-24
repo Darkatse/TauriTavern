@@ -3,6 +3,8 @@ mod archive;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -18,6 +20,8 @@ use tt_ports::repositories::sprite_repository::{
     SpriteName, SpriteRepository, SpriteSet, StoredSprite,
 };
 
+use crate::zipkit::run_blocking;
+
 pub struct FileSpriteRepository {
     characters_dir: PathBuf,
     mutation_lock: Mutex<()>,
@@ -31,12 +35,8 @@ impl FileSpriteRepository {
         }
     }
 
-    pub(super) fn set_dir(&self, set: &SpriteSet) -> PathBuf {
-        set.segments()
-            .iter()
-            .fold(self.characters_dir.clone(), |path, segment| {
-                path.join(segment)
-            })
+    fn set_dir(&self, set: &SpriteSet) -> PathBuf {
+        self.characters_dir.join(set.relative_path())
     }
 
     async fn ensure_set_dir(&self, set: &SpriteSet) -> Result<PathBuf, DomainError> {
@@ -104,62 +104,6 @@ impl FileSpriteRepository {
         if let Err(error) = replace_file(&temp, target).await {
             let _ = fs::remove_file(&temp).await;
             return Err(error);
-        }
-        Ok(())
-    }
-
-    async fn delete_variants(
-        directory: &Path,
-        sprite_name: &str,
-        keep_file_name: Option<&str>,
-    ) -> Result<(), DomainError> {
-        let mut entries = fs::read_dir(directory).await.map_err(|error| {
-            DomainError::InternalError(format!(
-                "Failed to read sprite set '{}': {}",
-                directory.display(),
-                error
-            ))
-        })?;
-
-        while let Some(entry) = entries.next_entry().await.map_err(|error| {
-            DomainError::InternalError(format!(
-                "Failed to read sprite set entry '{}': {}",
-                directory.display(),
-                error
-            ))
-        })? {
-            let file_name = entry.file_name();
-            let Some(file_name) = file_name.to_str() else {
-                continue;
-            };
-            if keep_file_name == Some(file_name) || file_stem(file_name) != Some(sprite_name) {
-                continue;
-            }
-
-            let metadata = match entry.metadata().await {
-                Ok(metadata) => metadata,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-                Err(error) => {
-                    return Err(DomainError::InternalError(format!(
-                        "Failed to inspect sprite '{}': {}",
-                        entry.path().display(),
-                        error
-                    )));
-                }
-            };
-            if metadata.is_file() {
-                match fs::remove_file(entry.path()).await {
-                    Ok(()) => {}
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                    Err(error) => {
-                        return Err(DomainError::InternalError(format!(
-                            "Failed to delete sprite '{}': {}",
-                            entry.path().display(),
-                            error
-                        )));
-                    }
-                }
-            }
         }
         Ok(())
     }
@@ -247,7 +191,10 @@ impl SpriteRepository for FileSpriteRepository {
         let target = directory.join(&file_name);
 
         Self::copy_atomic(source_path, &target).await?;
-        Self::delete_variants(&directory, sprite_name.as_str(), Some(&file_name)).await
+        delete_files(&directory, |file| {
+            sprite_name_of(file) == sprite_name.as_str() && file != file_name
+        })
+        .await
     }
 
     async fn upload_pack(
@@ -258,11 +205,21 @@ impl SpriteRepository for FileSpriteRepository {
         let _guard = self.mutation_lock.lock().await;
         let directory = self.set_dir(set);
         let archive_path = archive_path.to_path_buf();
-        tokio::task::spawn_blocking(move || archive::import_sprite_pack(&archive_path, &directory))
-            .await
-            .map_err(|error| {
-                DomainError::InternalError(format!("Sprite pack import task failed: {error}"))
-            })?
+        let destination = directory.clone();
+        let sprites =
+            run_blocking(move || archive::extract_sprite_pack(&archive_path, &destination)).await?;
+
+        let extracted: HashMap<_, _> = sprites
+            .iter()
+            .map(|file| (sprite_name_of(file), file))
+            .collect();
+        delete_files(&directory, |file| {
+            extracted
+                .get(sprite_name_of(file))
+                .is_some_and(|new| *new != file)
+        })
+        .await?;
+        Ok(sprites.len())
     }
 
     async fn delete(&self, set: &SpriteSet, sprite_name: &SpriteName) -> Result<(), DomainError> {
@@ -291,16 +248,63 @@ impl SpriteRepository for FileSpriteRepository {
             }
         }
 
-        Self::delete_variants(&directory, sprite_name.as_str(), None).await
+        delete_files(&directory, |file| {
+            sprite_name_of(file) == sprite_name.as_str()
+        })
+        .await
     }
 }
 
-pub(super) fn is_image_filename(file_name: impl AsRef<Path>) -> bool {
-    mime_guess::from_path(file_name)
+pub(super) async fn delete_files(
+    directory: &Path,
+    matches: impl Fn(&str) -> bool,
+) -> Result<(), DomainError> {
+    let read_error =
+        |error| DomainError::file_io("Read folder", directory.display().to_string(), error);
+    let mut entries = match fs::read_dir(directory).await {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(read_error(error)),
+    };
+
+    let mut result = Ok(());
+    while let Some(entry) = entries.next_entry().await.map_err(read_error)? {
+        if !entry.file_name().to_str().is_some_and(&matches)
+            || !entry.file_type().await.is_ok_and(|kind| kind.is_file())
+        {
+            continue;
+        }
+        let path = entry.path();
+        if let Err(error) = fs::remove_file(&path).await
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            result = Err(DomainError::file_io(
+                "Delete",
+                path.display().to_string(),
+                error,
+            ));
+        }
+    }
+    result
+}
+
+fn is_image_filename(file_name: &str) -> bool {
+    Path::new(file_name)
+        .extension()
+        .and_then(OsStr::to_str)
+        .is_some_and(is_image_extension)
+}
+
+pub(super) fn is_image_extension(extension: &str) -> bool {
+    mime_guess::from_ext(extension)
         .first_raw()
         .is_some_and(|mime| mime.starts_with("image/"))
 }
 
-pub(super) fn file_stem(file_name: &str) -> Option<&str> {
-    Path::new(file_name).file_stem()?.to_str()
+/// A sprite is its name; the extension is only its format.
+pub(super) fn sprite_name_of(file_name: &str) -> &str {
+    Path::new(file_name)
+        .file_stem()
+        .and_then(OsStr::to_str)
+        .unwrap_or(file_name)
 }

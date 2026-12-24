@@ -249,6 +249,7 @@ impl CharacterRepository for FileCharacterRepository {
             None
         };
 
+        let card_files = self.stored_card_files(name).await;
         fs::remove_file(&file_path).await.map_err(|e| {
             tracing::error!("Failed to delete character file: {}", e);
             DomainError::InternalError(format!("Failed to delete character file: {}", e))
@@ -277,6 +278,15 @@ impl CharacterRepository for FileCharacterRepository {
             cache.remove(name);
         }
         self.clear_shallow_index_cache().await;
+
+        if let Err(error) = self.delete_card_files(card_files, name).await {
+            tracing::error!(
+                target: tt_contracts::observability::USER_VISIBLE_ERROR,
+                "Deleted character '{}' but could not delete all files of its card: {}",
+                name,
+                error
+            );
+        }
 
         Ok(())
     }

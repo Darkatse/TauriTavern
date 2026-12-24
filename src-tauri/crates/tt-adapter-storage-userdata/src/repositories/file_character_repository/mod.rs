@@ -1,4 +1,5 @@
 mod cache;
+mod card_files;
 mod helpers;
 mod importer;
 mod repository;
@@ -21,6 +22,7 @@ use tt_adapter_storage_core::{FileChatRepository, chat_directory_identity::Share
 pub struct FileCharacterRepository {
     characters_dir: PathBuf,
     chats_dir: PathBuf,
+    user_images_dir: PathBuf,
     default_avatar_path: PathBuf,
     avatar_images: Arc<dyn AvatarImageProcessor>,
     shallow_index_path: PathBuf,
@@ -34,6 +36,7 @@ impl FileCharacterRepository {
     pub fn with_chat_repository(
         characters_dir: PathBuf,
         chats_dir: PathBuf,
+        user_images_dir: PathBuf,
         default_avatar_path: PathBuf,
         avatar_images: Arc<dyn AvatarImageProcessor>,
         chat_aliases: SharedChatAliasStore,
@@ -49,6 +52,7 @@ impl FileCharacterRepository {
         Self {
             characters_dir,
             chats_dir,
+            user_images_dir,
             default_avatar_path,
             avatar_images,
             shallow_index_path,

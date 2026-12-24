@@ -22,7 +22,7 @@
 | [AI Horde](Horde.md) | 众包网络的文本生成、路由与轮询 |
 | [预设工具条目](PresetToolEntries.md) | 工具定义、调用与响应条目，`fields` 与工具清单 |
 | [iOS 策略](iOSPolicy.md) | 平台能力与分发设置 |
-| [角色身份](CharacterIdentityContract.md) | 角色、聊天目录、重命名与世界书绑定 |
+| [角色身份](CharacterIdentityContract.md) | 角色、聊天目录、重命名、世界书绑定与角色卡素材 |
 | [日志](LoggingObservability.md) | tracing、Dev API 与 LLM 请求日志 |
 | [请求查看器](RequestInspector.md) | LLM 请求的记录、结构化视图与发送前预览 |
 | [资源缓存](HostResourceCaching.md) | 资源版本与条件请求 |

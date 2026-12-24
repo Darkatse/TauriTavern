@@ -13792,8 +13792,22 @@ jQuery(async function () {
     //Select chat
 
     //**************************CHARACTER IMPORT EXPORT*************************//
-    $('#character_import_button').on('click', function () {
-        $('#character_import_file').trigger('click');
+    $('#character_import_button').on('click', async function () {
+        if (hostPlatform() !== 'android') {
+            $('#character_import_file').trigger('click');
+            return;
+        }
+
+        let files;
+        try {
+            files = await window.__TAURITAVERN__.api.characterCards.pickFiles({ multiple: true });
+        } catch (error) {
+            toastr.error(error?.message, t`Could not import character`);
+            return;
+        }
+        if (files) {
+            await processDroppedFiles(files);
+        }
     });
 
     $('#character_import_file').on('change', async function (e) {

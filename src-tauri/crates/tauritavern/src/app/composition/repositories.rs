@@ -228,6 +228,7 @@ pub(super) async fn build(
         Arc::new(FileCharacterRepository::with_chat_repository(
             data_directory.characters().to_path_buf(),
             data_directory.chats().to_path_buf(),
+            default_user_dir.join("user").join("images"),
             data_directory.default_avatar().to_path_buf(),
             Arc::new(MediaAvatarImageProcessor),
             chat_aliases,
