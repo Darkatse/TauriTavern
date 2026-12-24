@@ -619,7 +619,7 @@ async function createConnectionProfileSnapshot() {
  */
 async function createModelTarget(name) {
     if (extension_settings.connectionManager.modelTargets.some(t => t.name === name) || name === NONE) {
-        toastr.error(t`A model with the same name already exists.`);
+        toastr.error(t`A connection with the same name already exists.`);
         return null;
     }
 
@@ -684,7 +684,7 @@ async function saveConnectionItemAs({ kind, item }) {
     const { profiles, modelTargets } = extension_settings.connectionManager;
     const isProfile = kind === CONNECTION_ITEM_KIND.PROFILE;
     const isNameTaken = (n) => (isProfile ? profiles : modelTargets).some(x => x.name === n);
-    const name = normalizeItemName(await Popup.show.input(t`Save as`, t`Enter a new name:`, getUniqueName(item.name, isNameTaken)));
+    const name = normalizeItemName(await Popup.show.input(t`Save connection as`, t`Enter a new name:`, getUniqueName(item.name, isNameTaken)));
     if (!name) {
         return null;
     }
@@ -748,7 +748,7 @@ async function deleteModelTarget() {
     }
 
     const target = extension_settings.connectionManager.modelTargets[index];
-    const confirm = await Popup.show.confirm(t`Are you sure you want to delete the selected model?`, target.name);
+    const confirm = await Popup.show.confirm(t`Delete this connection and all its models?`, target.name);
 
     if (!confirm) {
         return false;
@@ -811,7 +811,7 @@ function makeFancyModelTarget(target) {
         fields.push('proxy');
     }
 
-    result['Saved Object'] = t`Model`;
+    result['Saved Object'] = t`Model Connection`;
     for (const field of fields) {
         if (!target[field]) {
             continue;
@@ -1064,15 +1064,15 @@ async function updateModelTarget(target) {
  */
 async function editModelTarget(target) {
     const template = $(await renderExtensionTemplateAsync(MODULE_NAME, 'view', { profile: makeFancyModelTarget(target) }));
-    const nameHeading = $('<h3 data-i18n="Model name:"></h3>');
-    nameHeading.text(t`Model name:`);
+    const nameHeading = $('<h3 data-i18n="Connection name:"></h3>');
+    nameHeading.text(t`Connection name:`);
     template.append(nameHeading);
     const popup = new Popup(template, POPUP_TYPE.INPUT, target.name, {
         customButtons: [{
             text: t`Save and Update`,
             classes: ['popup-button-ok'],
             result: POPUP_RESULT.CUSTOM1,
-            tooltip: t`Rename and refresh the saved model route from the current connection settings.`,
+            tooltip: t`Renames the connection and saves the current settings in it.`,
         }],
     });
 
@@ -1083,7 +1083,7 @@ async function editModelTarget(target) {
     }
 
     if (target.name !== newName && extension_settings.connectionManager.modelTargets.some(t => t.name === newName)) {
-        toastr.error(t`A model with the same name already exists.`);
+        toastr.error(t`A connection with the same name already exists.`);
         return null;
     }
 
@@ -1093,7 +1093,7 @@ async function editModelTarget(target) {
     }
     if (target.name !== newName) {
         target.name = newName;
-        toastr.success(t`Model renamed.`);
+        toastr.success(t`Connection renamed.`);
     }
 
     return oldTarget;
@@ -1121,7 +1121,7 @@ async function renderDetailsContent(detailsContent) {
         const template = await renderExtensionTemplateAsync(MODULE_NAME, 'view', { profile: makeFancyModelTarget(selected.item) });
         detailsContent.innerHTML = template;
     } else {
-        detailsContent.textContent = t`No profile selected`;
+        detailsContent.textContent = t`No connection selected`;
     }
 }
 
@@ -1343,11 +1343,11 @@ export async function init() {
 
     /** The less frequent actions, for the ⋯ menus of this row and of the model row. */
     function getManageMenuItems() {
-        const disabledReason = getSelectedItem() ? undefined : t`No profile selected`;
+        const disabledReason = getSelectedItem() ? undefined : t`No connection selected`;
         return [
-            { label: t`Edit`, icon: 'pencil', disabledReason, onSelect: () => byId('edit_connection_profile').click() },
-            { label: t`Reload`, icon: 'recycle', disabledReason, onSelect: () => byId('reload_connection_profile').click() },
-            { label: t`Delete`, icon: 'trash-can', danger: true, separatorBefore: true, disabledReason, onSelect: () => byId('delete_connection_profile').click() },
+            { label: t`Edit connection`, icon: 'pencil', disabledReason, onSelect: () => byId('edit_connection_profile').click() },
+            { label: t`Reload connection`, icon: 'recycle', disabledReason, onSelect: () => byId('reload_connection_profile').click() },
+            { label: t`Delete connection`, icon: 'trash-can', danger: true, separatorBefore: true, disabledReason, onSelect: () => byId('delete_connection_profile').click() },
         ];
     }
 
@@ -1368,8 +1368,8 @@ export async function init() {
         onSelect: selectFromMenu,
         saveButton: byId('update_connection_profile'),
         items: () => [
-            { label: t`Save as`, icon: 'file-circle-plus', disabledReason: getSelectedItem() ? undefined : t`No profile selected`, onSelect: () => byId('save_as_connection_profile').click() },
-            { label: t`Create new`, icon: 'plus', onSelect: () => byId('create_connection_profile').click() },
+            { label: t`Save connection as`, icon: 'file-circle-plus', disabledReason: getSelectedItem() ? undefined : t`No connection selected`, onSelect: () => byId('save_as_connection_profile').click() },
+            { label: t`New model connection`, icon: 'plus', onSelect: () => byId('create_connection_profile').click() },
             ...getManageMenuItems(),
         ],
     });
@@ -1497,7 +1497,7 @@ export async function init() {
             return;
         }
         await applyItem(selected);
-        toastr.success(selected.kind === CONNECTION_ITEM_KIND.PROFILE ? t`Connection profile reloaded` : t`Model reloaded`, '', { timeOut: 1500 });
+        toastr.success(selected.kind === CONNECTION_ITEM_KIND.PROFILE ? t`Connection profile reloaded` : t`Connection reloaded`, '', { timeOut: 1500 });
     });
 
     const createButton = document.getElementById('create_connection_profile');
@@ -1533,7 +1533,7 @@ export async function init() {
             await updateModelTarget(selected.item);
             await eventSource.emit(event_types.MODEL_TARGET_UPDATED, oldItem, selected.item);
             await eventSource.emit(event_types.MODEL_TARGET_LOADED, selected.item.name);
-            toastr.success(t`Model updated`, '', { timeOut: 1500 });
+            toastr.success(t`Connection saved`, '', { timeOut: 1500 });
         }
         await refreshSelection();
         saveSettingsDebounced();
@@ -1761,7 +1761,7 @@ export async function init() {
             const selectedProfile = extension_settings.connectionManager.selectedProfile;
             const profile = extension_settings.connectionManager.profiles.find(p => p.id === selectedProfile);
             if (!profile) {
-                toastr.warning(t`No profile selected`);
+                toastr.warning(t`No connection selected`);
                 return '';
             }
             const oldProfile = structuredClone(profile);
