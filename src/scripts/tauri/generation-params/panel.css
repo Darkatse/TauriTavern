@@ -2,14 +2,29 @@
    Uses only SmartTheme variables so user themes keep applying. */
 
 .tt-gp-bar {
-    margin: 6px 0 4px;
+    margin: 4px 0;
 }
 
+/* Looks like the header of a drawer and folds the rows below it. */
 .tt-gp-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    min-height: 28px;
     margin-bottom: 4px;
-    font-size: calc(var(--mainFontSize) * 0.85);
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
     font-weight: 600;
-    opacity: 0.75;
+    text-align: start;
+    cursor: pointer;
+}
+
+.tt-gp-collapsed {
+    display: none !important; /* outranks jQuery's inline `display` */
 }
 
 .tt-gp-actions {
@@ -155,24 +170,57 @@
     opacity: 0.45;
 }
 
-/* In line with the boxes of the upstream toggles. */
+/* One grid for all rows: the same height, boxes and plain labels at the left edge, one gap behind the box. */
+.tt-gp-block {
+    --tt-gp-box: calc(var(--mainFontSize) + 8px);
+    margin-block: 0;
+}
+
+.tt-gp-block:is(.m-t-1, .marginTop10, .marginBot10) {
+    margin-block: 0 !important; /* outranks these utility classes */
+}
+
+.tt-gp-compact,
+.tt-gp-block .oneline-dropdown,
+.tt-gp-block > .checkbox_label,
+.tt-gp-block > .range-block-title,
+.tt-gp-block > .inline-drawer-header {
+    min-height: 30px;
+    padding-block: 0;
+}
+
+.tt-gp-block .checkbox_label {
+    align-items: center;
+    column-gap: 0;
+}
+
+.tt-gp-block .checkbox_label > input,
 .tt-gp-use {
     flex: none;
-    margin: 0 7px 0 5px;
+    margin: 0 8px 0 0;
+}
+
+/* Icons that tell what the model supports. */
+.tt-gp-block .checkbox_label > div {
+    margin-inline-start: 6px;
+}
+
+/* What belongs to a toggle starts below its label. */
+.tt-gp-block[data-tt-kind="toggle"] > :not(.checkbox_label) {
+    box-sizing: border-box;
+    padding-inline-start: var(--tt-gp-box);
 }
 
 .tt-gp-block .range-block-title:has(> .tt-gp-use),
-.tt-gp-block .oneline-dropdown {
+.tt-gp-block .oneline-dropdown,
+.tt-gp-block .oneline-dropdown label {
     display: flex;
+    column-gap: 0;
     align-items: center;
 }
 
 .tt-gp-block .oneline-dropdown label {
     margin: 0;
-}
-
-.tt-gp-block .oneline-dropdown > .tt-gp-use {
-    margin-right: 2px; /* the row has a gap of its own */
 }
 
 .tt-gp-block .range-block-title:has(> .tt-gp-use) > i {
@@ -242,8 +290,8 @@
 .tt-gp-compact {
     flex-wrap: nowrap;
     align-items: center;
-    gap: 8px;
-    margin-bottom: 2px;
+    gap: 0 8px;
+    margin-bottom: 0;
 }
 
 .tt-gp-compact:has(> .toggle-description, > .range-input-description, > .range-input-error, > .checkbox_label) {
@@ -273,7 +321,9 @@
 }
 
 .tt-gp-compact input[type="number"] {
+    box-sizing: border-box;
     width: 6em;
+    height: 26px;
     margin: 0;
     text-align: right;
 }
@@ -323,7 +373,6 @@
 }
 
 /* Dropdown rows: the buttons stay next to the label, the list takes the right side. */
-.tt-gp-block.marginTop10,
 .tt-gp-block .marginTop10 {
     margin-top: 0 !important; /* outranks the utility class */
 }
@@ -333,7 +382,9 @@
 }
 
 .tt-gp-block .oneline-dropdown select {
-    margin: 2px 0 2px auto;
+    width: min(145px, 48%); /* narrow panels keep it on the row */
+    min-width: 0;
+    margin: 0 0 0 auto;
 }
 
 /* The current choice of a drawer stands on the row of its title. */

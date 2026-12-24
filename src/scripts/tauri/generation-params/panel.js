@@ -19,6 +19,7 @@ const HIDDEN_CLASS = 'tt-gp-hidden';
 const UNUSED_CLASS = 'tt-gp-unused';
 const STYLE_ID = 'tauritavern-generation-params-style';
 const SHOWN_KEY = 'tt:generationParams:shown';
+const COLLAPSED_KEY = 'tt:generationParams:collapsed';
 /** Earlier versions kept a list of hidden `local` blocks. */
 const HIDDEN_BLOCKS_KEY = 'tt:generationParams:hiddenBlocks';
 
@@ -162,8 +163,12 @@ function isActive({ param }) {
     }
 }
 
+/** An empty bias list sends nothing, so it is not in use although nothing omits it. @param {Entry} entry */
+const isInUse = entry => isActive(entry)
+    && (entry.param.key !== 'logit_bias' || oai_settings.bias_presets[oai_settings.bias_preset_selected]?.length > 0);
+
 /** Without a choice of the user, what is in use is shown. @param {Entry} entry */
-const isShown = entry => shownChoices.get(entry.param.key) ?? isActive(entry);
+const isShown = entry => shownChoices.get(entry.param.key) ?? isInUse(entry);
 
 /**
  * Request params flip the omission list; toggles drive the upstream checkbox
@@ -302,7 +307,10 @@ export function installGenerationParamsPanel() {
     const bar = document.createElement('div');
     bar.className = 'tt-gp-bar';
     bar.innerHTML = `
-        <div id="tt-gp-title" class="tt-gp-title">${translate('Request Parameter Management')}</div>
+        <button type="button" class="tt-gp-title" aria-expanded="true">
+            <span id="tt-gp-title">${translate('Request Parameter Management')}</span>
+            <i class="fa-solid fa-circle-chevron-up inline-drawer-icon up" aria-hidden="true"></i>
+        </button>
         <div class="tt-gp-actions">
             <button type="button" class="menu_button tt-gp-show" aria-expanded="false">
                 <i class="fa-solid fa-eye" aria-hidden="true"></i><span>${translate('Choose what to show')}</span>
@@ -323,6 +331,7 @@ export function installGenerationParamsPanel() {
         </div>`;
     anchor.parentElement.insertBefore(bar, anchor);
     const q = (/** @type {string} */ selector) => /** @type {HTMLElement} */ (bar.querySelector(selector));
+    const titleButton = q('.tt-gp-title');
     const showButton = /** @type {HTMLButtonElement} */ (q('.tt-gp-show'));
     const modeButton = /** @type {HTMLButtonElement} */ (q('.tt-gp-mode'));
     const picker = q('.tt-gp-picker');
@@ -364,7 +373,7 @@ export function installGenerationParamsPanel() {
                 chip.dataset.ttKey = key;
                 chip.ariaPressed = String(shown);
                 // Hiding does not turn anything off; say so where it could be taken for that.
-                chip.textContent = labelOf(entry) + (!shown && kind !== 'local' && isActive(entry) ? ` · ${translate('in use')}` : '');
+                chip.textContent = labelOf(entry) + (!shown && kind !== 'local' && isInUse(entry) ? ` · ${translate('in use')}` : '');
                 chip.addEventListener('click', () => {
                     setShown(key, !shown);
                     sync();
@@ -649,6 +658,27 @@ export function installGenerationParamsPanel() {
         maximizeButton.focus();
     }
 
+    /** Folds everything below the title, up to the prompt list. @param {boolean} collapsed */
+    function setCollapsed(collapsed) {
+        const rest = [...document.querySelectorAll(PANEL_SCOPE)].flatMap(root => [...root.children])
+            .filter(element => bar.compareDocumentPosition(element) === Node.DOCUMENT_POSITION_FOLLOWING && !element.querySelector('#completion_prompt_manager'));
+        for (const element of [...bar.children, ...rest]) {
+            if (element !== titleButton) element.classList.toggle('tt-gp-collapsed', collapsed);
+        }
+        titleButton.setAttribute('aria-expanded', String(!collapsed));
+        const icon = /** @type {HTMLElement} */ (titleButton.querySelector('i'));
+        for (const name of ['fa-circle-chevron-up', 'up']) icon.classList.toggle(name, !collapsed);
+        for (const name of ['fa-circle-chevron-down', 'down']) icon.classList.toggle(name, collapsed);
+    }
+
+    titleButton.addEventListener('click', () => {
+        const collapsed = titleButton.ariaExpanded === 'true';
+        setPickerOpen(false);
+        setCollapsed(collapsed);
+        localStorage.setItem(COLLAPSED_KEY, String(collapsed));
+    });
+    setCollapsed(readStored(COLLAPSED_KEY) === true);
+
     modeButton.addEventListener('click', () => void setJsonMode(!jsonMode));
     maximizeButton.addEventListener('click', () => void editBody());
     jsonText.addEventListener('input', applySoon);
@@ -676,6 +706,7 @@ export function installGenerationParamsPanel() {
         }
     });
 
+    document.getElementById('stream_toggle')?.closest('.range-block')?.classList.add('tt-gp-block');
     for (const entry of entries) {
         entry.block.classList.add('tt-gp-block');
         // Stable hooks for CSS, tests and future first-party panels.
@@ -703,6 +734,10 @@ export function installGenerationParamsPanel() {
             const label = labelElementOf(entry);
             if (label) (label.closest('label') ?? label).before(use); else entry.block.prepend(use);
             useBoxes.set(entry, use);
+        }
+        if (FORM_ONLY_KEYS.has(entry.param.key)) {
+            // Nor does this one when its last entry goes.
+            entry.block.addEventListener('click', () => setShown(entry.param.key, true));
         }
         if (entry.param.kind === 'toggle') {
             entry.control.addEventListener('input', event => {

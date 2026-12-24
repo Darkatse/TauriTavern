@@ -19,6 +19,21 @@ function readShownText(node) {
 }
 
 /**
+ * A documentation link next to the label would be a second info icon; it closes the description.
+ * @param {HTMLElement} link
+ * @param {HTMLElement} lastDescription
+ */
+function moveDocsLink(link, lastDescription) {
+    const line = document.createElement('div');
+    line.className = 'toggle-description justifyLeft';
+    link.className = '';
+    link.textContent = translate('Docs');
+    line.append(link);
+    lastDescription.after(line);
+    return line;
+}
+
+/**
  * Fold the descriptions behind an info button next to the label: hovering shows the text, a click
  * opens it in place, which also works without a mouse.
  * @param {string} scope
@@ -38,6 +53,8 @@ export function installBlockHints(scope) {
     const hints = [...blocks].flatMap(([block, descriptions]) => {
         const label = block.querySelector('.range-block-title, label');
         if (!label) return [];
+        const link = /** @type {HTMLElement | null} */ (label.querySelector('a.fa-circle-question'));
+        const folded = link ? [...descriptions, moveDocsLink(link, descriptions[descriptions.length - 1])] : descriptions;
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'tt-gp-hint';
@@ -45,7 +62,7 @@ export function installBlockHints(scope) {
         button.innerHTML = '<i class="fa-solid fa-circle-info" aria-hidden="true"></i>';
         const setOpen = (/** @type {boolean} */ open) => {
             button.setAttribute('aria-expanded', String(open));
-            for (const description of descriptions) description.classList.toggle('tt-gp-hint-folded', !open);
+            for (const description of folded) description.classList.toggle('tt-gp-hint-folded', !open);
         };
         button.addEventListener('click', event => {
             // Inside a label the click would also reach its control.
@@ -56,12 +73,12 @@ export function installBlockHints(scope) {
         // Localization replaces the contents of a label whose key is not for an attribute (`[title]…`).
         const isReplaced = label.getAttribute('data-i18n')?.split(';').some(key => !key.startsWith('['));
         if (isReplaced) label.after(button); else label.append(button);
-        return [{ button, descriptions }];
+        return [{ button, descriptions, link }];
     });
 
     return () => {
-        for (const { button, descriptions } of hints) {
-            button.title = descriptions.map(readShownText).join(' ').replace(/\s+/g, ' ').trim();
+        for (const { button, descriptions, link } of hints) {
+            button.title = descriptions.map(readShownText).join(' ').replace(/\s+/g, ' ').trim() || (link?.textContent ?? '');
             button.hidden = !button.title;
         }
     };
