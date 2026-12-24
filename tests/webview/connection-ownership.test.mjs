@@ -94,3 +94,35 @@ test('custom headers stay with their endpoint', () => {
     enter(a);
     expect(headers()).toBe('Authorization: TEST-ONLY');
 });
+
+test('the limits of a model do not outlast it, and never reach the preset', async () => {
+    owned = true;
+    const useModel = model => {
+        $('#model_openai_select').append(new window.Option(model, model)).val(model).trigger('change');
+        return expect.poll(() => live.openai_model).toBe(model);
+    };
+    openai.loadOpenAISettings({
+        openai_setting_names: ['Other', 'Writer'],
+        openai_settings: [JSON.stringify({ temperature: 1 }), JSON.stringify({ temperature: 0.3, openai_max_context: 100000 })],
+    }, { ...live, chat_completion_source: 'openai', openai_model: 'gpt-4o', openai_max_context: 120000, preset_settings_openai: 'Other' });
+    await useModel('gpt-4');
+    expect(live.openai_max_context).toBe(8191);
+    await useModel('gpt-4o');
+    expect(live.openai_max_context).toBe(120000);
+
+    // A preset loaded under a small model is held to it, and saved with its own value.
+    await useModel('gpt-4');
+    await selectWriter();
+    expect(live.openai_max_context).toBe(8191);
+    $('#update_oai_preset').trigger('click');
+    await expect.poll(() => saved.Writer?.openai_max_context).toBe(100000);
+    await openai.getPresetApplicationPromise();
+    await useModel('gpt-4o');
+    expect(live.openai_max_context).toBe(100000);
+
+    // What the user sets under the limit stays.
+    await useModel('gpt-4');
+    $('#openai_max_context').val(4096).trigger('input');
+    await useModel('gpt-4o');
+    expect(live.openai_max_context).toBe(4096);
+});

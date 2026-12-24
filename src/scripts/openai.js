@@ -6752,7 +6752,7 @@ function keepStoredConnection(name, presetBody) {
  * @returns {Promise<void>}
  */
 async function saveOpenAIPreset(name, settings, triggerUi = true) {
-    const presetBody = getChatCompletionPreset(settings);
+    const presetBody = getChatCompletionPreset(settings === oai_settings ? getSettingsToStore() : settings);
     keepStoredConnection(name, presetBody);
     renamedPreset = null;
     const savePresetSettings = await fetch('/api/presets/save', {
@@ -7230,6 +7230,7 @@ function onSettingsPresetChange() {
             $('.model_custom_select').empty();
         }
 
+        modelLimits.clear();
         for (const [key, [selector, setting, isCheckbox, isConnection]] of Object.entries(settingsToUpdate)) {
             if (isConnection && !presetsCarryConnection(key)) {
                 continue;
@@ -7260,6 +7261,8 @@ function onSettingsPresetChange() {
             syncChatCompletionSourceSelector();
             applyCustomModelOptionsToAllSources();
             $('#chat_completion_source').trigger('change');
+        } else {
+            limitPresetToModel();
         }
         if (oai_settings.bind_preset_to_connection) {
             $('#openrouter_quantizations_chat').trigger('change');
@@ -7682,6 +7685,59 @@ function getWorkersAiMaxContext(model, isUnlocked) {
     return contextLength || max_8k;
 }
 
+/** The settings a model's limits can replace, with their sliders. */
+const MODEL_LIMITED_SETTINGS = Object.freeze({
+    openai_max_context: '#openai_max_context',
+    temp_openai: '#temp_openai',
+    pres_pen_openai: '#pres_pen_openai',
+    freq_pen_openai: '#freq_pen_openai',
+});
+
+/** @type {Map<string, { wanted: number, applied: number }>} What the user or the preset set, while a limit stands in for it. */
+const modelLimits = new Map();
+
+/**
+ * The value the user or the preset set. A limit that stands in for it belongs to the model in use.
+ * @param {string} key
+ * @returns {number}
+ */
+function getWantedValue(key) {
+    const limit = modelLimits.get(key);
+    // Changed since then: the new value counts.
+    return limit && limit.applied === oai_settings[key] ? limit.wanted : oai_settings[key];
+}
+
+/**
+ * Remembers what the limits of the model in use replaced.
+ * @param {string} key
+ * @param {number} wanted
+ */
+function rememberModelLimit(key, wanted) {
+    if (oai_settings[key] === wanted) {
+        modelLimits.delete(key);
+    } else {
+        modelLimits.set(key, { wanted, applied: oai_settings[key] });
+    }
+}
+
+/** The settings as the user and the preset set them: a limit of the model in use is not stored. */
+export function getSettingsToStore() {
+    return { ...oai_settings, ...Object.fromEntries([...modelLimits.keys()].map(key => [key, getWantedValue(key)])) };
+}
+
+/** Holds the values of a preset to the limits of the model in use, which the preset leaves alone. */
+function limitPresetToModel() {
+    for (const [key, selector] of Object.entries(MODEL_LIMITED_SETTINGS)) {
+        const slider = $(selector);
+        const wanted = oai_settings[key];
+        const applied = Math.max(Number(slider.attr('min')), Math.min(Number(slider.attr('max')), wanted));
+        if (!Number.isFinite(applied) || applied === wanted) continue;
+        slider.val(applied).trigger('input', { source: 'preset' });
+        oai_settings[key] = applied;
+        rememberModelLimit(key, wanted);
+    }
+}
+
 async function onModelChange() {
     biasCache = undefined;
     let value = String($(this).val() || '');
@@ -7924,6 +7980,12 @@ async function onModelChange() {
         }
         console.log('Workers AI model changed to', value);
         oai_settings.workers_ai_model = value;
+    }
+
+    // Each model's limits start from what the user set, not from what the previous model left of it.
+    const wantedValues = Object.keys(MODEL_LIMITED_SETTINGS).map(key => /** @type {const} */ ([key, getWantedValue(key)]));
+    for (const [key, wanted] of wantedValues) {
+        oai_settings[key] = wanted;
     }
 
     if ([chat_completion_sources.MAKERSUITE, chat_completion_sources.VERTEXAI].includes(oai_settings.chat_completion_source)) {
@@ -8258,6 +8320,10 @@ async function onModelChange() {
         $('#openai_max_context').val(oai_settings.openai_max_context).trigger('input');
         oai_settings.temp_openai = Math.min(claude_max_temp, oai_settings.temp_openai);
         $('#temp_openai').attr('max', claude_max_temp).val(oai_settings.temp_openai).trigger('input');
+    }
+
+    for (const [key, wanted] of wantedValues) {
+        rememberModelLimit(key, wanted);
     }
 
     saveSettingsDebounced();
