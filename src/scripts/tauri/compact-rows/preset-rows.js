@@ -56,7 +56,7 @@ function installPresetRow(select) {
     const exportPreset = button('export');
     const deletePreset = button('delete');
     const bind = isOpenAI ? /** @type {HTMLInputElement} */ (requireElement(block, '#bind_preset_to_connection')) : null;
-    const docs = title.querySelector('a.notes-link');
+    const docs = title.querySelector('a.notes-link') ?? document.querySelector('#left-nav-panel > a.topRightInset');
 
     /** @returns {import('./row-menu.js').RowMenuItem[]} */
     const items = () => [
@@ -115,5 +115,9 @@ function installPresetRow(select) {
 export function installCompactPresetRows() {
     for (const select of document.querySelectorAll('#respective-presets-block select[data-preset-manager-for]')) {
         installPresetRow(/** @type {HTMLSelectElement} */ (select));
+    }
+    // Both float over the corner the folded titles left free, where the first row is now. The menus offer the link.
+    for (const element of document.querySelectorAll('#clickSlidersTips, #left-nav-panel > a.topRightInset')) {
+        element.classList.add(FOLDED_CLASS);
     }
 }
