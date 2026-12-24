@@ -681,8 +681,10 @@ async function createConnectionProfile(forceName = null) {
  */
 async function createNamedModelTarget() {
     const url = await executeManagedCommand('api-url', '', { quiet: 'true' });
-    const host = isValidUrl(url) ? new URL(url).hostname.replace(/^(api|www)\./, '') : await requireManagedCommand('api');
-    const suggestedName = getUniqueName(host, n => extension_settings.connectionManager.modelTargets.some(x => x.name === n));
+    // Without an address of its own, a source goes by the name its menu shows.
+    const menu = /** @type {HTMLSelectElement} */ (document.getElementById({ openai: 'chat_completion_source', textgenerationwebui: 'textgen_type' }[main_api] ?? 'main_api'));
+    const baseName = isValidUrl(url) ? new URL(url).hostname.replace(/^(api|www)\./, '') : menu.selectedOptions[0].text;
+    const suggestedName = getUniqueName(baseName, n => extension_settings.connectionManager.modelTargets.some(x => x.name === n));
     const name = normalizeItemName(await Popup.show.input(t`New model connection`, t`Enter a name:`, suggestedName, { okButton: t`Save` }));
     return name ? createModelTarget(name) : null;
 }
