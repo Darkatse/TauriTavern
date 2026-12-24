@@ -163,6 +163,11 @@ test('undoing an edit while it is being saved is stored too', async () => {
     type(1, 'b');
     await expect.poll(() => stored).toEqual([['a', 'b']]);
     part(1, '.tt-channel-remove')[0].click();
-    finish();
     await expect.poll(() => stored).toEqual([['a', 'b'], ['a']]);
+
+    // Nor does an edit get lost when another channel is shown before that save ends.
+    type(1, 'c');
+    list.load(['x']);
+    await expect.poll(() => stored.at(-1)).toEqual(['a', 'c']);
+    finish();
 });
