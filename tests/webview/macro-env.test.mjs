@@ -56,6 +56,10 @@ test('legacy card fields retain their eager variable evaluation order', () => {
     context.character.alternateGreetings = ['{{incvar::greetings}}'];
     expect(macros.evaluateWithContext('{{scenario}}', context)).toBe('from-persona');
     expect(context.variables.local.greetings).toBe(2);
+
+    // World Info evaluates every keyword; text without a macro must leave the card alone.
+    expect(macros.evaluateWithContext('keyword', context)).toBe('keyword');
+    expect(context.variables.local.greetings).toBe(2);
 });
 
 test('legacy phases keep their ordering and pass the explicit environment after nonce', () => {

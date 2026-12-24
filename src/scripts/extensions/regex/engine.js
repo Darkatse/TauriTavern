@@ -1,6 +1,7 @@
 import { characters, saveSettingsDebounced, substituteParams, substituteParamsExtended, this_chid } from '../../../script.js';
 import { extension_settings, writeExtensionField } from '../../extensions.js';
 import { t } from '../../i18n.js';
+import { hasMacroSyntax } from '../../macros/syntax.js';
 import { callGenericPopup, POPUP_RESULT, POPUP_TYPE } from '../../popup.js';
 import { getPresetManager } from '../../preset-manager.js';
 import { regexFromString } from '../../utils.js';
@@ -41,7 +42,6 @@ export const SCRIPT_TYPE_UNKNOWN = -1;
  * @type {Readonly<GetRegexScriptsOptions>}
  */
 const DEFAULT_GET_REGEX_SCRIPTS_OPTIONS = Object.freeze({ allowedOnly: false });
-const SUBSTITUTE_PARAM_TOKEN_REGEX = /{{|<(?:USER|BOT|CHAR|CHARIFNOTGROUP|GROUP)>/i;
 const REPLACEMENT_CAPTURE_REF_REGEX = /\$(?:\d+|<[^>]+>)/;
 const pausedRegexScriptKeys = new Set();
 const allowedSlowRegexScriptKeys = new Set();
@@ -414,10 +414,6 @@ function getApplicableRegexScripts(allowedScripts, placement, { isMarkdown, isPr
     return allowedScripts.filter(script => isRegexScriptActiveForParams(script, { placement, isMarkdown, isPrompt, isEdit, depth }));
 }
 
-function hasSubstituteParamToken(value) {
-    return SUBSTITUTE_PARAM_TOKEN_REGEX.test(String(value ?? ''));
-}
-
 /**
  * Describes a script for the worker, or returns null when it needs the main thread's macro substitution.
  */
@@ -429,7 +425,7 @@ function toPortableRegexScript(regexScript) {
 
     const replacement = regexScript.replaceString.replace(/{{match}}/gi, '$0');
     const trimStrings = regexScript.trimStrings ?? [];
-    if ([replacement, ...trimStrings].some(hasSubstituteParamToken)) {
+    if ([replacement, ...trimStrings].some(hasMacroSyntax)) {
         return null;
     }
 
@@ -541,7 +537,7 @@ export async function getRegexedStringBatchAsync(items) {
             }
             return portableScripts.get(script);
         });
-        const inputHasMacros = hasSubstituteParamToken(rawString);
+        const inputHasMacros = hasMacroSyntax(rawString);
         if (portable.every(script => script && !(inputHasMacros && script.insertsCaptures))) {
             workerIndexes.push(index);
             workerTasks.push({ text: rawString, scripts: portable.filter(script => !pausedRegexScriptKeys.has(script.scriptKey)) });

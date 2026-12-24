@@ -5,6 +5,7 @@ import { getInstructMacros } from './instruct-mode.js';
 import { getVariableMacros } from './variables/scopes.js';
 import { inject_ids } from './constants.js';
 import { initRegisterMacros, macros as macroSystem } from './macros/macro-system.js';
+import { hasMacroSyntax } from './macros/syntax.js';
 import { findLastMessageId, getLastSwipeId as getChatLastSwipeId, getCurrentSwipeId as getChatCurrentSwipeId } from './macros/chat-state.js';
 import { power_user } from './power-user.js';
 import { MacroEnvBuilder } from './macros/engine/MacroEnvBuilder.js';
@@ -584,6 +585,9 @@ function getOutletPrompt(key, macroEnv) {
  * @returns {string}
  */
 export function evaluateLegacyWithEnv(content, macroEnv) {
+    // Reading the fields below expands the whole card and runs the macros in it.
+    if (!hasMacroSyntax(content)) return content;
+
     const env = {};
     if (macroEnv.functions.original) env.original = macroEnv.functions.original;
     // Legacy card extraction is eager and ordered: fields may write variables used by later fields.
