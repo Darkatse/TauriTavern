@@ -50,8 +50,16 @@ export function recordRequestHints(item) {
  * @returns {boolean}
  */
 export function ownsUnrecordedHints(item) {
+    return !hasRequestHints(item) && isEndpointInUse(item);
+}
+
+/**
+ * Whether the API panel shows the Custom endpoint of an item.
+ * @param {{api?: string, 'api-url'?: string, 'custom-api-format'?: string}} item
+ * @returns {boolean}
+ */
+export function isEndpointInUse(item) {
     return isCustomEndpoint(item)
-        && !hasRequestHints(item)
         && oai_settings.chat_completion_source === 'custom'
         && oai_settings.custom_url === item['api-url']
         && (!item['custom-api-format'] || oai_settings.custom_api_format === item['custom-api-format']);

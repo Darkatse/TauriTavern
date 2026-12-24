@@ -37,7 +37,11 @@ export const PAYLOAD_KEYS = Object.freeze({
     verbosity: 'verbosity',
     openrouter_middleout: 'middleout',
     assistant_prefill: 'assistant_prefill',
+    bias_preset_selected: 'logit_bias',
 });
+
+/** Request keys whose control names a preset instead of holding the value; JSON leaves them to the form. */
+export const FORM_ONLY_KEYS = new Set(['logit_bias']);
 
 /** @type {ReadonlySet<string>} */
 export const REQUEST_PARAM_KEYS = new Set(Object.values(PAYLOAD_KEYS));

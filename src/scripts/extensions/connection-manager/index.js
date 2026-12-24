@@ -23,7 +23,7 @@ import { ConnectionManagerRequestService } from '../shared.js';
 import { createRowMenu, FOLDED_CLASS } from '../../tauri/compact-rows/row-menu.js';
 import { installChannelModels } from './channel-models.js';
 import { installModelRow, renderChannelOptions } from './model-row.js';
-import { applyRequestHints, getCustomEndpoint, ownsUnrecordedHints, recordRequestHints } from './request-hints.js';
+import { applyRequestHints, getCustomEndpoint, isEndpointInUse, ownsUnrecordedHints, recordRequestHints } from './request-hints.js';
 import { modelTargetModels, modelTargetSource, modelTargetSupportsReverseProxy } from '../../tauritavern/agent/model-target-llm-connection.js';
 import { connectModelList, notifyModelsChanged, resolveModel, selectModel, subscribeModels } from '../../tauritavern/model-list.js';
 import { formatReasoning } from '/scripts/reasoning.js';
@@ -1420,6 +1420,13 @@ export async function init() {
     await refreshSelection();
     // The menus put the current API type first.
     eventSource.on(event_types.MAIN_API_CHANGED, notifyModelsChanged);
+    // Edited Additional Parameters belong to the channel whose endpoint they were entered for.
+    eventSource.on(event_types.ADDITIONAL_PARAMETERS_EDITED, () => {
+        const selected = getSelectedItem();
+        if (selected?.kind === CONNECTION_ITEM_KIND.MODEL_TARGET && isEndpointInUse(selected.item)) {
+            recordRequestHints(selected.item);
+        }
+    });
 
     channelModels = installChannelModels({
         useModel: model => requireManagedCommand('model', model, { quiet: 'true' }),

@@ -961,6 +961,17 @@ export function getAdditionalParametersForSource(
     return entry;
 }
 
+/**
+ * Stores what the user edited in the Additional Parameters of the current source.
+ * @param {{ include_body?: string, exclude_body?: string, include_headers?: string }} fields
+ * @returns {Promise<void>}
+ */
+export async function editAdditionalParameters(fields) {
+    Object.assign(getAdditionalParametersForSource(oai_settings), fields);
+    await eventSource.emit(event_types.ADDITIONAL_PARAMETERS_EDITED);
+    saveSettingsDebounced();
+}
+
 function getLegacyAdditionalParameters(settings) {
     return {
         include_body: typeof settings.custom_include_body === 'string' ? settings.custom_include_body : '',
@@ -8645,18 +8656,15 @@ async function onCustomizeParametersClick() {
     const parameters = getAdditionalParametersForSource(oai_settings);
 
     template.find('#custom_include_body').val(parameters.include_body).on('input', function () {
-        parameters.include_body = String($(this).val());
-        saveSettingsDebounced();
+        void editAdditionalParameters({ include_body: String($(this).val()) });
     });
 
     template.find('#custom_exclude_body').val(parameters.exclude_body).on('input', function () {
-        parameters.exclude_body = String($(this).val());
-        saveSettingsDebounced();
+        void editAdditionalParameters({ exclude_body: String($(this).val()) });
     });
 
     template.find('#custom_include_headers').val(parameters.include_headers).on('input', function () {
-        parameters.include_headers = String($(this).val());
-        saveSettingsDebounced();
+        void editAdditionalParameters({ include_headers: String($(this).val()) });
     });
 
     await callGenericPopup(template, POPUP_TYPE.TEXT, '', { wide: true, large: true });

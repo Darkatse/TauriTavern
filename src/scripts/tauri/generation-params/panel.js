@@ -1,11 +1,13 @@
 // @ts-check
 
+import { yaml } from '../../../lib.js';
 import { saveSettingsDebounced } from '../../../script.js';
 import { eventSource, event_types } from '../../events.js';
 import { translate } from '../../i18n.js';
 import { getControlLabel } from '../../dom-handlers.js';
-import { oai_settings, settingsToUpdate } from '../../openai.js';
-import { DRAWERS, EXCLUDED_PRESET_KEYS, PANEL_SCOPE, PAYLOAD_KEYS, SOURCE_SPECIFIC_MAX_SOURCES } from './catalog.js';
+import { editAdditionalParameters, getAdditionalParametersForSource, oai_settings, settingsToUpdate } from '../../openai.js';
+import { mountCodeMirrorEditor } from '../codemirror-editor.js';
+import { DRAWERS, EXCLUDED_PRESET_KEYS, FORM_ONLY_KEYS, PANEL_SCOPE, PAYLOAD_KEYS, SOURCE_SPECIFIC_MAX_SOURCES } from './catalog.js';
 import { parseParams, serializeParams } from './json-view.js';
 import { getOmittedParams, setParamOmitted } from './omission.js';
 
@@ -96,6 +98,21 @@ function scopeOf(block) {
     if (block.getAttribute('data-source-mode') === 'except') return 'common';
     const sources = block.getAttribute('data-source')?.split(',').filter(Boolean) ?? [];
     return sources.length > 0 && sources.length <= SOURCE_SPECIFIC_MAX_SOURCES ? 'source' : 'common';
+}
+
+/** @param {string} text */
+function isJson(text) {
+    try {
+        JSON.parse(text);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/** @param {string} text */
+function formatJson(text) {
+    return isJson(text) ? JSON.stringify(JSON.parse(text), null, 2) : text;
 }
 
 /** Display name of the active source, from upstream's own dropdown (already localized). */
@@ -192,6 +209,29 @@ function fieldTypeOf({ control }) {
     return { type: 'boolean' };
 }
 
+/**
+ * Custom parameters are the "Include Body Parameters" of the source's Additional Parameters. The
+ * backend writes them into the finished request, so they win over the form.
+ * @returns {Record<string, unknown> | null} Null when the text there is not a list of parameters
+ */
+function readCustomParams() {
+    const text = getAdditionalParametersForSource(oai_settings, undefined, { create: false }).include_body;
+    if (!text.trim()) return {};
+    try {
+        const parsed = yaml.parse(text);
+        // The backend merges a YAML list of objects as well.
+        const merged = Array.isArray(parsed) ? Object.assign({}, ...parsed) : parsed;
+        return typeof merged === 'object' && merged !== null ? merged : null;
+    } catch {
+        return null;
+    }
+}
+
+/** @param {Record<string, unknown>} params */
+function writeCustomParams(params) {
+    return editAdditionalParameters({ include_body: Object.keys(params).length ? JSON.stringify(params, null, 2) : '' });
+}
+
 export function installGenerationParamsPanel() {
     const entries = resolveEntries();
     const anchor = entries[0]?.block;
@@ -203,42 +243,49 @@ export function installGenerationParamsPanel() {
     const bar = document.createElement('div');
     bar.className = 'tt-gp-bar';
     bar.innerHTML = `
-        <div class="tt-gp-title"><span id="tt-gp-json-text_label">${translate('Request Parameter Management')}</span></div>
+        <div id="tt-gp-title" class="tt-gp-title">${translate('Request Parameter Management')}</div>
         <div class="tt-gp-actions">
             <button type="button" class="menu_button tt-gp-add" aria-expanded="false">
                 <i class="fa-solid fa-plus" aria-hidden="true"></i><span>${translate('Add parameter')}</span>
             </button>
-            <button type="button" class="menu_button tt-gp-mode" title="${translate('Edit as JSON')}" aria-pressed="false">
+            <button type="button" class="menu_button tt-gp-maximize editor_maximize" data-for="tt-gp-json-text" hidden>
+                <i class="fa-solid fa-maximize" aria-hidden="true"></i><span>${translate('Enlarge editor')}</span>
+            </button>
+            <button type="button" class="menu_button tt-gp-mode" title="${translate('Edit as JSON')}" aria-label="${translate('Edit as JSON')}" aria-expanded="false" aria-controls="tt-gp-json">
                 <i class="fa-solid fa-code" aria-hidden="true"></i>
             </button>
         </div>
         <div class="tt-gp-picker" hidden></div>
-        <div class="tt-gp-json" hidden>
-            <small id="tt-gp-json-hint" class="tt-gp-json-hint">${translate('Keys listed here are sent with these values; keys omitted are removed from the request. Only known parameters are accepted.')}</small>
-            <textarea id="tt-gp-json-text" aria-labelledby="tt-gp-json-text_label" aria-describedby="tt-gp-json-hint" class="text_pole tt-gp-json-text" rows="12" spellcheck="false"></textarea>
-            <small id="tt-gp-json-error" class="tt-gp-json-error" role="status" hidden></small>
-            <div class="tt-gp-json-actions">
-                <button type="button" class="menu_button tt-gp-json-apply">${translate('Apply')}</button>
-                <button type="button" class="menu_button tt-gp-json-reset">${translate('Reset')}</button>
-            </div>
+        <div class="tt-gp-custom" role="group" aria-label="${translate('Custom parameters')}" hidden></div>
+        <div id="tt-gp-json" class="tt-gp-json" hidden>
+            <small id="tt-gp-json-hint" class="tt-gp-json-hint">${translate('Every parameter listed here is sent; a removed one is not. Names the form does not know are sent as they are and take precedence. They belong to the channel, the others to the preset.')}</small>
+            <textarea id="tt-gp-json-text" class="text_pole tt-gp-json-text" aria-labelledby="tt-gp-title" aria-describedby="tt-gp-json-hint tt-gp-json-status" rows="12" spellcheck="false"></textarea>
+            <small id="tt-gp-json-status" class="tt-gp-json-status" role="status"></small>
         </div>`;
     anchor.parentElement.insertBefore(bar, anchor);
     const q = (/** @type {string} */ selector) => /** @type {HTMLElement} */ (bar.querySelector(selector));
     const addButton = /** @type {HTMLButtonElement} */ (q('.tt-gp-add'));
     const modeButton = /** @type {HTMLButtonElement} */ (q('.tt-gp-mode'));
     const picker = q('.tt-gp-picker');
+    const customList = q('.tt-gp-custom');
+    const maximizeButton = q('.tt-gp-maximize');
     const json = q('.tt-gp-json');
     const jsonText = /** @type {HTMLTextAreaElement} */ (q('.tt-gp-json-text'));
-    const jsonError = q('.tt-gp-json-error');
-    const jsonHint = q('.tt-gp-json-hint');
-    const defaultJsonHint = jsonHint.textContent;
+    const jsonStatus = q('.tt-gp-json-status');
     picker.id = 'tt-gp-picker';
     addButton.setAttribute('aria-controls', picker.id);
 
     // Local blocks are display preferences, not request configuration; JSON covers the rest.
-    const jsonEntries = entries.filter(entry => entry.param.kind !== 'local');
+    const jsonEntries = entries.filter(entry => entry.param.kind !== 'local' && !FORM_ONLY_KEYS.has(entry.param.key));
+
     let jsonMode = false;
-    let jsonSnapshot = '';
+    /** What the text was rendered from or last stored as. */
+    let storedText = '';
+    /** @type {Awaited<ReturnType<typeof mountCodeMirrorEditor>>} */
+    let editor = null;
+    /** @type {ReturnType<typeof setTimeout> | undefined} */
+    let applyTimer;
+    let applying = false;
 
     const addable = () => entries.filter(entry => isSupported(entry) && !isActive(entry));
 
@@ -280,79 +327,165 @@ export function installGenerationParamsPanel() {
             group.append(heading, ...chips);
             return [group];
         }));
+        const custom = document.createElement('button');
+        custom.type = 'button';
+        custom.className = 'tt-gp-chip';
+        custom.textContent = translate('Custom parameter…');
+        custom.addEventListener('click', () => {
+            setPickerOpen(false);
+            void setJsonMode(true);
+        });
+        picker.append(custom);
+    }
+
+    /** One row per custom parameter; a form row that one of them overrides is dimmed. */
+    function renderCustom() {
+        const params = readCustomParams();
+        const rows = Object.entries(params ?? {}).map(([key, value]) => {
+            const row = document.createElement('div');
+            row.className = 'tt-gp-custom-row';
+            const edit = document.createElement('button');
+            edit.type = 'button';
+            edit.className = 'tt-gp-custom-edit';
+            edit.title = translate('Edit as JSON');
+            const name = document.createElement('span');
+            name.textContent = key;
+            const preview = document.createElement('code');
+            // Cut before layout: a browser lays out the whole line however little of it shows.
+            preview.textContent = String(JSON.stringify(value)).slice(0, 80);
+            edit.append(name, preview);
+            edit.addEventListener('click', () => void setJsonMode(true));
+            const remove = document.createElement('button');
+            remove.type = 'button';
+            remove.className = 'tt-gp-remove';
+            remove.title = remove.ariaLabel = `${translate('Remove from request')}: ${key}`;
+            remove.innerHTML = '<i class="fa-solid fa-xmark" aria-hidden="true"></i>';
+            remove.addEventListener('click', () => {
+                const { [key]: _removed, ...rest } = params;
+                void writeCustomParams(rest);
+                addButton.focus();
+            });
+            row.append(edit, remove);
+            return row;
+        });
+        if (params === null) {
+            const note = document.createElement('small');
+            note.textContent = translate('The Additional Parameters in the API panel cannot be read as a list of parameters. Correct them there first.');
+            rows.push(/** @type {any} */ (note));
+        }
+        customList.replaceChildren(...rows);
+        customList.hidden = jsonMode || rows.length === 0;
+        for (const { param, block } of entries) {
+            block.classList.toggle('tt-gp-overridden', param.kind === 'request' && Object.hasOwn(params ?? {}, param.key));
+        }
     }
 
     function sync() {
         for (const entry of entries) {
             const { style } = entry.block;
             if (style.display && style.display !== 'none') style.display = ''; // jQuery show() artefact
-            entry.block.classList.toggle(INACTIVE_CLASS, !isActive(entry) || (jsonMode && entry.param.kind !== 'local'));
+            entry.block.classList.toggle(INACTIVE_CLASS, !isActive(entry) || (jsonMode && jsonEntries.includes(entry)));
         }
-        const empty = addable().length === 0;
-        addButton.disabled = empty;
-        if (empty) setPickerOpen(false);
-        else if (!picker.hidden) renderPicker();
+        if (!picker.hidden) renderPicker();
+        renderCustom();
+    }
+
+    /** @param {string} message @param {boolean} [isError] */
+    function showJsonStatus(message, isError = false) {
+        jsonStatus.textContent = message;
+        jsonStatus.classList.toggle('tt-gp-json-error', isError);
+        jsonText.setAttribute('aria-invalid', String(isError));
     }
 
     function renderJson() {
-        jsonText.value = serializeParams(jsonEntries
-            .filter(isSupported)
-            .map(entry => ({ key: entry.param.key, active: isActive(entry), value: readValue(entry) })));
-        jsonSnapshot = jsonText.value;
-        jsonHint.textContent = defaultJsonHint;
-        showJsonError([]);
+        jsonText.value = serializeParams(jsonEntries.filter(isSupported)
+            .map(entry => ({ key: entry.param.key, active: isActive(entry), value: readValue(entry) })), readCustomParams() ?? {});
+        storedText = jsonText.value;
+        editor?.reset();
+        showJsonStatus('');
     }
 
-    /** @param {import('./json-view.js').ParseError[]} errors */
-    function showJsonError(errors) {
-        jsonError.hidden = errors.length === 0;
-        jsonText.setAttribute('aria-invalid', String(errors.length > 0));
-        jsonText.setAttribute('aria-describedby', errors.length ? 'tt-gp-json-hint tt-gp-json-error' : 'tt-gp-json-hint');
-        jsonError.textContent = errors.map(error => {
-            switch (error.kind) {
-                case 'syntax': return `${translate('Invalid JSON format')}: ${error.detail}`;
-                case 'unknown': return `${translate('Unknown or unsupported parameter for the current API format')}: ${error.key}`;
-                case 'invalid': return `${translate('Invalid value')}: ${error.key}`;
+    /**
+     * Stores an edited text. One that cannot be stored stays as it is, with the reason below it.
+     * @returns {Promise<boolean>} Whether nothing is left to store
+     */
+    async function applyJson() {
+        clearTimeout(applyTimer);
+        editor?.flush();
+        const text = jsonText.value;
+        if (text === storedText) return true;
+        const supported = jsonEntries.filter(isSupported);
+        const current = readCustomParams() ?? {};
+        const { values, custom, errors } = parseParams(text, new Map(supported.map(entry => [entry.param.key, fieldTypeOf(entry)])), current);
+        if (errors.length) {
+            showJsonStatus(errors.map(error => error.kind === 'syntax'
+                ? `${translate('Invalid JSON format')}: ${error.detail}`
+                : `${translate('Invalid value')}: ${error.key}`).join('\n'), true);
+            return false;
+        }
+        storedText = text;
+        applying = true;
+        try {
+            for (const entry of supported) {
+                const { key, kind } = entry.param;
+                // A form value under a custom one of the same name stays as it is.
+                if (Object.hasOwn(custom, key)) continue;
+                const value = values.get(key);
+                const active = kind === 'toggle' ? value === true : value !== undefined;
+                setActive(entry, active);
+                if (active && kind === 'request') writeValue(entry, value);
             }
-        }).join('\n');
-    }
-
-    /** @returns {boolean} whether the text was applied */
-    function applyJson() {
-        const supportedEntries = jsonEntries.filter(isSupported);
-        const schema = new Map(supportedEntries.map(entry => [entry.param.key, fieldTypeOf(entry)]));
-        const { values, errors } = parseParams(jsonText.value, schema);
-        showJsonError(errors);
-        if (errors.length) return false;
-        for (const entry of supportedEntries) {
-            const value = values.get(entry.param.key);
-            const active = entry.param.kind === 'toggle' ? value === true : value !== undefined;
-            setActive(entry, active);
-            if (active && entry.param.kind === 'request') writeValue(entry, value);
+            if (JSON.stringify(custom) !== JSON.stringify(current)) await writeCustomParams(custom);
+        } finally {
+            applying = false;
         }
         sync();
-        renderJson();
+        showJsonStatus(translate('Parameters saved.'));
         return true;
     }
 
     /** @param {boolean} on */
-    function setJsonMode(on) {
-        if (!on && !applyJson()) return; // stay in JSON mode until the text is valid
+    async function setJsonMode(on) {
+        if (on === jsonMode) return;
+        if (on && readCustomParams() === null) {
+            toastr.warning(translate('The Additional Parameters in the API panel cannot be read as a list of parameters. Correct them there first.'));
+            return;
+        }
+        if (!on && !await applyJson()) return; // Stays open until the text can be stored.
         jsonMode = on;
         json.hidden = !on;
-        modeButton.setAttribute('aria-pressed', String(on));
-        modeButton.title = translate(on ? 'Back to form' : 'Edit as JSON');
+        maximizeButton.hidden = !on;
         addButton.hidden = on;
-        if (on) { setPickerOpen(false); renderJson(); }
+        modeButton.setAttribute('aria-expanded', String(on));
+        modeButton.title = modeButton.ariaLabel = translate(on ? 'Save and collapse' : 'Edit as JSON');
+        if (on) {
+            setPickerOpen(false);
+            renderJson();
+        }
         sync();
+        if (on) {
+            const mounted = await mountCodeMirrorEditor(jsonText, { onChange: applySoon, format: { label: translate('Format JSON'), run: formatJson } });
+            if (jsonMode) editor = mounted;
+            else mounted?.destroy(); // Collapsed while the editor loaded.
+        } else {
+            editor?.destroy();
+            editor = null;
+        }
     }
 
-    modeButton.addEventListener('click', () => setJsonMode(!jsonMode));
-    q('.tt-gp-json-apply').addEventListener('click', applyJson);
-    q('.tt-gp-json-reset').addEventListener('click', renderJson);
-    jsonText.addEventListener('keydown', event => {
-        if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') applyJson();
-    });
+    /** While typing, a text that cannot be stored yet is no mistake; leaving the editor reports it. */
+    function applySoon() {
+        clearTimeout(applyTimer);
+        showJsonStatus('');
+        applyTimer = setTimeout(() => {
+            editor?.flush();
+            if (isJson(jsonText.value)) void applyJson();
+        }, 600);
+    }
+
+    modeButton.addEventListener('click', () => void setJsonMode(!jsonMode));
+    jsonText.addEventListener('input', applySoon);
+    json.addEventListener('focusout', () => void applyJson());
 
     /** @param {boolean} open */
     function setPickerOpen(open) {
@@ -411,13 +544,16 @@ export function installGenerationParamsPanel() {
         event_types.SETTINGS_LOADED_AFTER,
         event_types.OAI_PRESET_CHANGED_AFTER,
         event_types.CHATCOMPLETION_SOURCE_CHANGED,
+        event_types.ADDITIONAL_PARAMETERS_EDITED,
+        // Applying a channel or profile brings its own custom parameters.
+        event_types.MODEL_TARGET_LOADED,
+        event_types.CONNECTION_PROFILE_LOADED,
     ]) {
         eventSource.on(eventName, () => {
+            if (applying) return;
             sync();
-            if (jsonMode) {
-                if (jsonText.value === jsonSnapshot) renderJson();
-                else jsonHint.textContent = translate('Settings changed. Your draft is kept. Apply to use it here, or Reset to reload.');
-            }
+            // A text that could not be stored stays for the user to correct.
+            if (jsonMode && jsonText.value === storedText) renderJson();
         });
     }
     sync();

@@ -214,7 +214,8 @@ src/
 - 移除请求参数表示本次生成不启用该参数，保留原值；移除开关表示关闭；隐藏本地区块不改变其内容或行为。旧预设缺少 Fast Mode 字段时明确关闭。
 - 请求参数的移除状态保存在预设 `extensions.tauritavern.omit_params`，本地区块显隐仅保存在设备上。旧预设保持原行为，移除范围限于可选参数，不能删除 `messages`、`model` 等结构字段。
 - Prompt 组装和生成判断使用本次生效设置，`createGenerationParameters()` 出口统一省略字段；用户显式配置的 Additional Parameters 仍拥有最终覆盖权。
-- JSON 视图只编辑当前格式可用的参数，非法输入整体不应用；它不是最终请求预览，后续仍遵循渠道与模型的转换规则；最终发出的请求在[请求查看器](CurrentState/RequestInspector.md)里看。
+- `</>` 在面板内展开完整参数对象，「放大编辑」复用编辑器的全屏模式。改动在停顿、离开编辑器或收起时保存；无法保存的文本留在原处并说明原因，此时不能收起。表单能容纳的值写回上游控件；其余的键和值都是自定义参数，写入当前来源的 Additional Parameters（`include_body`），由后端在最后覆盖请求。界面不判断它们是否有效，由服务商判断。已经是自定义参数的键保持自定义，表单里同名的行变淡。
+- 自定义参数属于端点：`editAdditionalParameters()` 触发 `ADDITIONAL_PARAMETERS_EDITED`，Connection Manager 随即记入当前渠道。其他参数属于预设。编辑框不是最终请求预览；最终发出的请求在[请求查看器](CurrentState/RequestInspector.md)里看。
 
 ## 6.5 CodeMirror 编辑器
 
