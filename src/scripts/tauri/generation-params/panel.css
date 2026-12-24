@@ -61,6 +61,42 @@
     resize: vertical;
 }
 
+/* The large editor of the complete body: everything but the text keeps its size. */
+.tt-gp-body {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    height: 100%;
+    text-align: left;
+}
+
+.tt-gp-body-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.tt-gp-body-head > * {
+    flex: none;
+    margin: 0;
+}
+
+.tt-gp-body-head > .tt-gp-body-endpoint {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    background: none;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    opacity: 0.6;
+}
+
+.tt-gp-body > .tt-gp-json-text {
+    flex: 1;
+    min-height: 0;
+    resize: none;
+}
+
 .tt-gp-mode[aria-expanded="true"] {
     color: var(--SmartThemeQuoteColor);
 }

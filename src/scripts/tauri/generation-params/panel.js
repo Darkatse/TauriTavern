@@ -6,10 +6,13 @@ import { eventSource, event_types } from '../../events.js';
 import { translate } from '../../i18n.js';
 import { getControlLabel } from '../../dom-handlers.js';
 import { editAdditionalParameters, getAdditionalParametersForSource, oai_settings, settingsToUpdate } from '../../openai.js';
+import { getActiveIosPolicyCapabilities } from '../../tauritavern/ios-policy.js';
 import { mountCodeMirrorEditor } from '../codemirror-editor.js';
+import { openBodyEditor } from './body-editor.js';
 import { DRAWERS, EXCLUDED_PRESET_KEYS, FORM_ONLY_KEYS, PANEL_SCOPE, PAYLOAD_KEYS, SOURCE_SPECIFIC_MAX_SOURCES } from './catalog.js';
 import { parseParams, serializeParams } from './json-view.js';
 import { getOmittedParams, setParamOmitted } from './omission.js';
+import { buildShownBody, diffBody, findFormFields } from './request-body.js';
 
 const INACTIVE_CLASS = 'tt-gp-inactive';
 const STYLE_ID = 'tauritavern-generation-params-style';
@@ -227,10 +230,50 @@ function readCustomParams() {
     }
 }
 
-/** @param {Record<string, unknown>} params */
-function writeCustomParams(params) {
-    return editAdditionalParameters({ include_body: Object.keys(params).length ? JSON.stringify(params, null, 2) : '' });
+/**
+ * Fields the user keeps out of the request: the "Exclude Body Parameters" next to them.
+ * @returns {string[] | null} Null when the text there is not a list
+ */
+function readExcludedParams() {
+    const text = getAdditionalParametersForSource(oai_settings, undefined, { create: false }).exclude_body;
+    if (!text.trim()) return [];
+    try {
+        const parsed = yaml.parse(text);
+        const keys = typeof parsed === 'string' ? [parsed] : Array.isArray(parsed) ? parsed : Object.keys(parsed ?? {});
+        return keys.every(key => typeof key === 'string') ? keys : null;
+    } catch {
+        return null;
+    }
 }
+
+/** @returns {import('./request-body.js').BodyChanges | null} Null when either text cannot be read */
+function readBodyChanges() {
+    const custom = readCustomParams();
+    const excluded = readExcludedParams();
+    return custom && excluded ? { custom, excluded } : null;
+}
+
+/**
+ * Texts whose content stays the same are left as the user wrote them.
+ * @param {import('./request-body.js').BodyChanges} changes
+ * @param {import('./request-body.js').BodyChanges} before
+ */
+async function writeBodyChanges({ custom, excluded }, before) {
+    /** @type {{ include_body?: string, exclude_body?: string }} */
+    const fields = {};
+    if (JSON.stringify(custom) !== JSON.stringify(before.custom)) {
+        fields.include_body = Object.keys(custom).length ? JSON.stringify(custom, null, 2) : '';
+    }
+    if (JSON.stringify(excluded) !== JSON.stringify(before.excluded)) {
+        fields.exclude_body = excluded.length ? JSON.stringify(excluded) : '';
+    }
+    if (Object.keys(fields).length) await editAdditionalParameters(fields);
+}
+
+/** iOS builds can forbid Additional Parameters; the backend then refuses the request. */
+const canChangeBody = () => getActiveIosPolicyCapabilities()?.llm?.endpoint_overrides !== false;
+
+const UNREADABLE = 'The Additional Parameters in the API panel cannot be read as a list of parameters. Correct them there first.';
 
 export function installGenerationParamsPanel() {
     const entries = resolveEntries();
@@ -248,8 +291,8 @@ export function installGenerationParamsPanel() {
             <button type="button" class="menu_button tt-gp-add" aria-expanded="false">
                 <i class="fa-solid fa-plus" aria-hidden="true"></i><span>${translate('Add parameter')}</span>
             </button>
-            <button type="button" class="menu_button tt-gp-maximize editor_maximize" data-for="tt-gp-json-text" hidden>
-                <i class="fa-solid fa-maximize" aria-hidden="true"></i><span>${translate('Enlarge editor')}</span>
+            <button type="button" class="menu_button tt-gp-maximize" aria-haspopup="dialog" hidden>
+                <i class="fa-solid fa-maximize" aria-hidden="true"></i><span>${translate('Edit complete request body')}</span>
             </button>
             <button type="button" class="menu_button tt-gp-mode" title="${translate('Edit as JSON')}" aria-label="${translate('Edit as JSON')}" aria-expanded="false" aria-controls="tt-gp-json">
                 <i class="fa-solid fa-code" aria-hidden="true"></i>
@@ -268,7 +311,7 @@ export function installGenerationParamsPanel() {
     const modeButton = /** @type {HTMLButtonElement} */ (q('.tt-gp-mode'));
     const picker = q('.tt-gp-picker');
     const customList = q('.tt-gp-custom');
-    const maximizeButton = q('.tt-gp-maximize');
+    const maximizeButton = /** @type {HTMLButtonElement} */ (q('.tt-gp-maximize'));
     const json = q('.tt-gp-json');
     const jsonText = /** @type {HTMLTextAreaElement} */ (q('.tt-gp-json-text'));
     const jsonStatus = q('.tt-gp-json-status');
@@ -327,6 +370,7 @@ export function installGenerationParamsPanel() {
             group.append(heading, ...chips);
             return [group];
         }));
+        if (!canChangeBody()) return;
         const custom = document.createElement('button');
         custom.type = 'button';
         custom.className = 'tt-gp-chip';
@@ -338,10 +382,15 @@ export function installGenerationParamsPanel() {
         picker.append(custom);
     }
 
-    /** One row per custom parameter; a form row that one of them overrides is dimmed. */
+    /** One row per field the user added, replaced or keeps out; form rows without effect are dimmed. */
     function renderCustom() {
-        const params = readCustomParams();
-        const rows = Object.entries(params ?? {}).map(([key, value]) => {
+        const changes = readBodyChanges();
+        const { custom, excluded } = changes ?? { custom: {}, excluded: [] };
+        /**
+         * @param {string} key @param {string} text @param {string} removeLabel
+         * @param {() => import('./request-body.js').BodyChanges} remove
+         */
+        const makeRow = (key, text, removeLabel, remove) => {
             const row = document.createElement('div');
             row.className = 'tt-gp-custom-row';
             const edit = document.createElement('button');
@@ -352,31 +401,39 @@ export function installGenerationParamsPanel() {
             name.textContent = key;
             const preview = document.createElement('code');
             // Cut before layout: a browser lays out the whole line however little of it shows.
-            preview.textContent = String(JSON.stringify(value)).slice(0, 80);
+            preview.textContent = text.slice(0, 80);
             edit.append(name, preview);
             edit.addEventListener('click', () => void setJsonMode(true));
-            const remove = document.createElement('button');
-            remove.type = 'button';
-            remove.className = 'tt-gp-remove';
-            remove.title = remove.ariaLabel = `${translate('Remove from request')}: ${key}`;
-            remove.innerHTML = '<i class="fa-solid fa-xmark" aria-hidden="true"></i>';
-            remove.addEventListener('click', () => {
-                const { [key]: _removed, ...rest } = params;
-                void writeCustomParams(rest);
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'tt-gp-remove';
+            button.title = button.ariaLabel = `${removeLabel}: ${key}`;
+            button.innerHTML = '<i class="fa-solid fa-xmark" aria-hidden="true"></i>';
+            button.addEventListener('click', () => {
+                void writeBodyChanges(remove(), { custom, excluded });
                 addButton.focus();
             });
-            row.append(edit, remove);
+            row.append(edit, button);
             return row;
-        });
-        if (params === null) {
+        };
+        const rows = [
+            ...Object.entries(custom).filter(([key]) => !excluded.includes(key)).map(([key, value]) => makeRow(
+                key, String(JSON.stringify(value)), translate('Remove from request'),
+                () => ({ custom: Object.fromEntries(Object.entries(custom).filter(([other]) => other !== key)), excluded }))),
+            ...excluded.map(key => makeRow(
+                key, translate('Not sent'), translate('Send again'),
+                () => ({ custom, excluded: excluded.filter(other => other !== key) }))),
+        ];
+        if (!changes) {
             const note = document.createElement('small');
-            note.textContent = translate('The Additional Parameters in the API panel cannot be read as a list of parameters. Correct them there first.');
-            rows.push(/** @type {any} */ (note));
+            note.textContent = translate(UNREADABLE);
+            customList.replaceChildren(note);
+        } else {
+            customList.replaceChildren(...rows);
         }
-        customList.replaceChildren(...rows);
-        customList.hidden = jsonMode || rows.length === 0;
+        customList.hidden = jsonMode || customList.childElementCount === 0;
         for (const { param, block } of entries) {
-            block.classList.toggle('tt-gp-overridden', param.kind === 'request' && Object.hasOwn(params ?? {}, param.key));
+            block.classList.toggle('tt-gp-overridden', param.kind === 'request' && (Object.hasOwn(custom, param.key) || excluded.includes(param.key)));
         }
     }
 
@@ -398,8 +455,12 @@ export function installGenerationParamsPanel() {
     }
 
     function renderJson() {
-        jsonText.value = serializeParams(jsonEntries.filter(isSupported)
-            .map(entry => ({ key: entry.param.key, active: isActive(entry), value: readValue(entry) })), readCustomParams() ?? {});
+        const { custom, excluded } = readBodyChanges() ?? { custom: {}, excluded: [] };
+        const isSent = (/** @type {string} */ key) => !excluded.includes(key);
+        jsonText.value = serializeParams(
+            jsonEntries.filter(isSupported).map(entry => ({ key: entry.param.key, active: isActive(entry) && isSent(entry.param.key), value: readValue(entry) })),
+            Object.fromEntries(Object.entries(custom).filter(([key]) => isSent(key))),
+        );
         storedText = jsonText.value;
         editor?.reset();
         showJsonStatus('');
@@ -415,8 +476,11 @@ export function installGenerationParamsPanel() {
         const text = jsonText.value;
         if (text === storedText) return true;
         const supported = jsonEntries.filter(isSupported);
-        const current = readCustomParams() ?? {};
-        const { values, custom, errors } = parseParams(text, new Map(supported.map(entry => [entry.param.key, fieldTypeOf(entry)])), current);
+        const before = readBodyChanges() ?? { custom: {}, excluded: [] };
+        const { values, custom, errors } = parseParams(text, new Map(supported.map(entry => [entry.param.key, fieldTypeOf(entry)])), before.custom);
+        if (!canChangeBody()) {
+            errors.push(...Object.keys(custom).filter(key => !Object.hasOwn(before.custom, key)).map(key => /** @type {const} */ ({ kind: 'invalid', key })));
+        }
         if (errors.length) {
             showJsonStatus(errors.map(error => error.kind === 'syntax'
                 ? `${translate('Invalid JSON format')}: ${error.detail}`
@@ -431,11 +495,14 @@ export function installGenerationParamsPanel() {
                 // A form value under a custom one of the same name stays as it is.
                 if (Object.hasOwn(custom, key)) continue;
                 const value = values.get(key);
+                // So does one that is kept out of the request.
+                if (value === undefined && before.excluded.includes(key)) continue;
                 const active = kind === 'toggle' ? value === true : value !== undefined;
                 setActive(entry, active);
                 if (active && kind === 'request') writeValue(entry, value);
             }
-            if (JSON.stringify(custom) !== JSON.stringify(current)) await writeCustomParams(custom);
+            const listed = (/** @type {string} */ key) => values.has(key) || Object.hasOwn(custom, key);
+            await writeBodyChanges({ custom, excluded: before.excluded.filter(key => !listed(key)) }, before);
         } finally {
             applying = false;
         }
@@ -447,14 +514,14 @@ export function installGenerationParamsPanel() {
     /** @param {boolean} on */
     async function setJsonMode(on) {
         if (on === jsonMode) return;
-        if (on && readCustomParams() === null) {
-            toastr.warning(translate('The Additional Parameters in the API panel cannot be read as a list of parameters. Correct them there first.'));
+        if (on && !readBodyChanges()) {
+            toastr.warning(translate(UNREADABLE));
             return;
         }
         if (!on && !await applyJson()) return; // Stays open until the text can be stored.
         jsonMode = on;
         json.hidden = !on;
-        maximizeButton.hidden = !on;
+        maximizeButton.hidden = !on || !canChangeBody();
         addButton.hidden = on;
         modeButton.setAttribute('aria-expanded', String(on));
         modeButton.title = modeButton.ariaLabel = translate(on ? 'Save and collapse' : 'Edit as JSON');
@@ -483,7 +550,87 @@ export function installGenerationParamsPanel() {
         }, 600);
     }
 
+    /** Edits the body as the provider receives it, for the channel and model in use. */
+    async function editBody() {
+        const changes = readBodyChanges();
+        if (!await applyJson() || !changes) return;
+        maximizeButton.disabled = true;
+        /** @type {{ endpoint: string, body: Record<string, unknown>, chatKeys: string[] }} */
+        let preview;
+        try {
+            preview = await window.__TAURITAVERN__.api.dev.requestInspector.previewBaseBody();
+        } catch (error) {
+            console.error('Failed to build the request body', error);
+            toastr.error(String(error instanceof Error ? error.message : error), translate('Could not build the request body'));
+            return;
+        } finally {
+            maximizeButton.disabled = false;
+        }
+        const { endpoint, body } = preview;
+        const placeholders = new Map(preview.chatKeys.map(key => [key, `《${translate('Chat content, filled in when sending')}》`]));
+        if (Object.hasOwn(body, 'tools')) placeholders.set('tools', `《${translate('Tools, filled in when sending')}》`);
+
+        // Fields that go into the body as a control holds them stay with that control, and so with the preset.
+        const omitted = getOmittedParams(oai_settings);
+        const requestEntries = jsonEntries.filter(entry => entry.param.kind === 'request' && isSupported(entry));
+        const replyLimit = /** @type {HTMLInputElement} */ (document.getElementById('openai_max_tokens'));
+        /** @typedef {{ type: import('./json-view.js').FieldType, write: (value: unknown) => void }} BodyControl */
+        const controls = findFormFields(body, [
+            ...requestEntries.map(entry => ({
+                names: [entry.param.key],
+                value: readValue(entry),
+                target: /** @type {BodyControl} */ ({ type: fieldTypeOf(entry), write: value => writeValue(entry, value) }),
+            })),
+            {
+                names: ['max_tokens', 'max_completion_tokens', 'max_output_tokens'],
+                value: oai_settings.openai_max_tokens,
+                target: {
+                    type: { type: 'number', min: Number(replyLimit.min), max: Number(replyLimit.max) },
+                    write: (value) => {
+                        replyLimit.value = String(value);
+                        replyLimit.dispatchEvent(new Event('input', { bubbles: true }));
+                    },
+                },
+            },
+        ]);
+        // Written back in, a removed parameter returns to its control.
+        for (const entry of requestEntries) {
+            const type = fieldTypeOf(entry);
+            if (Object.hasOwn(body, entry.param.key) || !omitted.includes(entry.param.key) || type.type !== 'number') continue;
+            controls.set(entry.param.key, {
+                type,
+                write: (value) => {
+                    setActive(entry, true);
+                    writeValue(entry, value);
+                },
+            });
+        }
+        const formFields = new Map([...controls].map(([path, { type }]) => [path, type]));
+
+        await openBodyEditor({
+            endpoint,
+            text: JSON.stringify(buildShownBody(body, placeholders, changes), null, 2),
+            format: { label: translate('Format JSON'), run: formatJson },
+            save: (text) => {
+                const { errors, form, ...changed } = diffBody(text, body, placeholders, changes, formFields);
+                if (errors.length) {
+                    return errors.map(error => (error.kind === 'syntax'
+                        ? `${translate('Invalid JSON format')}: ${error.detail}`
+                        : `${translate('Set elsewhere, cannot be changed here')}: ${error.key}`));
+                }
+                for (const [path, value] of form) controls.get(path)?.write(value);
+                void writeBodyChanges(changed, changes);
+                sync();
+                if (jsonMode) renderJson();
+                showJsonStatus(translate('Parameters saved.'));
+                return [];
+            },
+        });
+        maximizeButton.focus();
+    }
+
     modeButton.addEventListener('click', () => void setJsonMode(!jsonMode));
+    maximizeButton.addEventListener('click', () => void editBody());
     jsonText.addEventListener('input', applySoon);
     json.addEventListener('focusout', () => void applyJson());
 

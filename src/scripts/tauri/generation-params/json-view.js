@@ -71,7 +71,7 @@ export function parseParams(text, schema, current = {}) {
  * @param {unknown} value
  * @param {FieldType} field
  */
-function isValid(value, field) {
+export function isValid(value, field) {
     switch (field.type) {
         case 'boolean': return typeof value === 'boolean';
         case 'text': return typeof value === 'string';

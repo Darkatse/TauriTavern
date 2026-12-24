@@ -1264,6 +1264,8 @@ type TauriTavernRequestInspectorApi = {
     getLogView: (id: number) => Promise<TauriTavernLlmApiLogView>;
     /** Project: preview without sending. */
     preview: () => Promise<TauriTavernRequestPreview>;
+    /** Project: the body without the chat and without Additional Parameters; needs no open chat. `chatKeys` are the fields that carry the chat. */
+    previewBaseBody: () => Promise<{ endpoint: string; body: Record<string, unknown>; chatKeys: string[] }>;
 };
 
 type TauriTavernDevApi = {

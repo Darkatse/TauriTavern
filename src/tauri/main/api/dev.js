@@ -88,6 +88,10 @@ function createDevApi({ safeInvoke }) {
     const backendLogs = createBackendLogBridge({ safeInvoke });
     const llmApiLogsBridge = createLlmApiLogBridge({ safeInvoke });
 
+    const previewChatCompletion = async (/** @type {object} */ payload) => safeInvoke('preview_chat_completion_request', {
+        dto: await createChatCompletionDto(payload),
+    });
+
     return {
         frontendLogs,
         backendLogs,
@@ -120,9 +124,11 @@ function createDevApi({ safeInvoke }) {
             },
             async preview() {
                 const { previewRequest } = await import('../../../scripts/tauritavern/request-preview.js');
-                return previewRequest(async payload => safeInvoke('preview_chat_completion_request', {
-                    dto: await createChatCompletionDto(payload),
-                }));
+                return previewRequest(previewChatCompletion);
+            },
+            async previewBaseBody() {
+                const { previewBaseBody } = await import('../../../scripts/tauritavern/request-preview.js');
+                return previewBaseBody(previewChatCompletion);
             },
         },
     };
