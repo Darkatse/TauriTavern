@@ -8,8 +8,9 @@ import { getControlLabel } from '../../dom-handlers.js';
 import { editAdditionalParameters, getAdditionalParametersForSource, oai_settings, settingsToUpdate } from '../../openai.js';
 import { getActiveIosPolicyCapabilities } from '../../tauritavern/ios-policy.js';
 import { mountCodeMirrorEditor } from '../codemirror-editor.js';
+import { installBlockHints } from './block-hints.js';
 import { openBodyEditor } from './body-editor.js';
-import { DRAWERS, EXCLUDED_PRESET_KEYS, FORM_ONLY_KEYS, PANEL_SCOPE, PAYLOAD_KEYS, SOURCE_SPECIFIC_MAX_SOURCES } from './catalog.js';
+import { COMPACT_CONTROL_IDS, DRAWERS, EXCLUDED_PRESET_KEYS, FORM_ONLY_KEYS, PANEL_SCOPE, PAYLOAD_KEYS, SOURCE_SPECIFIC_MAX_SOURCES } from './catalog.js';
 import { parseParams, serializeParams } from './json-view.js';
 import { getOmittedParams, setParamOmitted } from './omission.js';
 import { buildShownBody, diffBody, findFormFields } from './request-body.js';
@@ -282,6 +283,10 @@ export function installGenerationParamsPanel() {
         throw new Error('Generation parameter blocks not found; cannot install panel');
     }
     ensureStyle();
+    const refreshHints = installBlockHints(PANEL_SCOPE);
+    for (const id of COMPACT_CONTROL_IDS) {
+        document.getElementById(id)?.closest('.range-block')?.classList.add('tt-gp-compact');
+    }
 
     const bar = document.createElement('div');
     bar.className = 'tt-gp-bar';
@@ -443,6 +448,7 @@ export function installGenerationParamsPanel() {
             if (style.display && style.display !== 'none') style.display = ''; // jQuery show() artefact
             entry.block.classList.toggle(INACTIVE_CLASS, !isActive(entry) || (jsonMode && jsonEntries.includes(entry)));
         }
+        refreshHints();
         if (!picker.hidden) renderPicker();
         renderCustom();
     }

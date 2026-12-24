@@ -199,7 +199,7 @@
     flex: 1;
 }
 
-/* Slider blocks: label left, number box right, no range track. */
+/* Number blocks: label left, number box right, no range track. */
 .tt-gp-compact {
     flex-wrap: nowrap;
     align-items: center;
@@ -207,17 +207,20 @@
     margin-bottom: 2px;
 }
 
-.tt-gp-compact:has(> .range-input-description, > .range-input-error) {
+.tt-gp-compact:has(> .toggle-description, > .range-input-description, > .range-input-error, > .checkbox_label) {
     flex-wrap: wrap;
 }
 
 .tt-gp-compact > .range-block-title {
-    flex: 1 1 auto;
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
     text-align: left;
-    white-space: nowrap;
 }
 
+.tt-gp-compact > .wide100p,
 .tt-gp-compact > .range-block-range-and-counter {
+    width: auto;
     flex: 0 0 auto;
 }
 
@@ -230,12 +233,14 @@
     margin: 0;
 }
 
-.tt-gp-compact .range-block-counter input {
-    width: 5.5em;
+.tt-gp-compact input[type="number"] {
+    width: 6em;
+    margin: 0;
     text-align: right;
 }
 
-/* Sits inline after the block's own label, so it never covers controls. */
+/* Sit inline after the block's own label, so they never cover controls. */
+.tt-gp-hint,
 .tt-gp-remove {
     margin-left: 6px;
     padding: 0 4px;
@@ -253,4 +258,46 @@
 .tt-gp-block:hover .tt-gp-remove,
 .tt-gp-remove:focus-visible {
     opacity: 0.9;
+}
+
+.tt-gp-hint {
+    opacity: 0.5;
+}
+
+.tt-gp-hint:hover,
+.tt-gp-hint:focus-visible,
+.tt-gp-hint[aria-expanded="true"] {
+    opacity: 1;
+}
+
+/* jQuery shows the parts for the active source with an inline `display`. */
+.tt-gp-hint[hidden],
+.tt-gp-hint-folded {
+    display: none !important;
+}
+
+.tt-gp-compact > .checkbox_label,
+.tt-gp-compact > .toggle-description,
+.tt-gp-compact > .range-input-description {
+    flex-basis: 100%;
+    order: 1;
+}
+
+/* Dropdown rows: the buttons stay next to the label, the list takes the right side. */
+.tt-gp-block.marginTop10,
+.tt-gp-block .marginTop10 {
+    margin-top: 0 !important; /* outranks the utility class */
+}
+
+.tt-gp-block .oneline-dropdown label {
+    flex-grow: 0;
+}
+
+.tt-gp-block .oneline-dropdown select {
+    margin-left: auto;
+}
+
+/* The current choice of a drawer stands on the row of its title. */
+.tt-gp-block .inline-drawer-header small.flexBasis100p {
+    flex-basis: auto;
 }

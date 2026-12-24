@@ -2858,6 +2858,7 @@
     "Turn off and hide": "關閉並隱藏",
     "Hide section": "隱藏區塊（保留內容）",
     "Edit as JSON": "以 JSON 編輯",
+    "Show description": "顯示說明",
     "Edit complete request body": "編輯完整請求內容",
     "Complete request body": "完整請求內容",
     "This is what the app sends. Change, add or remove fields; only your changes are stored, and the rest keeps following the channel and the preset. The model and streaming are set in their usual places, and texts in 《》 are filled in when sending. What scripts and extensions add while sending is not shown here.": "這是酒館要送出的內容，欄位可以改、加、刪。只儲存您改過的地方，其餘的繼續跟著渠道和預設設定檔走。模型和串流請在原來的位置改，《》裡的內容在送出時自動填入。腳本和擴充功能在傳送時加的內容不顯示在這裡。",

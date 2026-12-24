@@ -215,6 +215,7 @@ src/
 - 请求参数的移除状态保存在预设 `extensions.tauritavern.omit_params`，本地区块显隐仅保存在设备上。旧预设保持原行为，移除范围限于可选参数，不能删除 `messages`、`model` 等结构字段。
 - Prompt 组装和生成判断使用本次生效设置，`createGenerationParameters()` 出口统一省略字段；用户显式配置的 Additional Parameters 仍拥有最终覆盖权。
 - `</>` 在面板内展开完整参数对象。改动在停顿、离开编辑器或收起时保存；无法保存的文本留在原处并说明原因，此时不能收起。表单能容纳的值写回上游控件；其余的键和值都是自定义参数，写入当前来源的 Additional Parameters（`include_body`），由后端在最后覆盖请求。界面不判断它们是否有效，由服务商判断。已经是自定义参数的键保持自定义，表单里同名的行变淡。
+- 控件的说明文字（`.toggle-description`、`.range-input-description`）由 `block-hints.js` 收进标题旁的说明按钮：悬停显示，点击在原位展开，只取当前来源适用的部分。上游元素与 id 保留，新增说明照常写在 `index.html`。数字控件占一行，滑块参数之外的见 `COMPACT_CONTROL_IDS`。
 - 「编辑完整请求体」（`body-editor.js`、`request-body.js`）显示服务商收到的请求体：底稿来自 `api.dev.requestInspector.previewBaseBody()`，聊天与工具以占位文字代替。扩展与预设脚本在 `CHAT_COMPLETION_SETTINGS_READY` 或 `fetch` 处的改写发生在此之后，不在其中。保存的只是与底稿的最小差异：控件原样写入请求体的字段写回控件，包括分组里的（如 `generationConfig.topP`）；其余改动写入 `include_body`，删除写入 `exclude_body`；没有改动的字段继续跟随渠道、模型与预设。后端按顶层字段替换，所以改动分组里的其他内容时整组固定下来。`model`、`stream` 与占位字段不能在这里改，它们有各自的入口，应用也依赖它们。
 - 自定义参数属于端点：`editAdditionalParameters()` 触发 `ADDITIONAL_PARAMETERS_EDITED`，Connection Manager 随即记入当前渠道。其他参数属于预设。编辑框不是最终请求预览；最终发出的请求在[请求查看器](CurrentState/RequestInspector.md)里看。
 

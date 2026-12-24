@@ -49,6 +49,9 @@ export const REQUEST_PARAM_KEYS = new Set(Object.values(PAYLOAD_KEYS));
 /** Preset keys inside the panel that belong to the header row and are never optional. */
 export const EXCLUDED_PRESET_KEYS = new Set(['openai_max_context', 'max_context_unlocked', 'openai_max_tokens', 'stream_openai']);
 
+/** Number controls outside the slider parameters that take one row as well: label left, number right. */
+export const COMPACT_CONTROL_IDS = Object.freeze(['openai_max_context', 'openai_max_tokens', 'n_openai', 'seed_openai', 'tool_call_recurse_limit']);
+
 /** Upstream containers whose settings the panel manages. */
 export const PANEL_SCOPE = '#range_block_openai, #openai_settings';
 
