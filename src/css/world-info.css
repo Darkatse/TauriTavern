@@ -217,19 +217,20 @@
     transition: opacity var(--animation-duration-3x);
 }
 
-/* Off-screen entries skip rendering at their last rendered height. Dormant entries also drop their header, which holds
-   the costly selects, but the rest stays measurable. */
 #world_popup_entries_list > .world_entry {
     content-visibility: auto;
     contain-intrinsic-block-size: auto 40px;
 }
 
-#world_popup_entries_list > .world_entry.dormant {
-    content-visibility: hidden;
-}
+/* Without content-visibility, an entry collapses once its header is gone. */
+@supports (content-visibility: hidden) {
+    #world_popup_entries_list > .world_entry.dormant {
+        content-visibility: hidden;
+    }
 
-#world_popup_entries_list > .world_entry.dormant > .world_entry_form > .inline-drawer > .inline-drawer-header {
-    display: none;
+    #world_popup_entries_list > .world_entry.dormant > .world_entry_form > .inline-drawer > .inline-drawer-header {
+        display: none;
+    }
 }
 
 .world_entry_edit {
