@@ -17,7 +17,7 @@ const other = structuredClone(context); // 从当前结果另开一个独立分�
 
 ## 捕获与求值
 
-`captureContext()` 保存当时的名称、原始角色模板、聊天数据、设置、时间、local/global 变量原值及模块数据。捕获本身不展开角色模板，也不调用已注册的宏 handler。
+`captureContext()` 保存当时的名称、原始角色模板、聊天数据、设置、时间、local/global 变量原值及模块数据。变量按 JSON 复制，与存盘结果一致。捕获本身不展开角色模板，也不调用已注册的宏 handler。
 
 `evaluateWithContext(text, context, options?)` 返回展开后的字符串。`text` 必须是字符串；传入空字符串时直接返回，不执行角色卡中的宏。`context` 可以使用捕获结果，也可以由调用者按 [MacroContext 类型](../../src/scripts/macros/engine/MacroEnv.types.js) 提供完整数据。
 

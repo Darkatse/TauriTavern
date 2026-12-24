@@ -2820,7 +2820,10 @@ export async function assembleOpenAIChatCompletionPrompt({
 
 /** Create the one variable workspace shared by this assembly's prompts and parameters. */
 export function createChatCompletionMacroContext(context, settings, model) {
-    const macroContext = structuredClone(context);
+    const { variables, ...facts } = context;
+    const macroContext = structuredClone(facts);
+    // Variable operations only replace top-level values, so a shallow copy isolates them.
+    macroContext.variables = { local: { ...variables.local }, global: { ...variables.global } };
     Object.assign(macroContext.system, {
         model,
         api: 'openai',

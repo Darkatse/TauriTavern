@@ -1,5 +1,6 @@
 import { ensureModelTargetLlmConnectionForProfile } from '../../../scripts/tauritavern/agent/model-target-llm-connection.js';
 import { updateFrozenMacroContext } from '../../../scripts/tauritavern/agent/frozen-run-input-snapshot.js';
+import { captureVariables } from '../../../scripts/variables/values.js';
 
 export function createAgentSessionsApi({ safeInvoke, promptAssembly, attachAssemblyBridge }) {
     const preparing = new Set();
@@ -32,7 +33,7 @@ export function createAgentSessionsApi({ safeInvoke, promptAssembly, attachAssem
                 import('../../../scripts/extensions.js'),
                 import('../../../scripts/macros/engine/MacroEnvBuilder.js'),
             ]);
-            const sessionVariables = structuredClone({
+            const sessionVariables = captureVariables({
                 local: variables?.local ?? {},
                 global: extension_settings.variables.global,
             });

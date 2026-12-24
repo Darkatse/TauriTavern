@@ -51,8 +51,8 @@ script.characters.push({
 script.setCharacterId(0);
 script.setCharacterName('Capture');
 script.chat.push({ name: 'User', is_user: true, is_system: false, mes: 'Hello', extra: {} });
-script.chat_metadata.variables = { fieldReads: 0, phase: 'before' };
-extension_settings.variables.global = { token: 'before-global' };
+script.chat_metadata.variables = new Proxy({ fieldReads: 0, phase: 'before' }, {});
+extension_settings.variables.global = new Proxy({ token: 'before-global' }, {});
 
 test('real Agent dry-run captures awaited extension changes without repeating character write macros', async () => {
     const entered = Promise.withResolvers();
@@ -74,6 +74,7 @@ test('real Agent dry-run captures awaited extension changes without repeating ch
     release.resolve();
     const seed = await generation;
     const saved = seed.frozenRunInputSnapshot;
+    extension_settings.variables.global.token = 'edited-after-capture';
     expect(saved.variables.local.phase).toBe('after');
     expect(saved.variables.global.token).toBe('after-global');
     expect(saved.variables.local.fieldReads).toBe(1);

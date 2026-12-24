@@ -29,7 +29,7 @@ export function buildFrozenRunInputSnapshot({
         promptInputs: frozenPromptInputs,
         worldInfoActivation: frozenWorldInfoActivation,
         macroContext: frozenMacroContext,
-        ...(variables ? { variables: clonePlainObject(variables, 'agent.frozen_run_input_variables_invalid: variables must be a structured-cloneable object') } : {}),
+        ...(variables ? { variables: requirePlainObject(variables, 'agent.frozen_run_input_variables_invalid: variables must be an object') } : {}),
         ...(currentPreset !== undefined ? { currentPreset: normalizeCurrentPreset(currentPreset) } : {}),
         ...(currentModelConnection ? { currentModelConnection: normalizeCurrentModelConnectionSnapshot(currentModelConnection) } : {}),
     };
@@ -255,11 +255,15 @@ function normalizeNonEmptyString(value, message) {
     return text;
 }
 
-function clonePlainObject(value, message) {
+function requirePlainObject(value, message) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
         throw new Error(message);
     }
-    const clone = cloneStructuredValue(value, message);
+    return value;
+}
+
+function clonePlainObject(value, message) {
+    const clone = cloneStructuredValue(requirePlainObject(value, message), message);
     if (!clone || typeof clone !== 'object' || Array.isArray(clone)) {
         throw new Error(message);
     }

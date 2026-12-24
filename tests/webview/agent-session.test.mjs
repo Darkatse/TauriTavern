@@ -102,7 +102,7 @@ test('Session send snapshots explicit/empty local and user global before await; 
         + '{{setvar::sessionValue::work}}{{setglobalvar::globalValue::work}}';
 
     for (const variables of [{ local: { sessionValue: 'explicit-local' } }, undefined]) {
-        extension_settings.variables = { global: { globalValue: 'captured-global' } };
+        extension_settings.variables = { global: new Proxy({ globalValue: 'captured-global' }, {}) };
         const originalVariables = structuredClone(variables);
         const loading = Promise.withResolvers();
         const release = Promise.withResolvers();
@@ -141,7 +141,7 @@ test('Session send snapshots explicit/empty local and user global before await; 
         const sending = sessions.send({ sessionId: 'session-send', text: 'Own Session input.', variables });
         await loading.promise;
         // The global snapshot must already exist before the first backend await finishes.
-        extension_settings.variables.global = { globalValue: 'later-live-global' };
+        extension_settings.variables.global.globalValue = 'later-live-global';
         release.resolve();
         await sending;
         const expectedLocal = variables ? 'explicit-local' : '';

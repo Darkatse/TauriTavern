@@ -14,6 +14,7 @@ import {
     getTimeSinceLastMessage, getChatIdHash,
 } from '../../macros.js';
 import { liveVariables, createMacroVariables } from '../../variables/scopes.js';
+import { captureVariables } from '../../variables/values.js';
 import { getLastGenerationType } from '../definitions/state-macros.js';
 import { evaluateWithContext } from '../macro-system.js';
 import { logMacroGeneralError } from './MacroDiagnostics.js';
@@ -171,15 +172,19 @@ class EnvBuilder {
     captureContext() {
         const env = this.buildFromRawEnv({ content: '', replaceCharacterCard: false },
             power_user.experimental_macro_engine ? 'new' : 'legacy');
-        return structuredClone({
-            ...env.context,
-            names: env.names,
-            system: env.system,
-            extra: env.extra,
-            // Filters belong to prompt assembly. Macro outlets only consume text.
-            extensionPrompts: Object.fromEntries(Object.entries(env.extensionPrompts)
-                .map(([key, prompt]) => [key, { value: prompt.value ?? '' }])),
-        });
+        const { variables, ...facts } = env.context;
+        return {
+            ...structuredClone({
+                ...facts,
+                names: env.names,
+                system: env.system,
+                extra: env.extra,
+                // Filters belong to prompt assembly. Macro outlets only consume text.
+                extensionPrompts: Object.fromEntries(Object.entries(env.extensionPrompts)
+                    .map(([key, prompt]) => [key, { value: prompt.value ?? '' }])),
+            }),
+            variables: captureVariables(variables),
+        };
     }
 
     /** A new top-level text shares the caller's data; providers have already run. */
@@ -254,7 +259,7 @@ class EnvBuilder {
     }
 
     /** Session inputs have no current character or chat. Only user-wide settings are shared. */
-    createSessionContext({ messageCount, lastMessage, lastUserMessage, lastAssistantMessage }, { sessionId = '', variables } = {}) {
+    createSessionContext({ messageCount, lastMessage, lastUserMessage, lastAssistantMessage }, { sessionId = '', variables }) {
         const text = message => (message?.parts ?? []).filter(part => part.type === 'text').map(part => part.text).join('\n');
         const settings = structuredClone(readSettings());
         settings.isGroup = false;
@@ -276,7 +281,7 @@ class EnvBuilder {
             settings,
             state: { input: text(lastUserMessage), isMobile: isMobile(), lastGenerationType: 'normal', extensions: readExtensions(), ephemeralStoppingStrings: [] },
             now: Date.now(),
-            variables: structuredClone(variables ?? { local: {}, global: extension_settings.variables?.global ?? {} }),
+            variables,
             extensionPrompts: {}, bannedWords: [], extra: {},
         };
     }
