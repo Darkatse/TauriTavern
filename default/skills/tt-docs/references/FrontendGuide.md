@@ -211,8 +211,8 @@ src/
 
 实现位于 `src/scripts/tauri/generation-params/`，在 `APP_READY` 后导入并挂载。参数发现、渠道支持与值的读写沿用上游设置和控件。
 
-- 移除请求参数表示本次生成不启用该参数，保留原值；移除开关表示关闭；隐藏本地区块不改变其内容或行为。旧预设缺少 Fast Mode 字段时明确关闭。
-- 请求参数的移除状态保存在预设 `extensions.tauritavern.omit_params`，本地区块显隐仅保存在设备上。旧预设保持原行为，移除范围限于可选参数，不能删除 `messages`、`model` 等结构字段。
+- 「用不用」与「显示不显示」是两件事。请求参数行首的勾选框决定是否发送，不发送时保留原值；开关类沿用上游的勾选框。「显示哪些参数」只改变界面，隐藏的参数照常生效，并在那里标明「在用」。用户没有选择过时，显示正在使用的参数。旧预设缺少 Fast Mode 字段时明确关闭。
+- 不发送的请求参数保存在预设 `extensions.tauritavern.omit_params`，显隐仅保存在设备上。旧预设保持原行为，可以不发送的范围限于可选参数，不能删除 `messages`、`model` 等结构字段。
 - Prompt 组装和生成判断使用本次生效设置，`createGenerationParameters()` 出口统一省略字段；用户显式配置的 Additional Parameters 仍拥有最终覆盖权。
 - `</>` 在面板内展开完整参数对象。改动在停顿、离开编辑器或收起时保存；无法保存的文本留在原处并说明原因，此时不能收起。表单能容纳的值写回上游控件；其余的键和值都是自定义参数，写入当前来源的 Additional Parameters（`include_body`），由后端在最后覆盖请求。界面不判断它们是否有效，由服务商判断。已经是自定义参数的键保持自定义，表单里同名的行变淡。
 - 控件的说明文字（`.toggle-description`、`.range-input-description`）由 `block-hints.js` 收进标题旁的说明按钮：悬停显示，点击在原位展开，只取当前来源适用的部分。上游元素与 id 保留，新增说明照常写在 `index.html`。数字控件占一行，滑块参数之外的见 `COMPACT_CONTROL_IDS`。

@@ -17,7 +17,7 @@
     gap: 6px;
 }
 
-.tt-gp-add,
+.tt-gp-show,
 .tt-gp-maximize {
     flex: 1;
     display: inline-flex;
@@ -33,7 +33,7 @@
 }
 
 /* Author `display` values outrank the UA `[hidden]` rule; restate for every element we hide. */
-.tt-gp-add[hidden],
+.tt-gp-show[hidden],
 .tt-gp-maximize[hidden],
 .tt-gp-json[hidden],
 .tt-gp-picker[hidden],
@@ -150,6 +150,35 @@
     opacity: 0.45;
 }
 
+/* Not sent; the box stays clear, because it is what turns the row on again. */
+.tt-gp-unused[data-tt-kind="request"] :is(.range-block-title > :not(.tt-gp-use), .range-block-title ~ *, .oneline-dropdown > :not(.tt-gp-use)) {
+    opacity: 0.45;
+}
+
+/* In line with the boxes of the upstream toggles. */
+.tt-gp-use {
+    flex: none;
+    margin: 0 7px 0 5px;
+}
+
+.tt-gp-block .range-block-title:has(> .tt-gp-use),
+.tt-gp-block .oneline-dropdown {
+    display: flex;
+    align-items: center;
+}
+
+.tt-gp-block .oneline-dropdown label {
+    margin: 0;
+}
+
+.tt-gp-block .oneline-dropdown > .tt-gp-use {
+    margin-right: 2px; /* the row has a gap of its own */
+}
+
+.tt-gp-block .range-block-title:has(> .tt-gp-use) > i {
+    margin-left: 10px;
+}
+
 .tt-gp-picker {
     display: flex;
     flex-direction: column;
@@ -178,6 +207,16 @@
     color: var(--SmartThemeBodyColor);
     font-size: calc(var(--mainFontSize) * 0.9);
     cursor: pointer;
+    opacity: 0.6;
+}
+
+.tt-gp-chip:not([aria-pressed="false"]) {
+    opacity: 1;
+}
+
+.tt-gp-chip[aria-pressed="true"] {
+    border-color: var(--SmartThemeQuoteColor);
+    background: color-mix(in srgb, var(--SmartThemeQuoteColor) 20%, transparent);
 }
 
 .tt-gp-chip:hover,
@@ -186,11 +225,11 @@
     color: var(--SmartThemeQuoteColor);
 }
 
-.tt-gp-block.tt-gp-inactive {
+.tt-gp-block.tt-gp-hidden {
     display: none !important;
 }
 
-/* The remove button stays on its label's row. */
+/* The buttons stay on their label's row. */
 .tt-gp-block > .range-block-title {
     width: auto;
 }
@@ -255,7 +294,7 @@
     transition: opacity 0.15s;
 }
 
-.tt-gp-block:hover .tt-gp-remove,
+.tt-gp-remove:hover,
 .tt-gp-remove:focus-visible {
     opacity: 0.9;
 }
@@ -294,7 +333,7 @@
 }
 
 .tt-gp-block .oneline-dropdown select {
-    margin-left: auto;
+    margin: 2px 0 2px auto;
 }
 
 /* The current choice of a drawer stands on the row of its title. */
