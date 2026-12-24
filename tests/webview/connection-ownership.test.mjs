@@ -98,31 +98,42 @@ test('custom headers stay with their endpoint', () => {
 test('the limits of a model do not outlast it, and never reach the preset', async () => {
     owned = true;
     const useModel = model => {
-        $('#model_openai_select').append(new window.Option(model, model)).val(model).trigger('change');
-        return expect.poll(() => live.openai_model).toBe(model);
+        $('#model_google_select').append(new window.Option(model, model)).val(model).trigger('change');
+        return expect.poll(() => live.google_model).toBe(model);
     };
     openai.loadOpenAISettings({
         openai_setting_names: ['Other', 'Writer'],
-        openai_settings: [JSON.stringify({ temperature: 1 }), JSON.stringify({ temperature: 0.3, openai_max_context: 100000 })],
-    }, { ...live, chat_completion_source: 'openai', openai_model: 'gpt-4o', openai_max_context: 120000, preset_settings_openai: 'Other' });
-    await useModel('gpt-4');
-    expect(live.openai_max_context).toBe(8191);
-    await useModel('gpt-4o');
-    expect(live.openai_max_context).toBe(120000);
+        openai_settings: [JSON.stringify({ temperature: 1 }), JSON.stringify({ temperature: 1.5 })],
+    }, { ...live, chat_completion_source: 'makersuite', google_model: 'gemini-a', temp_openai: 1.8, preset_settings_openai: 'Other' });
+    await useModel('gemma-a');
+    expect(live.temp_openai).toBe(1);
+    await useModel('gemini-a');
+    expect(live.temp_openai).toBe(1.8);
 
-    // A preset loaded under a small model is held to it, and saved with its own value.
-    await useModel('gpt-4');
+    // A preset loaded under a limited model is held to it, and saved with its own value.
+    await useModel('gemma-a');
     await selectWriter();
-    expect(live.openai_max_context).toBe(8191);
+    expect(live.temp_openai).toBe(1);
     $('#update_oai_preset').trigger('click');
-    await expect.poll(() => saved.Writer?.openai_max_context).toBe(100000);
+    await expect.poll(() => saved.Writer?.temperature).toBe(1.5);
     await openai.getPresetApplicationPromise();
-    await useModel('gpt-4o');
-    expect(live.openai_max_context).toBe(100000);
+    await useModel('gemini-a');
+    expect(live.temp_openai).toBe(1.5);
 
     // What the user sets under the limit stays.
-    await useModel('gpt-4');
-    $('#openai_max_context').val(4096).trigger('input');
-    await useModel('gpt-4o');
-    expect(live.openai_max_context).toBe(4096);
+    await useModel('gemma-a');
+    $('#temp_openai').val(0.5).trigger('input');
+    await useModel('gemini-a');
+    expect(live.temp_openai).toBe(0.5);
+});
+
+test('no model shortens the context length, also when the preset still asks for it', async () => {
+    openai.loadOpenAISettings({
+        openai_setting_names: ['Other', 'Writer'],
+        openai_settings: [JSON.stringify({ temperature: 1 }), JSON.stringify({ openai_max_context: 100000, max_context_unlocked: false })],
+    }, { ...live, chat_completion_source: 'openai', openai_model: 'gpt-4o', preset_settings_openai: 'Other' });
+    await selectWriter();
+    $('#model_openai_select').append(new window.Option('gpt-4', 'gpt-4')).val('gpt-4').trigger('change');
+    await expect.poll(() => live.openai_model).toBe('gpt-4');
+    expect(live.openai_max_context).toBe(100000);
 });

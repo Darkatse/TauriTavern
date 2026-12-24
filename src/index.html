@@ -651,29 +651,15 @@ some text
                             </div>
                             <div id="range_block_openai">
                                 <div class="range-block">
-                                    <label class="checkbox_label" for="oai_max_context_unlocked">
-                                        <input id="oai_max_context_unlocked" type="checkbox" aria-describedby="oai_max_context_unlocked_description">
-                                        <span data-i18n="Unlocked Context Size">
-                                            Unlocked Context Size
-                                        </span>
-                                    </label>
-                                    <div class="toggle-description justifyLeft" id="oai_max_context_unlocked_description">
-                                        <span data-i18n="Unrestricted maximum value for the context slider">
-                                            Unrestricted maximum value for the context size slider. Enable only if you know
-                                            what you're doing.
-                                        </span>
-                                    </div>
-                                </div>
-                                <div class="range-block">
                                     <div class="range-block-title"><span data-i18n="Context Size (tokens)" id="openai_max_context_label">
                                         Context Size (tokens)
                                     </span></div>
                                     <div class="range-block-range-and-counter">
                                         <div class="range-block-range">
-                                            <input type="range" id="openai_max_context" name="volume" min="512" max="4095" step="1" aria-labelledby="openai_max_context_label">
+                                            <input type="range" id="openai_max_context" name="volume" min="512" max="2000000" step="1" aria-labelledby="openai_max_context_label">
                                         </div>
                                         <div class="range-block-counter" data-randomization-disabled="true">
-                                            <input type="number" min="512" max="4095" step="1" data-for="openai_max_context" id="openai_max_context_counter" aria-labelledby="openai_max_context_label">
+                                            <input type="number" min="512" max="2000000" step="1" data-for="openai_max_context" id="openai_max_context_counter" aria-labelledby="openai_max_context_label">
                                         </div>
                                     </div>
                                 </div>

@@ -516,7 +516,7 @@ export const settingsToUpdate = {
     top_a: ['#top_a_openai', 'top_a_openai', false, false],
     min_p: ['#min_p_openai', 'min_p_openai', false, false],
     repetition_penalty: ['#repetition_penalty_openai', 'repetition_penalty_openai', false, false],
-    max_context_unlocked: ['#oai_max_context_unlocked', 'max_context_unlocked', true, false],
+    max_context_unlocked: ['', 'max_context_unlocked', true, false],
     openai_model: ['#model_openai_select', 'openai_model', false, true],
     claude_model: ['#model_claude_select', 'claude_model', false, true],
     openrouter_model: ['#model_openrouter_select', 'openrouter_model', false, true],
@@ -725,7 +725,7 @@ const default_settings = {
     tool_reasoning_mode: tool_reasoning_modes.DISABLED,
     reverse_proxy: '',
     chat_completion_source: chat_completion_sources.OPENAI,
-    max_context_unlocked: false,
+    max_context_unlocked: true,
     show_external_models: false,
     proxy_password: '',
     assistant_prefill: '',
@@ -7698,7 +7698,6 @@ function getWorkersAiMaxContext(model, isUnlocked) {
 
 /** The settings a model's limits can replace, with their sliders. */
 const MODEL_LIMITED_SETTINGS = Object.freeze({
-    openai_max_context: '#openai_max_context',
     temp_openai: '#temp_openai',
     pres_pen_openai: '#pres_pen_openai',
     freq_pen_openai: '#freq_pen_openai',
@@ -7992,6 +7991,9 @@ async function onModelChange() {
         console.log('Workers AI model changed to', value);
         oai_settings.workers_ai_model = value;
     }
+
+    // The user decides the context length, whatever an older preset or upstream's table says.
+    oai_settings.max_context_unlocked = true;
 
     // Each model's limits start from what the user set, not from what the previous model left of it.
     const wantedValues = Object.keys(MODEL_LIMITED_SETTINGS).map(key => /** @type {const} */ ([key, getWantedValue(key)]));
@@ -9497,14 +9499,6 @@ export function initOpenAI() {
         forceCharacterEditorTokenize();
         updateFeatureSupportFlags();
         eventSource.emit(event_types.CHATCOMPLETION_SOURCE_CHANGED, oai_settings.chat_completion_source);
-    });
-
-    $('#oai_max_context_unlocked').on('input', function (_e, data) {
-        oai_settings.max_context_unlocked = !!$(this).prop('checked');
-        if (data?.source !== 'preset') {
-            $('#chat_completion_source').trigger('change');
-        }
-        saveSettingsDebounced();
     });
 
     $('#openai_show_external_models').on('input', function () {
