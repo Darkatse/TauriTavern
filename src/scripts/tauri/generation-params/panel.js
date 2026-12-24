@@ -13,7 +13,7 @@ import { openBodyEditor } from './body-editor.js';
 import { COMPACT_CONTROL_IDS, DRAWERS, EXCLUDED_PRESET_KEYS, FORM_ONLY_KEYS, PANEL_SCOPE, PAYLOAD_KEYS, SOURCE_SPECIFIC_MAX_SOURCES } from './catalog.js';
 import { parseParams, serializeParams } from './json-view.js';
 import { getOmittedParams, setParamOmitted } from './omission.js';
-import { buildShownBody, diffBody, findFormFields } from './request-body.js';
+import { buildShownBody, diffBody, findFormFields, replacesParam } from './request-body.js';
 
 const HIDDEN_CLASS = 'tt-gp-hidden';
 const UNUSED_CLASS = 'tt-gp-unused';
@@ -203,12 +203,15 @@ function readValue({ param }) {
  * @param {Entry} entry
  * @param {unknown} value
  */
-function writeValue({ control }, value) {
+function writeValue(entry, value) {
+    const { control } = entry;
     if (!(control instanceof HTMLInputElement || control instanceof HTMLSelectElement || control instanceof HTMLTextAreaElement)) return;
-    if (control.value === String(value)) return;
+    if (readValue(entry) === value) return;
     control.value = String(value);
     control.dispatchEvent(new Event('input', { bubbles: true }));
     control.dispatchEvent(new Event('change', { bubbles: true }));
+    // A slider rounds to its step; the setting keeps the exact value, as it does from a preset.
+    /** @type {Record<string, unknown>} */ (oai_settings)[entry.param.settingsKey] = value;
 }
 
 /**
@@ -232,13 +235,19 @@ function fieldTypeOf({ control }) {
 /**
  * Custom parameters are the "Include Body Parameters" of the source's Additional Parameters. The
  * backend writes them into the finished request, so they win over the form.
- * @returns {Record<string, unknown> | null} Null when the text there is not a list of parameters
+ * @returns {Record<string, unknown> | null} Null when the text there is not a list of parameters, or
+ *   would not survive being written again
  */
 function readCustomParams() {
     const text = getAdditionalParametersForSource(oai_settings, undefined, { create: false }).include_body;
     if (!text.trim()) return {};
     try {
-        const parsed = yaml.parse(text);
+        // YAML takes a macro without quotes, `{{roll:20}}`, for a mapping as a key.
+        let hasMacro = false;
+        const document = yaml.parseDocument(text);
+        yaml.visit(document, { Pair: (_, { key }) => { hasMacro ||= yaml.isCollection(key); } });
+        if (hasMacro || document.errors.length) return null;
+        const parsed = document.toJS();
         // The backend merges a YAML list of objects as well.
         const merged = Array.isArray(parsed) ? Object.assign({}, ...parsed) : parsed;
         return typeof merged === 'object' && merged !== null ? merged : null;
@@ -290,7 +299,7 @@ async function writeBodyChanges({ custom, excluded }, before) {
 /** iOS builds can forbid Additional Parameters; the backend then refuses the request. */
 const canChangeBody = () => getActiveIosPolicyCapabilities()?.llm?.endpoint_overrides !== false;
 
-const UNREADABLE = 'The Additional Parameters in the API panel cannot be read as a list of parameters. Correct them there first.';
+const UNREADABLE = 'The Additional Parameters in the API panel are not a list of parameters, or contain a macro without quotes. Edit them there.';
 
 export function installGenerationParamsPanel() {
     const entries = resolveEntries();
@@ -457,7 +466,7 @@ export function installGenerationParamsPanel() {
         }
         customList.hidden = jsonMode || customList.childElementCount === 0;
         for (const { param, block } of entries) {
-            block.classList.toggle('tt-gp-overridden', param.kind === 'request' && (Object.hasOwn(custom, param.key) || excluded.includes(param.key)));
+            block.classList.toggle('tt-gp-overridden', param.kind === 'request' && (replacesParam(custom, param.key) || excluded.includes(param.key)));
         }
     }
 
@@ -495,18 +504,22 @@ export function installGenerationParamsPanel() {
         showJsonStatus('');
     }
 
+    function hasDraft() {
+        editor?.flush();
+        return jsonText.value !== storedText;
+    }
+
     /**
      * Stores an edited text. One that cannot be stored stays as it is, with the reason below it.
      * @returns {Promise<boolean>} Whether nothing is left to store
      */
     async function applyJson() {
         clearTimeout(applyTimer);
-        editor?.flush();
+        if (!hasDraft()) return true;
         const text = jsonText.value;
-        if (text === storedText) return true;
         const supported = jsonEntries.filter(isSupported);
         const before = readBodyChanges() ?? { custom: {}, excluded: [] };
-        const { values, custom, errors } = parseParams(text, new Map(supported.map(entry => [entry.param.key, fieldTypeOf(entry)])), before.custom);
+        const { values, removed, custom, errors } = parseParams(text, new Map(supported.map(entry => [entry.param.key, fieldTypeOf(entry)])), before.custom, storedText);
         if (!canChangeBody()) {
             errors.push(...Object.keys(custom).filter(key => !Object.hasOwn(before.custom, key)).map(key => /** @type {const} */ ({ kind: 'invalid', key })));
         }
@@ -521,14 +534,13 @@ export function installGenerationParamsPanel() {
         try {
             for (const entry of supported) {
                 const { key, kind } = entry.param;
-                // A form value under a custom one of the same name stays as it is.
-                if (Object.hasOwn(custom, key)) continue;
-                const value = values.get(key);
-                // So does one that is kept out of the request.
-                if (value === undefined && before.excluded.includes(key)) continue;
-                const active = kind === 'toggle' ? value === true : value !== undefined;
-                setActive(entry, active);
-                if (active && kind === 'request') writeValue(entry, value);
+                if (removed.includes(key)) {
+                    setActive(entry, false);
+                } else if (values.has(key)) {
+                    const value = values.get(key);
+                    setActive(entry, kind === 'request' || value === true);
+                    if (kind === 'request') writeValue(entry, value);
+                }
             }
             const listed = (/** @type {string} */ key) => values.has(key) || Object.hasOwn(custom, key);
             await writeBodyChanges({ custom, excluded: before.excluded.filter(key => !listed(key)) }, before);
@@ -603,12 +615,18 @@ export function installGenerationParamsPanel() {
         const omitted = getOmittedParams(oai_settings);
         const requestEntries = jsonEntries.filter(entry => entry.param.kind === 'request' && isSupported(entry));
         const replyLimit = /** @type {HTMLInputElement} */ (document.getElementById('openai_max_tokens'));
-        /** @typedef {{ type: import('./json-view.js').FieldType, write: (value: unknown) => void }} BodyControl */
+        /** @typedef {{ type: import('./json-view.js').FieldType & { omittable?: boolean }, write: (value: unknown) => void }} BodyControl */
         const controls = findFormFields(body, [
             ...requestEntries.map(entry => ({
                 names: [entry.param.key],
                 value: readValue(entry),
-                target: /** @type {BodyControl} */ ({ type: fieldTypeOf(entry), write: value => writeValue(entry, value) }),
+                target: /** @type {BodyControl} */ ({
+                    type: { ...fieldTypeOf(entry), omittable: true },
+                    write: (value) => {
+                        setActive(entry, value !== undefined);
+                        if (value !== undefined) writeValue(entry, value);
+                    },
+                }),
             })),
             {
                 names: ['max_tokens', 'max_completion_tokens', 'max_output_tokens'],
@@ -658,13 +676,9 @@ export function installGenerationParamsPanel() {
         maximizeButton.focus();
     }
 
-    /** Folds everything below the title, up to the prompt list. @param {boolean} collapsed */
+    /** Folds the parameters. What extensions add between them stays. @param {boolean} collapsed */
     function setCollapsed(collapsed) {
-        const rest = [...document.querySelectorAll(PANEL_SCOPE)].flatMap(root => [...root.children])
-            .filter(element => bar.compareDocumentPosition(element) === Node.DOCUMENT_POSITION_FOLLOWING && !element.querySelector('#completion_prompt_manager'));
-        for (const element of [...bar.children, ...rest]) {
-            if (element !== titleButton) element.classList.toggle('tt-gp-collapsed', collapsed);
-        }
+        for (const root of document.querySelectorAll(PANEL_SCOPE)) root.classList.toggle('tt-gp-collapsed', collapsed);
         titleButton.setAttribute('aria-expanded', String(!collapsed));
         const icon = /** @type {HTMLElement} */ (titleButton.querySelector('i'));
         for (const name of ['fa-circle-chevron-up', 'up']) icon.classList.toggle(name, !collapsed);
@@ -706,7 +720,11 @@ export function installGenerationParamsPanel() {
         }
     });
 
-    document.getElementById('stream_toggle')?.closest('.range-block')?.classList.add('tt-gp-block');
+    const stream = document.getElementById('stream_toggle')?.closest('.range-block');
+    if (stream instanceof HTMLElement) {
+        stream.classList.add('tt-gp-block');
+        stream.dataset.ttKind = 'toggle';
+    }
     for (const entry of entries) {
         entry.block.classList.add('tt-gp-block');
         // Stable hooks for CSS, tests and future first-party panels.
@@ -759,9 +777,15 @@ export function installGenerationParamsPanel() {
         eventSource.on(eventName, () => {
             if (applying) return;
             sync();
-            // A text that could not be stored stays for the user to correct.
-            if (jsonMode && jsonText.value === storedText) renderJson();
+            if (!jsonMode) return;
+            // A text that could not be stored was meant for the preset or channel before.
+            if (hasDraft()) toastr.warning(translate('The unsaved text was dropped, because the preset or the connection changed.'));
+            renderJson();
         });
     }
+    // Another model can limit the values shown.
+    eventSource.on(event_types.CHATCOMPLETION_MODEL_CHANGED, () => {
+        if (!applying && jsonMode && !hasDraft()) renderJson();
+    });
     sync();
 }

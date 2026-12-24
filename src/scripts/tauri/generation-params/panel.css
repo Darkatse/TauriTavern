@@ -23,7 +23,11 @@
     cursor: pointer;
 }
 
-.tt-gp-collapsed {
+/* The parameters of upstream; what extensions add between them stays. */
+.tt-gp-collapsed .tt-gp-block,
+.tt-gp-collapsed > hr,
+.tt-gp-collapsed > [data-source],
+.tt-gp-collapsed > .tt-gp-bar > :not(.tt-gp-title) {
     display: none !important; /* outranks jQuery's inline `display` */
 }
 
@@ -166,7 +170,7 @@
 }
 
 /* Not sent; the box stays clear, because it is what turns the row on again. */
-.tt-gp-unused[data-tt-kind="request"] :is(.range-block-title > :not(.tt-gp-use), .range-block-title ~ *, .oneline-dropdown > :not(.tt-gp-use)) {
+.tt-gp-unused[data-tt-kind="request"] :is(.range-block-title > :not(.tt-gp-use), .range-block-title ~ [class], .oneline-dropdown > :not(.tt-gp-use)) {
     opacity: 0.45;
 }
 
@@ -205,8 +209,12 @@
     margin-inline-start: 6px;
 }
 
+.tt-gp-block[data-tt-kind="toggle"] {
+    justify-content: flex-start;
+}
+
 /* What belongs to a toggle starts below its label. */
-.tt-gp-block[data-tt-kind="toggle"] > :not(.checkbox_label) {
+.tt-gp-block[data-tt-kind="toggle"] > :not(.checkbox_label, .tt-gp-hint) {
     box-sizing: border-box;
     padding-inline-start: var(--tt-gp-box);
 }
@@ -283,7 +291,8 @@
 }
 
 .tt-gp-block > .checkbox_label {
-    flex: 1;
+    flex: 0 1 auto;
+    width: auto;
 }
 
 /* Number blocks: label left, number box right, no range track. */
@@ -390,4 +399,38 @@
 /* The current choice of a drawer stands on the row of its title. */
 .tt-gp-block .inline-drawer-header small.flexBasis100p {
     flex-basis: auto;
+}
+
+@media (pointer: coarse) {
+    .tt-gp-hint,
+    .tt-gp-remove {
+        min-width: 36px;
+        min-height: 36px;
+    }
+
+    .tt-gp-compact,
+    .tt-gp-block .oneline-dropdown,
+    .tt-gp-block > .checkbox_label,
+    .tt-gp-block > .range-block-title,
+    .tt-gp-block > .inline-drawer-header {
+        min-height: 36px;
+    }
+
+    /* The box keeps its size and answers around it. */
+    .tt-gp-use {
+        overflow: visible;
+    }
+
+    .tt-gp-use::after {
+        position: absolute;
+        inset: -10px;
+        content: "";
+    }
+}
+
+/* With the keyboard open on a small screen, the text needs the room. */
+@media (max-height: 500px) {
+    #tt-gp-body-hint {
+        display: none;
+    }
 }

@@ -19,6 +19,18 @@ const LOCKED_KEYS = new Set(['model', 'stream']);
 /** @param {unknown} value @returns {value is Record<string, unknown>} */
 const isObject = value => typeof value === 'object' && value !== null && !Array.isArray(value);
 
+/** Providers write the same name as `top_p` or `topP`. */
+const plain = (/** @type {string} */ name) => name.replaceAll('_', '').toLowerCase();
+
+/**
+ * Whether custom parameters replace a parameter of the form, by its name or inside a group.
+ * @param {Record<string, unknown>} custom
+ * @param {string} name
+ */
+export function replacesParam(custom, name) {
+    return Object.entries(custom).some(([key, value]) => [key, ...(isObject(value) ? Object.keys(value) : [])].some(field => plain(field) === plain(name)));
+}
+
 /**
  * Finds the fields that hold the values of the form's controls. Providers name them in their own
  * way and may group them, as Gemini does with `generationConfig.topP` for `top_p`.
@@ -28,7 +40,6 @@ const isObject = value => typeof value === 'object' && value !== null && !Array.
  * @returns {Map<string, T>} By path: `key` or `group.key`
  */
 export function findFormFields(baseline, controls) {
-    const plain = (/** @type {string} */ name) => name.replaceAll('_', '').toLowerCase();
     const fields = Object.entries(baseline).flatMap(([key, value]) => [
         { path: key, name: plain(key), value },
         ...(isObject(value) ? Object.entries(value).map(([child, item]) => ({ path: `${key}.${child}`, name: plain(child), value: item })) : []),
@@ -76,9 +87,10 @@ export function buildShownBody(baseline, placeholders, { custom, excluded }) {
  * @param {Record<string, unknown>} baseline
  * @param {ReadonlyMap<string, string>} placeholders
  * @param {BodyChanges} changes Changes so far
- * @param {ReadonlyMap<string, FieldType>} formFields Fields a control of the form holds, by path
+ * @param {ReadonlyMap<string, FieldType & { omittable?: boolean }>} formFields Fields a control of the form holds, by path
  * @returns {BodyChanges & { form: Map<string, unknown>, errors: BodyError[] }} `form` has the new
- *   values of the form's controls; nothing is to be stored when there are errors
+ *   values of the form's controls, `undefined` for one to leave out; nothing is to be stored when
+ *   there are errors
  */
 export function diffBody(text, baseline, placeholders, changes, formFields) {
     const custom = { ...changes.custom };
@@ -112,17 +124,20 @@ export function diffBody(text, baseline, placeholders, changes, formFields) {
         if (LOCKED_KEYS.has(key) || isPlaceholder) {
             errors.push({ kind: 'locked', key });
         } else if (!has) {
+            const wasCustom = Object.hasOwn(custom, key);
             delete custom[key];
-            if (Object.hasOwn(baseline, key)) excluded.add(key);
+            if (!wasCustom && formFields.get(key)?.omittable) form.set(key, undefined);
+            else if (Object.hasOwn(baseline, key)) excluded.add(key);
         } else {
             excluded.delete(key);
             const base = baseline[key];
             if (!Object.hasOwn(custom, key) && isObject(value) && isObject(base)) {
                 // A group is stored whole, which would freeze it. What a control holds goes there instead.
                 value = { ...value };
-                for (const child of Object.keys(value)) {
+                for (const child of Object.keys(base)) {
                     const field = formFields.get(`${key}.${child}`);
-                    if (!field || value[child] === base[child] || !isValid(value[child], field)) continue;
+                    const holds = Object.hasOwn(value, child) ? field && isValid(value[child], field) : field?.omittable;
+                    if (!holds || value[child] === base[child]) continue;
                     form.set(`${key}.${child}`, value[child]);
                     value[child] = base[child];
                 }

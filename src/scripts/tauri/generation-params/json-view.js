@@ -29,12 +29,16 @@ export function serializeParams(items, custom) {
 /**
  * A catalog key with a value its control cannot hold is a custom parameter too: the text is the
  * final word, and the provider judges the value.
+ *
+ * Only what differs from `before` is reported for the form, so untouched values keep following the
+ * preset and the model.
  * @param {string} text
  * @param {ReadonlyMap<string, FieldType>} schema
  * @param {Record<string, unknown>} [current] Custom parameters so far; their keys stay custom
- * @returns {{ values: Map<string, unknown>, custom: Record<string, unknown>, errors: ParseError[] }}
+ * @param {string} [before] The text before the edit
+ * @returns {{ values: Map<string, unknown>, removed: string[], custom: Record<string, unknown>, errors: ParseError[] }}
  */
-export function parseParams(text, schema, current = {}) {
+export function parseParams(text, schema, current = {}, before = '{}') {
     /** @type {ParseError[]} */
     const errors = [];
     /** @type {unknown} */
@@ -42,12 +46,13 @@ export function parseParams(text, schema, current = {}) {
     try {
         parsed = JSON.parse(text);
     } catch (error) {
-        return { values: new Map(), custom: {}, errors: [{ kind: 'syntax', detail: error instanceof Error ? error.message : String(error) }] };
+        return { values: new Map(), removed: [], custom: {}, errors: [{ kind: 'syntax', detail: error instanceof Error ? error.message : String(error) }] };
     }
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-        return { values: new Map(), custom: {}, errors: [{ kind: 'syntax', detail: 'expected an object' }] };
+        return { values: new Map(), removed: [], custom: {}, errors: [{ kind: 'syntax', detail: 'expected an object' }] };
     }
 
+    const shown = JSON.parse(before);
     const values = new Map();
     /** @type {Record<string, unknown>} */
     const custom = {};
@@ -55,6 +60,8 @@ export function parseParams(text, schema, current = {}) {
         const field = schema.get(key);
         if (!field || Object.hasOwn(current, key)) {
             custom[key] = value;
+        } else if (Object.hasOwn(shown, key) && JSON.stringify(shown[key]) === JSON.stringify(value)) {
+            continue;
         } else if (isValid(value, field)) {
             values.set(key, value);
         } else if (field.type === 'boolean' || field.type === 'text') {
@@ -64,7 +71,8 @@ export function parseParams(text, schema, current = {}) {
             custom[key] = value;
         }
     }
-    return { values, custom, errors };
+    const removed = Object.keys(shown).filter(key => schema.has(key) && !Object.hasOwn(parsed, key));
+    return { values, removed, custom, errors };
 }
 
 /**

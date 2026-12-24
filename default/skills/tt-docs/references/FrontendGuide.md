@@ -214,9 +214,9 @@ src/
 - 「用不用」与「显示不显示」是两件事。请求参数行首的勾选框决定是否发送，不发送时保留原值；开关类沿用上游的勾选框。「显示哪些参数」只改变界面，隐藏的参数照常生效，并在那里标明「在用」。用户没有选择过时，显示正在使用的参数；没有条目的 Logit 偏置不算在用。旧预设缺少 Fast Mode 字段时明确关闭。
 - 不发送的请求参数保存在预设 `extensions.tauritavern.omit_params`，显隐仅保存在设备上。旧预设保持原行为，可以不发送的范围限于可选参数，不能删除 `messages`、`model` 等结构字段。
 - Prompt 组装和生成判断使用本次生效设置，`createGenerationParameters()` 出口统一省略字段；用户显式配置的 Additional Parameters 仍拥有最终覆盖权。
-- `</>` 在面板内展开完整参数对象。改动在停顿、离开编辑器或收起时保存；无法保存的文本留在原处并说明原因，此时不能收起。表单能容纳的值写回上游控件；其余的键和值都是自定义参数，写入当前来源的 Additional Parameters（`include_body`），由后端在最后覆盖请求。界面不判断它们是否有效，由服务商判断。已经是自定义参数的键保持自定义，表单里同名的行变淡。
-- 控件的说明文字（`.toggle-description`、`.range-input-description`）由 `block-hints.js` 收进标题旁的说明按钮：悬停显示，点击在原位展开，只取当前来源适用的部分。上游元素与 id 保留，新增说明照常写在 `index.html`。标题旁的文档链接移到说明末尾，一行只有一个说明图标。标题「请求参数管理」收起其下到提示词列表为止的全部内容，状态只记在设备上。数字控件占一行，滑块参数之外的见 `COMPACT_CONTROL_IDS`。
-- 「编辑完整请求体」（`body-editor.js`、`request-body.js`）显示服务商收到的请求体：底稿来自 `api.dev.requestInspector.previewBaseBody()`，聊天与工具以占位文字代替。扩展与预设脚本在 `CHAT_COMPLETION_SETTINGS_READY` 或 `fetch` 处的改写发生在此之后，不在其中。保存的只是与底稿的最小差异：控件原样写入请求体的字段写回控件，包括分组里的（如 `generationConfig.topP`）；其余改动写入 `include_body`，删除写入 `exclude_body`；没有改动的字段继续跟随渠道、模型与预设。后端按顶层字段替换，所以改动分组里的其他内容时整组固定下来。`model`、`stream` 与占位字段不能在这里改，它们有各自的入口，应用也依赖它们。
+- `</>` 在面板内展开完整参数对象。改动在停顿、离开编辑器或收起时保存；无法保存的文本留在原处并说明原因，此时不能收起；切换预设或连接会放弃它并提示。只写回改动的键，没有改动的继续跟随预设与模型。表单能容纳的值写回上游控件；其余的键和值都是自定义参数，写入当前来源的 Additional Parameters（`include_body`），由后端在最后覆盖请求。界面不判断它们是否有效，由服务商判断。已经是自定义参数的键保持自定义，表单里同名的行变淡，包括写在分组里的（如 `generationConfig.topP`）。附加参数含没加引号的宏时，YAML 无法原样写回，面板不修改它。
+- 控件的说明文字（`.toggle-description`、`.range-input-description`）由 `block-hints.js` 收进标题旁的说明按钮：悬停显示，点击在原位展开，只取当前来源适用的部分。上游元素与 id 保留，新增说明照常写在 `index.html`。标题旁的文档链接移到说明末尾，一行只有一个说明图标。标题「请求参数管理」收起其下的参数，状态只记在设备上；扩展插在其间的内容保持显示。数字控件占一行，滑块参数之外的见 `COMPACT_CONTROL_IDS`。
+- 「编辑完整请求体」（`body-editor.js`、`request-body.js`）显示服务商收到的请求体：底稿来自 `api.dev.requestInspector.previewBaseBody()`，聊天与工具以占位文字代替。扩展与预设脚本在 `CHAT_COMPLETION_SETTINGS_READY` 或 `fetch` 处的改写发生在此之后，不在其中。保存的只是与底稿的最小差异：控件原样写入请求体的字段写回控件，包括分组里的（如 `generationConfig.topP`）；删除控件持有的可选参数等于取消勾选；其余改动写入 `include_body`，其余删除写入 `exclude_body`；没有改动的字段继续跟随渠道、模型与预设。后端按顶层字段替换，所以改动分组里的其他内容时整组固定下来。`model`、`stream` 与占位字段不能在这里改，它们有各自的入口，应用也依赖它们。
 - 自定义参数属于端点：`editAdditionalParameters()` 触发 `ADDITIONAL_PARAMETERS_EDITED`，Connection Manager 随即记入当前渠道。其他参数属于预设。编辑框不是最终请求预览；最终发出的请求在[请求查看器](CurrentState/RequestInspector.md)里看。
 
 ## 6.5 CodeMirror 编辑器
@@ -282,7 +282,7 @@ src/
 - 选中的模型记在 `selectedItem.model`。模型菜单的选项值是 `api.models` 的 ID（`modelTarget:<id>:<model>`），始终指明模型。
 - 需要平铺模型的界面使用 `listSavedModelTargets()`，它为每个模型返回一项；用 `modelTargetKey()` 区分，用 `modelTargetLabel()` 显示。
 - 模型的上限（温度、惩罚项）只在使用该模型时代替用户或预设的数值：换到容得下的模型时恢复，保存预设与设置时写入原来的数值。见 `openai.js` 的 `modelLimits`。上下文长度没有模型上限，由用户填写；预设里的 `max_context_unlocked` 只为与 SillyTavern 交换而保留。
-- 模型列表（`connection-manager/channel-models.js`）位于 API 面板中各来源的模型控件处，用户在列表里的改动（填写、挑选、移除、全部加入）立即写入当前渠道；从别处设置的模型不算改动。面板显示的 API、格式、地址或反代与渠道保存的不同时，列表不属于该渠道，和面板其他字段一样是草稿：保存、另存或新建时写入，切换条目时丢弃。其他字段不自动保存，否则试一下别的来源就会覆盖渠道。单选按钮标出正在使用的模型，选择它等同于执行 `/model`；每行的测试按钮用面板当前的连接向该模型发一条短消息，不切换模型，原 `#test_api_button` 随之收起。Custom 来源隐藏原有的模型 ID 与可用模型控件，但它们仍是设置的所有者；其他来源保留自己的下拉框。
+- 模型列表（`connection-manager/channel-models.js`）位于 API 面板中各来源的模型控件处，用户在列表里的改动（填写、挑选、移除、全部加入）立即写入当前渠道；从别处设置的模型不算改动。面板显示的 API、格式、地址、反代或密钥与渠道保存的不同时，列表不属于该渠道，和面板其他字段一样是草稿：保存、另存或新建时写入，切换条目时丢弃。其他字段不自动保存，否则试一下别的来源就会覆盖渠道。单选按钮标出正在使用的模型，选择它等同于执行 `/model`；每行的测试按钮用面板当前的连接向该模型发一条短消息，不切换模型，原 `#test_api_button` 随之收起。Custom 来源隐藏原有的模型 ID 与可用模型控件，但它们仍是设置的所有者；其他来源保留自己的下拉框。
 - 「+」新建 Model Target，只问名称。已有的 Connection Profile 继续可用、可改、可删，新建只保留 `/profile-create` 与「另存为」。
 - API 类型 `#main_api` 决定其下的全部内容，渠道选择器紧随其后。`#tt_api_advanced` 收纳不常用的项，放在各 API 区块之外：Panel Runtime 会把未使用的区块移出页面，而自动连接与查看密钥对所有 API 有效。只用于 Chat Completion 的项加 `.tt-chat-completion-only`。
 - 模型在别处被改变时（预设、`/model`、原下拉框），列表只有一个模型则替换它，有多个则加入列表。拉取模型会用面板当前的设置连接一次，连接失败时仍可手填。

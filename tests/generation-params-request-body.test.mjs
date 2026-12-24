@@ -49,7 +49,7 @@ test('fields the app fills in or depends on cannot be changed', () => {
 
 test('a control inside a group keeps the group following the form', () => {
     const body = { generationConfig: { temperature: 1, topP: 0.9, thinkingConfig: { includeThoughts: true } } };
-    const number = { type: 'number', min: 0, max: 2 };
+    const number = { type: 'number', min: 0, max: 2, omittable: true };
     const fields = findFormFields(body, [
         { names: ['temperature'], value: 1, target: number },
         { names: ['top_p'], value: 0.9, target: number },
@@ -61,6 +61,10 @@ test('a control inside a group keeps the group following the form', () => {
     const both = diff({ temperature: 0.5, topP: 0.8, thinkingConfig: { includeThoughts: true } });
     assert.deepEqual([...both.form], [['generationConfig.temperature', 0.5], ['generationConfig.topP', 0.8]]);
     assert.deepEqual(both.custom, {});
+
+    const removed = diff({ temperature: 1, thinkingConfig: { includeThoughts: true } });
+    assert.deepEqual([...removed.form], [['generationConfig.topP', undefined]]);
+    assert.deepEqual(removed.custom, {});
 
     // The group is replaced whole, so it carries the new temperature as well.
     const mixed = diff({ temperature: 0.5, topP: 0.9, thinkingConfig: { thinkingBudget: 100 } });

@@ -28,6 +28,14 @@ test('a custom parameter wins over the form and stays custom', () => {
     assert.deepEqual(custom, current);
 });
 
+test('untouched values are not written back, and only removed ones are turned off', () => {
+    const before = '{"temperature": 0.755, "top_k": 3, "reasoning_effort": "low"}';
+    const { values, removed, custom } = parseParams('{"temperature": 0.755, "top_k": 5}', schema, {}, before);
+    assert.deepEqual([...values], [['top_k', 5]]);
+    assert.deepEqual(removed, ['reasoning_effort']);
+    assert.deepEqual(custom, {});
+});
+
 test('malformed input is a syntax error, not a partial apply', () => {
     for (const text of ['{', '[]', '42', 'null']) {
         const { values, errors } = parseParams(text, schema);

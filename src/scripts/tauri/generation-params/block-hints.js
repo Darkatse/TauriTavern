@@ -55,24 +55,20 @@ export function installBlockHints(scope) {
         if (!label) return [];
         const link = /** @type {HTMLElement | null} */ (label.querySelector('a.fa-circle-question'));
         const folded = link ? [...descriptions, moveDocsLink(link, descriptions[descriptions.length - 1])] : descriptions;
+        const name = label.textContent?.replace(/\s+/g, ' ').trim() ?? '';
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'tt-gp-hint';
-        button.ariaLabel = translate('Show description');
+        button.ariaLabel = `${translate('Show description')}: ${name}`;
         button.innerHTML = '<i class="fa-solid fa-circle-info" aria-hidden="true"></i>';
         const setOpen = (/** @type {boolean} */ open) => {
             button.setAttribute('aria-expanded', String(open));
             for (const description of folded) description.classList.toggle('tt-gp-hint-folded', !open);
         };
-        button.addEventListener('click', event => {
-            // Inside a label the click would also reach its control.
-            event.preventDefault();
-            setOpen(button.ariaExpanded !== 'true');
-        });
+        button.addEventListener('click', () => setOpen(button.ariaExpanded !== 'true'));
         setOpen(false);
-        // Localization replaces the contents of a label whose key is not for an attribute (`[title]…`).
-        const isReplaced = label.getAttribute('data-i18n')?.split(';').some(key => !key.startsWith('['));
-        if (isReplaced) label.after(button); else label.append(button);
+        // Inside a label it would become part of the control's name, and a near miss would switch the control.
+        if (label.matches('label')) label.after(button); else label.append(button);
         return [{ button, descriptions, link }];
     });
 
