@@ -1,6 +1,8 @@
 import { event_types, eventSource, online_status } from '../../../script.js';
 import { t } from '../../i18n.js';
 import { chat_completion_sources, getChatCompletionModelControl, model_list, oai_settings, testApiConnection } from '../../openai.js';
+import { Popup } from '../../popup.js';
+import { getActiveSecretId } from '../../secrets.js';
 import { connectCurrentApiAndWait, getModelOptions } from '../../slash-commands.js';
 
 /**
@@ -23,7 +25,7 @@ async function fetchOfferedModels() {
 /** What the offered models depend on. */
 function connectionKey() {
     const { chat_completion_source, custom_api_format, custom_url, reverse_proxy } = oai_settings;
-    return JSON.stringify([chat_completion_source, custom_api_format, custom_url, reverse_proxy]);
+    return JSON.stringify([chat_completion_source, custom_api_format, custom_url, reverse_proxy, getActiveSecretId()]);
 }
 
 /**
@@ -56,16 +58,18 @@ function hideCustomModelFields() {
  * the connection offers, its paper plane sends that model a test message, and its radio button
  * selects the model in use.
  *
- * Like the rest of the panel it is a draft: saving a Connection Manager item stores it.
+ * What the user changes in the list goes to `saveModels` at once. A list it does not take is a draft
+ * until a Connection Manager item is saved, like the rest of the panel.
  * @param {object} options
  * @param {(model: string) => Promise<unknown>} options.useModel Puts a model in use
  * @param {(model: string) => void} options.onModelInUse Called with the model in use, wherever it was set
+ * @param {(models: string[]) => Promise<boolean>} options.saveModels Stores the list; whether it did
  * @param {() => void} options.onSourceChanged Called when another source is selected, to `load` its list
  * @returns {{ load: (models: string[]) => void, read: () => string[], current: () => string }} `load`
  *   shows a saved list, or only the model in use when it is empty; `read` returns the list and
  *   `current` the model in use
  */
-export function installChannelModels({ useModel, onModelInUse, onSourceChanged }) {
+export function installChannelModels({ useModel, onModelInUse, saveModels, onSourceChanged }) {
     const block = document.createElement('div');
     block.id = 'tt_channel_models';
     const toolbar = document.createElement('div');
@@ -96,6 +100,8 @@ export function installChannelModels({ useModel, onModelInUse, onSourceChanged }
     /** @type {HTMLInputElement | null} */
     let picking = null;
     let saved = '';
+    /** Whether the list belongs to a saved connection, rather than showing only the model in use. */
+    let isSavedList = false;
 
     const boxes = () => [.../** @type {NodeListOf<HTMLInputElement>} */ (list.querySelectorAll('.tt-channel-model > .text_pole'))];
     const radioOf = (/** @type {HTMLInputElement} */ box) => /** @type {HTMLInputElement} */ (box.parentElement.querySelector('input[type="radio"]'));
@@ -120,9 +126,10 @@ export function installChannelModels({ useModel, onModelInUse, onSourceChanged }
             choice.addEventListener('click', () => {
                 const box = picking;
                 closePicker();
-                box.value = model;
-                commit(box);
-                boxes().at(-1).focus();
+                setModel(box, model);
+                void commit(box);
+                // Not a text box: on touch screens it would open the keyboard.
+                boxes().at(-1).parentElement.querySelector('.tt-channel-pick').focus();
             });
             return choice;
         }));
@@ -156,23 +163,42 @@ export function installChannelModels({ useModel, onModelInUse, onSourceChanged }
     }
 
     /** Takes over a changed box: it goes in use when it was, or when no other model is. */
-    function commit(/** @type {HTMLInputElement} */ box) {
+    async function commit(/** @type {HTMLInputElement} */ box) {
         if (!box.value.trim()) {
-            drop(box);
+            await drop(box);
             return;
         }
         keepEmptyBox();
-        if (!inUse() || inUse() === box) void use(box);
+        if (!inUse() || inUse() === box) await use(box);
+        await save();
     }
 
     /** Takes a box out of the list; when it was in use, the first model left takes over. */
-    function drop(/** @type {HTMLInputElement} */ box) {
+    async function drop(/** @type {HTMLInputElement} */ box) {
         const wasInUse = inUse() === box;
         closePicker();
         box.parentElement.remove();
         keepEmptyBox();
         const next = boxes().find(other => other.value.trim());
-        if (wasInUse && next) void use(next);
+        if (wasInUse && next) await use(next);
+        await save();
+    }
+
+    /** Stores what the user changed. */
+    async function save() {
+        const models = read();
+        // An emptied list is still being edited.
+        if (models.length === 0 || models.join('\n') === saved) return;
+        try {
+            if (!await saveModels(models)) return;
+        } catch (error) {
+            console.error('Failed to save the model list', error);
+            toastr.error(String(error?.message ?? error), t`Could not save the model list`);
+            return;
+        }
+        saved = models.join('\n');
+        keepEmptyBox();
+        if (!status.textContent) status.textContent = t`Model list saved.`;
     }
 
     async function use(/** @type {HTMLInputElement} */ box) {
@@ -190,8 +216,8 @@ export function installChannelModels({ useModel, onModelInUse, onSourceChanged }
 
     function remove(/** @type {HTMLInputElement} */ box) {
         const index = boxes().indexOf(box);
-        drop(box);
-        boxes()[Math.min(index, boxes().length - 1)].focus();
+        void drop(box);
+        boxes()[Math.min(index, boxes().length - 1)].parentElement.querySelector('.tt-channel-remove').focus();
     }
 
     /** Tests a box's model without putting it in use. */
@@ -203,7 +229,7 @@ export function installChannelModels({ useModel, onModelInUse, onSourceChanged }
             await testApiConnection(box.value.trim());
         } finally {
             icon.className = 'fa-fw fa-solid fa-paper-plane';
-            keepEmptyBox();
+            updateRow(box);
         }
     }
 
@@ -214,18 +240,19 @@ export function installChannelModels({ useModel, onModelInUse, onSourceChanged }
         radio.type = 'radio';
         radio.name = 'tt_channel_model_in_use';
         radio.title = t`Use this model`;
-        radio.setAttribute('aria-label', t`Use this model`);
         const box = document.createElement('input');
         box.className = 'text_pole';
         box.value = value;
         box.autocomplete = 'off';
         box.placeholder = t`Model ID`;
         box.setAttribute('aria-label', t`Model ID`);
-        radio.disabled = !value;
         radio.addEventListener('change', () => void use(box));
-        box.addEventListener('input', keepEmptyBox);
+        box.addEventListener('input', () => {
+            updateRow(box);
+            keepEmptyBox();
+        });
         // On leaving the box: half-typed IDs must not reach the setting.
-        box.addEventListener('change', () => commit(box));
+        box.addEventListener('change', () => void commit(box));
         box.addEventListener('keydown', (event) => {
             if (event.key !== 'Enter' || event.isComposing) return;
             event.preventDefault();
@@ -234,30 +261,47 @@ export function installChannelModels({ useModel, onModelInUse, onSourceChanged }
         });
         const tester = iconButton('paper-plane', t`Test Message`, () => void test(box, tester));
         tester.classList.add('tt-channel-test');
+        const pick = iconButton('magnifying-glass', t`Pick a model`, () => void togglePicker(box));
+        pick.classList.add('tt-channel-pick');
+        const remover = iconButton('xmark', t`Remove`, () => remove(box));
+        remover.classList.add('tt-channel-remove');
+        for (const control of [radio, tester, pick, remover]) control.dataset.action = control.title;
         tester.title = t`Verifies your API connection by sending a short test message. Be aware that you'll be credited for it!`;
         row.append(
             radio,
             box,
-            iconButton('magnifying-glass', t`Pick a model`, () => void togglePicker(box)),
+            pick,
             tester,
-            iconButton('xmark', t`Remove`, () => remove(box)),
+            remover,
         );
         list.append(row);
+        updateRow(box);
         return box;
+    }
+
+    /** Brings the controls beside a box in line with its model, their names included. */
+    function updateRow(/** @type {HTMLInputElement} */ box) {
+        const model = box.value.trim();
+        for (const control of /** @type {NodeListOf<HTMLElement>} */ (box.parentElement.querySelectorAll('[data-action]'))) {
+            control.ariaLabel = model ? `${control.dataset.action}: ${model}` : control.dataset.action;
+        }
+        radioOf(box).disabled = !model;
+        const tester = /** @type {HTMLButtonElement} */ (box.parentElement.querySelector('.tt-channel-test'));
+        tester.disabled = !model || tester.querySelector('.fa-spin') !== null;
+    }
+
+    function setModel(/** @type {HTMLInputElement} */ box, /** @type {string} */ model) {
+        box.value = model;
+        updateRow(box);
     }
 
     function keepEmptyBox() {
         const last = boxes().at(-1);
         if (!last || last.value.trim()) addBox();
-        for (const box of boxes()) {
-            radioOf(box).disabled = !box.value.trim();
-            const tester = /** @type {HTMLButtonElement} */ (box.parentElement.querySelector('.tt-channel-test'));
-            tester.disabled = !box.value.trim() || tester.querySelector('.fa-spin') !== null;
-        }
-        status.textContent = read().join('\n') === saved ? '' : t`Save above to keep this model list.`;
+        status.textContent = read().join('\n') === saved ? '' : t`Save above, or create a connection with "+", to keep this model list.`;
     }
 
-    /** Follows a model set elsewhere: it replaces a lone model, and joins a list of several. */
+    /** Follows a model set elsewhere: it joins the list, or replaces a lone model that nothing saved. */
     function syncModelInUse() {
         const model = liveModel();
         if (!model) return;
@@ -266,8 +310,8 @@ export function installChannelModels({ useModel, onModelInUse, onSourceChanged }
         const filled = boxes().filter(box => box.value.trim());
         let box = filled.find(other => other.value.trim() === model);
         if (!box) {
-            box = filled.length === 1 ? filled[0] : boxes().find(other => !other.value.trim()) ?? addBox();
-            box.value = model;
+            box = filled.length === 1 && !isSavedList ? filled[0] : boxes().find(other => !other.value.trim()) ?? addBox();
+            setModel(box, model);
         }
         keepEmptyBox();
         radioOf(box).checked = true;
@@ -282,7 +326,14 @@ export function installChannelModels({ useModel, onModelInUse, onSourceChanged }
     }
 
     function load(/** @type {string[]} */ models) {
-        fill(models);
+        isSavedList = models.length > 0;
+        // Another model of the same channel: nothing to rebuild.
+        if (isSavedList && read().join('\n') === models.join('\n')) {
+            closePicker();
+            syncModelInUse();
+        } else {
+            fill(models);
+        }
         saved = read().join('\n');
         keepEmptyBox();
     }
@@ -308,9 +359,14 @@ export function installChannelModels({ useModel, onModelInUse, onSourceChanged }
         const before = read();
         const merged = [...new Set([...before, ...offered])];
         fill(merged);
+        await save();
         status.prepend(t`Added ${merged.length - before.length} models.`, ' ');
     });
-    toolbar.append(heading, pullAll, iconButton('trash-can', t`Remove all but the model in use`, () => fill([])));
+    toolbar.append(heading, pullAll, iconButton('trash-can', t`Remove all but the model in use`, async () => {
+        if (read().length > 1 && !await Popup.show.confirm(t`Keep only the model in use?`, t`The other models are removed from the list.`)) return;
+        fill([]);
+        await save();
+    }));
 
     search.addEventListener('input', renderChoices);
     search.addEventListener('keydown', (event) => {

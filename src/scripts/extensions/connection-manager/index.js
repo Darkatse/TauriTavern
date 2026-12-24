@@ -1,6 +1,6 @@
 import { DOMPurify, Fuse } from '../../../lib.js';
 
-import { activateSendButtons, deactivateSendButtons, event_types, eventSource, main_api, online_status, saveSettingsDebounced, withConnectionValidationSuspended } from '../../../script.js';
+import { activateSendButtons, deactivateSendButtons, event_types, eventSource, flushSettings, main_api, online_status, saveSettingsDebounced, withConnectionValidationSuspended } from '../../../script.js';
 import { extension_settings, getContext, renderExtensionTemplateAsync } from '../../extensions.js';
 import { callGenericPopup, Popup, POPUP_RESULT, POPUP_TYPE } from '../../popup.js';
 import { SlashCommand } from '../../slash-commands/SlashCommand.js';
@@ -14,7 +14,7 @@ import { SlashCommandParser } from '../../slash-commands/SlashCommandParser.js';
 import { SlashCommandScope } from '../../slash-commands/SlashCommandScope.js';
 import { collapseSpaces, getUniqueName, isFalseBoolean, isTrueBoolean, isValidUrl, uuidv4, waitUntilCondition } from '../../utils.js';
 import { t } from '../../i18n.js';
-import { getSecretLabelById, resolveSecretKey, SECRET_KEYS } from '../../secrets.js';
+import { getActiveSecretId, getSecretLabelById, resolveSecretKey, SECRET_KEYS } from '../../secrets.js';
 import { oai_settings, setConnectionOwner } from '../../openai.js';
 import { connectCurrentApi } from '../../slash-commands.js';
 import { performFuzzySearch } from '/scripts/power-user.js';
@@ -41,6 +41,8 @@ const CONNECTION_ITEM_KIND = {
 
 /** @type {ReturnType<typeof installChannelModels>} The model list of the API panel. */
 let channelModels;
+/** @type {LlmModelTarget | null} The channel whose models the list shows. */
+let listedChannel = null;
 
 const DEFAULT_SETTINGS = {
     profiles: [],
@@ -482,20 +484,18 @@ function applyModelTargetAdapterHints(target) {
     saveSettingsDebounced();
 }
 
+/** What makes up a channel's connection, besides its key. */
+const MODEL_TARGET_ROUTE_FIELDS = Object.freeze(['api', 'custom-api-format', 'api-url', 'proxy']);
+
 /**
- * Reads the current UI state as a model-only target.
- * @param {LlmModelTarget} target Model target to populate
+ * Reads the connection the API panel shows.
+ * @param {LlmModelTarget} target Model target to populate; its mode is set
  * @returns {Promise<void>}
  */
-async function readModelTargetFromCommands(target) {
-    const mode = main_api === 'openai' ? 'cc' : 'tc';
-
-    target.schemaVersion = MODEL_TARGET_SCHEMA_VERSION;
-    target.kind = MODEL_TARGET_KIND;
-    target.mode = mode;
+async function readModelTargetRoute(target) {
     target.api = await requireManagedCommand('api');
 
-    if (mode === 'cc') {
+    if (target.mode === 'cc') {
         setOptionalField(target, 'custom-api-format', await executeManagedCommand('custom-api-format'));
         if (modelTargetSupportsReverseProxy(target)) {
             setOptionalField(target, 'proxy', await executeManagedCommand('proxy'));
@@ -508,6 +508,18 @@ async function readModelTargetFromCommands(target) {
     }
 
     setOptionalField(target, 'api-url', await executeManagedCommand('api-url', '', { quiet: 'true' }));
+}
+
+/**
+ * Reads the current UI state as a model-only target.
+ * @param {LlmModelTarget} target Model target to populate
+ * @returns {Promise<void>}
+ */
+async function readModelTargetFromCommands(target) {
+    target.schemaVersion = MODEL_TARGET_SCHEMA_VERSION;
+    target.kind = MODEL_TARGET_KIND;
+    target.mode = main_api === 'openai' ? 'cc' : 'tc';
+    await readModelTargetRoute(target);
     target.model = await requireManagedCommand('model', '', { quiet: 'true' });
     if (target.mode === 'cc') {
         const models = channelModels.read();
@@ -1040,6 +1052,15 @@ function setModelTargetModels(target, models) {
 }
 
 /**
+ * Shows a channel's models in the API panel, or only the model in use without one.
+ * @param {LlmModelTarget | null} target Model target
+ */
+function showChannelModels(target) {
+    listedChannel = target;
+    channelModels.load(target ? modelTargetModels(target) : []);
+}
+
+/**
  * Updates a model target from the current settings.
  * @param {LlmModelTarget} target Model target
  * @returns {Promise<void>}
@@ -1053,7 +1074,7 @@ async function updateModelTarget(target) {
     setSelectedItemRef({ kind: CONNECTION_ITEM_KIND.MODEL_TARGET, id: target.id, model: channelModels.current() });
     if (target.mode === 'cc') {
         // The list in the panel is the saved one now.
-        channelModels.load(modelTargetModels(target));
+        showChannelModels(target);
     }
 }
 
@@ -1410,15 +1431,41 @@ export async function init() {
                 void refreshSelection();
             }
         },
+        saveModels: saveChannelModels,
         onSourceChanged: loadChannelModels,
     });
+    /**
+     * Stores an edited list in the selected channel. Its other settings wait for the save button:
+     * trying another source or address must not overwrite the channel. Models of such a connection
+     * are not the channel's either, so the list waits with them.
+     */
+    async function saveChannelModels(/** @type {string[]} */ models) {
+        const channel = listedChannel;
+        if (!channel) return false;
+        const shown = /** @type {LlmModelTarget} */ ({ mode: channel.mode });
+        await readModelTargetRoute(shown);
+        // Another channel may have been selected meanwhile.
+        if (listedChannel !== channel || getSelectedItem()?.item !== channel
+            || MODEL_TARGET_ROUTE_FIELDS.some(field => shown[field] !== channel[field])
+            // Another key can offer other models. A channel without one uses whichever is active.
+            || (channel.secretRef && channel.secretRef.id !== getActiveSecretId())) return false;
+
+        const previous = structuredClone(channel);
+        setModelTargetModels(channel, models);
+        const current = channelModels.current();
+        setSelectedItemRef({ kind: CONNECTION_ITEM_KIND.MODEL_TARGET, id: channel.id, model: models.includes(current) ? current : channel.model });
+        await flushSettings(true);
+        await eventSource.emit(event_types.MODEL_TARGET_UPDATED, previous, channel);
+        await refreshSelection();
+        return true;
+    }
     /** Shows the selected channel's models in the API panel. */
     function loadChannelModels() {
         const selected = getSelectedItem();
         const isCurrentSource = selected?.kind === CONNECTION_ITEM_KIND.MODEL_TARGET
             && selected.item.mode === 'cc'
             && modelTargetSource(selected.item) === oai_settings.chat_completion_source;
-        channelModels.load(isCurrentSource ? modelTargetModels(selected.item) : []);
+        showChannelModels(isCurrentSource ? selected.item : null);
     }
     loadChannelModels();
 
@@ -1531,6 +1578,7 @@ export async function init() {
             toastr.success(t`Connection profile updated`, '', { timeOut: 1500 });
         } else if (selected.kind === CONNECTION_ITEM_KIND.MODEL_TARGET) {
             await updateModelTarget(selected.item);
+            await flushSettings(true);
             await eventSource.emit(event_types.MODEL_TARGET_UPDATED, oldItem, selected.item);
             await eventSource.emit(event_types.MODEL_TARGET_LOADED, selected.item.name);
             toastr.success(t`Connection saved`, '', { timeOut: 1500 });

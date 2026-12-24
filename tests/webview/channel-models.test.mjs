@@ -19,9 +19,15 @@ changeMainAPI('openai');
 
 const setModel = model => $('#custom_model_id').val(model).trigger('input');
 let reported;
+let accepts;
+let stored;
 const list = installChannelModels({
     useModel: async model => setModel(model),
     onModelInUse: model => { reported = model; },
+    saveModels: async (models) => {
+        if (accepts) stored.push(models);
+        return accepts;
+    },
     onSourceChanged: () => list.load([]),
 });
 afterAll(close);
@@ -38,6 +44,8 @@ function type(index, value) {
 }
 
 beforeEach(() => {
+    accepts = true;
+    stored = [];
     setModel('a');
     list.load([]);
 });
@@ -59,9 +67,12 @@ test('filling the last box adds an empty one without changing the model in use',
     expect(live.custom_model).toBe('c');
 });
 
-test('a model set elsewhere replaces a lone model and joins a list of several', () => {
+test('a model set elsewhere replaces a lone draft and joins a saved list', () => {
     setModel('x');
     expect(list.read()).toEqual(['x']);
+    list.load(['x']);
+    setModel('y');
+    expect(list.read()).toEqual(['x', 'y']);
     list.load(['x', 'y']);
     setModel('z');
     expect(list.read()).toEqual(['x', 'y', 'z']);
@@ -101,4 +112,25 @@ test('a model is tested with its own name while another one stays in use', async
     window.fetch = real;
     expect(requested).toEqual(['b']);
     expect(live.custom_model).toBe('a');
+});
+
+test('what the user changes is stored at once, and a list that is not taken stays a draft', async () => {
+    const hint = () => document.querySelector('#tt_channel_models > small').textContent;
+    type(1, 'b');
+    await expect.poll(() => stored).toEqual([['a', 'b']]);
+    part(0, 'button')[2].click();
+    await expect.poll(() => stored.at(-1)).toEqual(['b']);
+
+    // A model set elsewhere is not an edit of the list.
+    list.load(['a', 'b']);
+    stored = [];
+    setModel('z');
+    expect(stored).toEqual([]);
+
+    accepts = false;
+    type(boxes().length - 1, 'c');
+    await expect.poll(hint).toContain('Save above');
+    accepts = true;
+    type(boxes().length - 1, 'd');
+    await expect.poll(() => stored).toEqual([['a', 'b', 'z', 'c', 'd']]);
 });

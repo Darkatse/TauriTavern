@@ -278,7 +278,7 @@ src/
 - `model` 是默认模型；只有多个模型时才写 `models`（默认模型在首位）。单模型的 Target 与旧数据完全相同，不迁移，也不自动合并。读取一律经过 `modelTargetModels()`。
 - 选中的模型记在 `selectedItem.model`。模型菜单的选项值是 `api.models` 的 ID（`modelTarget:<id>:<model>`），始终指明模型。
 - 需要平铺模型的界面使用 `listSavedModelTargets()`，它为每个模型返回一项；用 `modelTargetKey()` 区分，用 `modelTargetLabel()` 显示。
-- 模型列表（`connection-manager/channel-models.js`）位于 API 面板中各来源的模型控件处，和面板其他字段一样是草稿：保存、另存或新建时写入，切换条目时丢弃。单选按钮标出正在使用的模型，选择它等同于执行 `/model`；每行的测试按钮用面板当前的连接向该模型发一条短消息，不切换模型，原 `#test_api_button` 随之收起。Custom 来源隐藏原有的模型 ID 与可用模型控件，但它们仍是设置的所有者；其他来源保留自己的下拉框。
+- 模型列表（`connection-manager/channel-models.js`）位于 API 面板中各来源的模型控件处，用户在列表里的改动（填写、挑选、移除、全部加入）立即写入当前渠道；从别处设置的模型不算改动。面板显示的 API、格式、地址或反代与渠道保存的不同时，列表不属于该渠道，和面板其他字段一样是草稿：保存、另存或新建时写入，切换条目时丢弃。其他字段不自动保存，否则试一下别的来源就会覆盖渠道。单选按钮标出正在使用的模型，选择它等同于执行 `/model`；每行的测试按钮用面板当前的连接向该模型发一条短消息，不切换模型，原 `#test_api_button` 随之收起。Custom 来源隐藏原有的模型 ID 与可用模型控件，但它们仍是设置的所有者；其他来源保留自己的下拉框。
 - 「+」新建 Model Target，只问名称。已有的 Connection Profile 继续可用、可改、可删，新建只保留 `/profile-create` 与「另存为」。
 - API 类型 `#main_api` 决定其下的全部内容，渠道选择器紧随其后。`#tt_api_advanced` 收纳不常用的项，放在各 API 区块之外：Panel Runtime 会把未使用的区块移出页面，而自动连接与查看密钥对所有 API 有效。只用于 Chat Completion 的项加 `.tt-chat-completion-only`。
 - 模型在别处被改变时（预设、`/model`、原下拉框），列表只有一个模型则替换它，有多个则加入列表。拉取模型会用面板当前的设置连接一次，连接失败时仍可手填。

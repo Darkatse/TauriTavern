@@ -42,6 +42,13 @@
     min-width: 0;
 }
 
+/* A channel can offer hundreds of models. */
+.tt-channel-model,
+.tt-channel-choices .list-group-item {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 32px;
+}
+
 .tt-channel-models {
     display: flex;
     flex-direction: column;

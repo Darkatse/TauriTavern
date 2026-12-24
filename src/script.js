@@ -855,6 +855,17 @@ function flushPendingSettingsSave(force = false) {
     return saveSettings(loopCounter);
 }
 
+/**
+ * Finishes saving the settings, for code whose next step reads them from the backend.
+ * @param {boolean} [force] Saves even when nothing is waiting to be saved
+ * @returns {Promise<void>} Rejects when they could not be saved
+ */
+export async function flushSettings(force = false) {
+    if (await flushPendingSettingsSave(force) === false) {
+        throw new Error(t`Settings could not be saved`);
+    }
+}
+
 function flushSessionState() {
     if (sessionStateFlushPromise) {
         return sessionStateFlushPromise;
