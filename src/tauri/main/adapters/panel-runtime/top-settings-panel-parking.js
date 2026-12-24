@@ -314,7 +314,7 @@ export function installTopSettingsPanelParking({ manager }) {
             pinnedSelectors: leftNavPinnedSelectors,
             afterHydrate: () => syncLeftNavMainApiUi(),
         }),
-        // #AdvancedFormatting stays connected: code outside the drawer reads and writes its controls.
+        // #AdvancedFormatting and #Backgrounds stay connected: code outside these drawers reads and writes them.
         registerDrawerParking(manager, {
             panelId: 'WorldInfo',
             // compat parks only the entry list, which holds nearly all World Info DOM. The lorebook
@@ -322,7 +322,6 @@ export function installTopSettingsPanelParking({ manager }) {
             parkedSelector: manager.profile === 'compat' ? '#world_popup_entries_list' : '#wi-holder',
         }),
         registerDrawerParking(manager, { panelId: 'user-settings-block', parkedSelector: '#user-settings-block-content' }),
-        registerDrawerParking(manager, { panelId: 'Backgrounds', parkedSelector: '#bg_tabs' }),
     ];
 
     /** @type {Array<[string, string]>} */
