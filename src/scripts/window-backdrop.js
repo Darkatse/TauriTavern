@@ -25,6 +25,7 @@ export function applyWindowBackdrop({ image, fitting } = {}) {
 export function installWindowBackdrop(context) {
     invoke = context.safeInvoke;
     subscribeWindowSnapshot(() => applyWindowBackdrop());
+    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyWindowBackdrop());
 }
 
 async function publishBackdrop() {
@@ -33,11 +34,11 @@ async function publishBackdrop() {
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = 1;
     const paint = canvas.getContext('2d');
-    paint.fillStyle = 'white';
-    paint.fillRect(0, 0, 1, 1);
-    paint.fillStyle = getComputedStyle(document.body).backgroundColor;
-    paint.fillRect(0, 0, 1, 1);
-    const color = Array.from(paint.getImageData(0, 0, 1, 1).data).slice(0, 3);
+    for (const element of [document.documentElement, document.body]) {
+        paint.fillStyle = getComputedStyle(element).backgroundColor;
+        paint.fillRect(0, 0, 1, 1);
+    }
+    const color = Array.from(paint.getImageData(0, 0, 1, 1).data);
     const visible = style.display !== 'none' && style.visibility === 'visible';
     let resourcePath = null;
     if (visible && style.backgroundImage !== 'none') {

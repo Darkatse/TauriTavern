@@ -117,6 +117,9 @@ pub(super) fn create_main_window(
         })
     };
 
+    #[cfg(any(target_os = "android", target_env = "ohos"))]
+    let builder = builder.background_color(crate::platform::window_layout::WEBVIEW_BACKGROUND);
+
     #[cfg(desktop)]
     // Desktop windows start hidden so restored size/position apply before first
     // paint. Mobile platforms do not use the window-state plugin.

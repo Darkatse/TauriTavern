@@ -62,7 +62,8 @@ pub enum DrawerBarMark {
 #[serde(rename_all = "camelCase")]
 pub struct WindowBackdropRequest {
     pub window_revision: u64,
-    pub color: [u8; 3],
+    /// RGBA without the web view's background, which only the host knows.
+    pub color: [u8; 4],
     /// Omitted for a color-only update; a null resource_path explicitly clears wallpaper.
     pub wallpaper: Option<WindowWallpaper>,
 }

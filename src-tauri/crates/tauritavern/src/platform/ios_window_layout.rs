@@ -11,8 +11,8 @@ use objc2_ui_kit::{
     NSLayoutConstraint, UIColor, UIGestureRecognizer, UIGestureRecognizerDelegate,
     UIGestureRecognizerState, UIImage, UIImageView, UILayoutGuide, UILayoutPriorityDefaultHigh,
     UIPanGestureRecognizer, UIScrollView, UIScrollViewContentInsetAdjustmentBehavior,
-    UIScrollViewKeyboardDismissMode, UIStatusBarStyle, UIView, UIViewAutoresizing,
-    UIViewLayoutRegion, UIViewLayoutRegionAdaptivityAxis,
+    UIScrollViewKeyboardDismissMode, UIStatusBarStyle, UITraitCollection, UITraitEnvironment,
+    UIView, UIViewAutoresizing, UIViewLayoutRegion, UIViewLayoutRegionAdaptivityAxis,
 };
 use tauri::{AppHandle, WebviewWindow};
 use tt_adapter_media::window_backdrop::{BackdropStrip, StripEdge};
@@ -28,7 +28,8 @@ struct WindowHostIvars {
     window: WebviewWindow,
     snapshot: RefCell<Option<WindowSnapshot>>,
     wallpaper_token: Cell<u64>,
-    color: Cell<[u8; 3]>,
+    color: Cell<[u8; 4]>,
+    color_view: Retained<UIView>,
     status_bar_style: Cell<UIStatusBarStyle>,
     strips: RefCell<Vec<VisibleStrip>>,
     /// The content viewport's edges, excluding the keyboard: the safe area, held below the
@@ -59,6 +60,12 @@ define_class!(
         fn layout_subviews(&self) {
             unsafe { let _: () = msg_send![super(self), layoutSubviews]; }
             self.publish_window();
+        }
+
+        #[unsafe(method(traitCollectionDidChange:))]
+        fn trait_collection_did_change(&self, previous: Option<&UITraitCollection>) {
+            unsafe { let _: () = msg_send![super(self), traitCollectionDidChange: previous]; }
+            self.update_status_bar_style();
         }
     }
 );
@@ -184,14 +191,26 @@ thread_local! {
 }
 
 impl WindowHost {
-    fn set_color(&self, color: [u8; 3]) {
+    fn set_color(&self, color: [u8; 4]) {
         self.ivars().color.set(color);
-        self.setBackgroundColor(Some(&UIColor::colorWithRed_green_blue_alpha(
-            f64::from(color[0]) / 255.0,
-            f64::from(color[1]) / 255.0,
-            f64::from(color[2]) / 255.0,
-            1.0,
-        )));
+        let [red, green, blue, alpha] = color.map(|channel| f64::from(channel) / 255.0);
+        self.ivars()
+            .color_view
+            .setBackgroundColor(Some(&UIColor::colorWithRed_green_blue_alpha(
+                red, green, blue, alpha,
+            )));
+    }
+
+    fn base_rgb(&self) -> [f64; 3] {
+        let base = self
+            .backgroundColor()
+            .expect("Wry sets the web view's background")
+            .resolvedColorWithTraitCollection(&self.traitCollection());
+        let [mut red, mut green, mut blue, mut alpha] = [0.0; 4];
+        unsafe {
+            base.getRed_green_blue_alpha(&mut red, &mut green, &mut blue, &mut alpha);
+        }
+        [red, green, blue]
     }
 
     fn update_status_bar_style(&self) {
@@ -215,10 +234,15 @@ impl WindowHost {
             .find(|strip| strip.edge == status_bar_edge)
             .map(|strip| strip.average)
             .unwrap_or([0.0; 4]);
-        let color = self.ivars().color.get();
+        let base = self.base_rgb();
+        let color = self
+            .ivars()
+            .color
+            .get()
+            .map(|channel| f64::from(channel) / 255.0);
         let linear: [f64; 3] = std::array::from_fn(|index| {
-            let srgb = f64::from(average[index])
-                + (1.0 - f64::from(average[3])) * f64::from(color[index]) / 255.0;
+            let page = color[index] * color[3] + (1.0 - color[3]) * base[index];
+            let srgb = f64::from(average[index]) + (1.0 - f64::from(average[3])) * page;
             if srgb <= 0.04045 {
                 srgb / 12.92
             } else {
@@ -402,7 +426,8 @@ pub unsafe fn install(webview: &UIView, window: WebviewWindow) {
         window,
         snapshot: RefCell::new(None),
         wallpaper_token: Cell::new(0),
-        color: Cell::new([0; 3]),
+        color: Cell::default(),
+        color_view: UIView::initWithFrame(UIView::alloc(mtm), parent.bounds()),
         status_bar_style: Cell::new(UIStatusBarStyle::Default),
         strips: RefCell::new(Vec::new()),
         content: UILayoutGuide::new(mtm),
@@ -413,10 +438,14 @@ pub unsafe fn install(webview: &UIView, window: WebviewWindow) {
     });
     let host: Retained<WindowHost> =
         unsafe { msg_send![super(allocated), initWithFrame: parent.bounds()] };
-    host.set_color([0; 3]);
-    host.setAutoresizingMask(
-        UIViewAutoresizing::FlexibleWidth | UIViewAutoresizing::FlexibleHeight,
-    );
+    // Read, not repeated: Wry owns the color that shows through a transparent page.
+    host.setBackgroundColor(webview.backgroundColor().as_deref());
+    host.set_color([0, 0, 0, 255]);
+    let color_view = &host.ivars().color_view;
+    let fill = UIViewAutoresizing::FlexibleWidth | UIViewAutoresizing::FlexibleHeight;
+    host.setAutoresizingMask(fill);
+    color_view.setAutoresizingMask(fill);
+    host.addSubview(color_view);
     parent.addSubview(&host);
     let content = &host.ivars().content;
     host.addLayoutGuide(content);
@@ -472,9 +501,7 @@ pub unsafe fn install(webview: &UIView, window: WebviewWindow) {
     });
     let keyboard_scroll: Retained<KeyboardScrollView> =
         unsafe { msg_send![super(allocated), initWithFrame: host.bounds()] };
-    keyboard_scroll.setAutoresizingMask(
-        UIViewAutoresizing::FlexibleWidth | UIViewAutoresizing::FlexibleHeight,
-    );
+    keyboard_scroll.setAutoresizingMask(fill);
     keyboard_scroll
         .setContentInsetAdjustmentBehavior(UIScrollViewContentInsetAdjustmentBehavior::Never);
     keyboard_scroll.setAlwaysBounceVertical(true);
@@ -613,7 +640,7 @@ pub(super) async fn apply_backdrop(
         // Decode every strip before replacing the visible set; failures leave no partial views.
         host.clear_strips();
         for strip in &visible {
-            host.insertSubview_atIndex(&strip.view, 0);
+            host.insertSubview_aboveSubview(&strip.view, &host.ivars().color_view);
         }
         *host.ivars().strips.borrow_mut() = visible;
         host.update_status_bar_style();

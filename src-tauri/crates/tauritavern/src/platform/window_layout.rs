@@ -10,7 +10,7 @@ use super::ios_window_layout as native;
 #[cfg(any(target_os = "android", target_env = "ohos"))]
 use super::window_layout_plugin as native;
 #[cfg(any(target_os = "android", target_env = "ohos"))]
-pub use super::window_layout_plugin::plugin;
+pub use super::window_layout_plugin::{WEBVIEW_BACKGROUND, plugin};
 
 /// Native acceptance binds an image render to the actual window and current wallpaper.
 #[cfg(mobile)]

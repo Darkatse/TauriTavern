@@ -1,12 +1,15 @@
 //! Plugin transport shared by Android and OpenHarmony window owners.
 use base64::Engine;
 use tauri::plugin::mobile::PluginInvokeError;
+use tauri::webview::Color;
 use tauri::{AppHandle, Manager};
 use tt_adapter_media::window_backdrop::{BackdropStrip, StripEdge};
 use tt_contracts::window_layout::{WindowBackdropRequest, WindowSnapshot};
 use tt_domain::errors::DomainError;
 
 use super::window_layout::WallpaperRenderTarget;
+
+pub const WEBVIEW_BACKGROUND: Color = Color(255, 255, 255, 255);
 
 struct WindowLayoutPlugin<R: tauri::Runtime>(tauri::plugin::PluginHandle<R>);
 
@@ -70,12 +73,19 @@ pub(super) async fn begin_backdrop(
     struct Acceptance {
         target: Option<WallpaperRenderTarget>,
     }
+    let [red, green, blue, alpha] = request.color.map(u32::from);
+    let color = [
+        (red, WEBVIEW_BACKGROUND.0),
+        (green, WEBVIEW_BACKGROUND.1),
+        (blue, WEBVIEW_BACKGROUND.2),
+    ]
+    .map(|(page, base)| (page * alpha + u32::from(base) * (255 - alpha) + 127) / 255);
     Ok(call::<Acceptance>(
         app,
         "beginBackdrop",
         serde_json::json!({
             "windowRevision": request.window_revision,
-            "color": request.color,
+            "color": color,
             "replaceWallpaper": request.wallpaper.is_some(),
         }),
     )
