@@ -169,5 +169,16 @@ test('undoing an edit while it is being saved is stored too', async () => {
     type(1, 'c');
     list.load(['x']);
     await expect.poll(() => stored.at(-1)).toEqual(['a', 'c']);
+
+    // Nor does that save, when it fails, touch the list shown by then.
+    accepts = false;
+    list.load(['a']);
+    type(1, 'b');
+    list.load(['a', 'b']);
     finish();
+    await saving;
+    await new Promise((resolve) => { setTimeout(resolve); });
+    accepts = true;
+    part(1, '.tt-channel-remove')[0].click();
+    await expect.poll(() => stored.at(-1)).toEqual(['a']);
 });

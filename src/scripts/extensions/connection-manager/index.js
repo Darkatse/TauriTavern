@@ -1457,9 +1457,10 @@ export async function init() {
         if (!channel) return false;
         const shown = /** @type {LlmModelTarget} */ ({ mode: channel.mode });
         await readModelTargetRoute(shown);
-        // Another channel may have been selected meanwhile.
-        if (listedChannel !== channel || getSelectedItem()?.item !== channel
-            || MODEL_TARGET_ROUTE_FIELDS.some(field => shown[field] !== channel[field])
+        if (listedChannel !== channel || getSelectedItem()?.item !== channel) {
+            throw new Error(t`Another channel was selected before the list was saved.`);
+        }
+        if (MODEL_TARGET_ROUTE_FIELDS.some(field => shown[field] !== channel[field])
             // Another key can offer other models. A channel without one uses whichever is active.
             || (channel.secretRef && channel.secretRef.id !== getActiveSecretId())) return false;
 
@@ -1470,7 +1471,7 @@ export async function init() {
         await flushSettings(true);
         await eventSource.emit(event_types.MODEL_TARGET_UPDATED, previous, channel);
         await refreshSelection();
-        return listedChannel === channel;
+        return true;
     }
     /** Shows the selected channel's models in the API panel. */
     function loadChannelModels() {

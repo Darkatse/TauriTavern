@@ -103,6 +103,8 @@ export function installChannelModels({ useModel, onModelInUse, saveModels, onSou
     /** @type {HTMLInputElement | null} */
     let picking = null;
     let saved = '';
+    /** Counts the lists shown, so that a save that ends later leaves the next one alone. */
+    let loads = 0;
     /** Whether the list belongs to a saved connection, rather than showing only the model in use. */
     let isSavedList = false;
 
@@ -191,6 +193,7 @@ export function installChannelModels({ useModel, onModelInUse, saveModels, onSou
     async function save() {
         const models = read();
         const before = saved;
+        const shown = loads;
         const text = models.join('\n');
         // An emptied list is still being edited.
         if (models.length === 0 || text === before) return;
@@ -203,8 +206,9 @@ export function installChannelModels({ useModel, onModelInUse, saveModels, onSou
             console.error('Failed to save the model list', error);
             toastr.error(String(error?.message ?? error), t`Could not save the model list`);
         }
+        if (shown !== loads) return;
         if (!isSaved) {
-            // Unless a later edit or another channel took its place.
+            // Unless a later edit took its place.
             if (saved === text) saved = before;
             return;
         }
@@ -337,6 +341,7 @@ export function installChannelModels({ useModel, onModelInUse, saveModels, onSou
     }
 
     function load(/** @type {string[]} */ models) {
+        loads++;
         isSavedList = models.length > 0;
         // Another model of the same channel: nothing to rebuild.
         if (isSavedList && read().join('\n') === models.join('\n')) {

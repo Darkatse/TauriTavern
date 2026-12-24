@@ -4906,6 +4906,7 @@
     "Keep only the model in use?": "只保留正在使用的模型？",
     "The other models are removed from the list.": "其他模型会从列表中移除。",
     "Could not save the model list": "没能保存模型列表",
+    "Another channel was selected before the list was saved.": "列表还没保存，就切换到了别的渠道。",
     "New model connection": "新建渠道",
     "Could not switch to \"${0}\"": "无法切换到「${0}」",
     "Could not apply everything this item saves": "没能完整应用这个条目",
