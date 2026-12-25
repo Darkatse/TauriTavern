@@ -2,28 +2,22 @@
 
 import { setByPath, unsetByPath } from './form-object-utils.js';
 import { buildCharacterCard, formDataToCharacterPayload } from './character-create-mapper.js';
-import { assertCharacterAvatarFileName } from './character-identity.js';
+import { characterStemFromAvatarFileName } from './character-identity.js';
 import { parseCropParam } from './character-request-utils.js';
 
 /**
  * @typedef {import('../../context/types.js').MaterializeUploadFileFn} MaterializeUploadFileFn
  * @typedef {(command: import('../../context/types.js').TauriInvokeCommand, args?: any) => Promise<any>} SafeInvokeFn
- * @typedef {(options?: { avatar?: any; fallbackName?: string }) => Promise<string | null>} ResolveCharacterIdFn
- * @typedef {(options?: { avatar?: any; fallbackName?: string }) => Promise<string | null>} ResolveExistingCharacterIdFn
  */
 
 /**
  * @param {{
  *   safeInvoke: SafeInvokeFn;
- *   resolveCharacterId: ResolveCharacterIdFn;
- *   resolveExistingCharacterId: ResolveExistingCharacterIdFn;
  *   materializeUploadFile: MaterializeUploadFileFn;
  * }} deps
  */
 export function createCharacterFormService({
     safeInvoke,
-    resolveCharacterId,
-    resolveExistingCharacterId,
     materializeUploadFile,
 }) {
     /** @param {FormData} formData @param {string} key @param {string} [fallback] */
@@ -37,8 +31,8 @@ export function createCharacterFormService({
     }
 
     /** @param {FormData} formData */
-    function avatarUrlFromForm(formData) {
-        return assertCharacterAvatarFileName(formData.get('avatar_url'), 'avatar_url', { required: true });
+    function characterIdFromForm(formData) {
+        return characterStemFromAvatarFileName(formData.get('avatar_url'), 'avatar_url', { required: true });
     }
 
     /** @param {FormData} formData */
@@ -72,13 +66,7 @@ export function createCharacterFormService({
 
     /** @param {FormData} formData @param {URL} requestUrl */
     async function editCharacterFromForm(formData, requestUrl) {
-        const avatar = avatarUrlFromForm(formData);
-        const originalCharacterId = await resolveCharacterId({ avatar });
-
-        if (!originalCharacterId) {
-            throw new Error('Character not found for edit');
-        }
-
+        const characterId = characterIdFromForm(formData);
         const file = formData.get('avatar');
         const crop = parseCropParam(requestUrl);
         const card = buildCharacterCardFromForm(formData);
@@ -92,7 +80,7 @@ export function createCharacterFormService({
 
             try {
                 await safeInvoke('update_character_card_data', {
-                    name: originalCharacterId,
+                    name: characterId,
                     dto: {
                         card_json: JSON.stringify(card),
                         avatar_path: fileInfo.filePath,
@@ -108,7 +96,7 @@ export function createCharacterFormService({
         }
 
         await safeInvoke('update_character_card_data', {
-            name: originalCharacterId,
+            name: characterId,
             dto: {
                 card_json: JSON.stringify(card),
                 avatar_path: null,
@@ -120,15 +108,10 @@ export function createCharacterFormService({
 
     /** @param {FormData} formData @param {URL} requestUrl */
     async function editCharacterAvatarFromForm(formData, requestUrl) {
-        const avatar = avatarUrlFromForm(formData);
+        const characterId = characterIdFromForm(formData);
         const file = formData.get('avatar');
         if (!(file instanceof Blob) || file.size === 0) {
             throw new Error('Bad request: no file uploaded');
-        }
-
-        const characterId = await resolveExistingCharacterId({ avatar });
-        if (!characterId) {
-            throw new Error('Bad request: character file does not exist');
         }
 
         const crop = parseCropParam(requestUrl);

@@ -32,7 +32,7 @@ export {};
 
 /**
  * @typedef {{
- *   character: any;
+ *   character_id: string;
  *   warnings: CharacterCreateWarning[];
  * }} CharacterCreateOutcome
  */
@@ -51,7 +51,6 @@ export {};
  *   getAllCharacters: () => Promise<any[]>;
  *   invalidateCharacterCache: () => void;
  *   resolveCharacterId: (options?: { avatar?: any; fallbackName?: string }) => Promise<string | null>;
- *   resolveExistingCharacterId: (options?: { avatar?: any; fallbackName?: string }) => Promise<string | null>;
  *   getSingleCharacter: (body: any) => Promise<any | null>;
  *   ensureJsonl: (fileName: string) => string;
  *   stripJsonl: (fileName: string) => string;

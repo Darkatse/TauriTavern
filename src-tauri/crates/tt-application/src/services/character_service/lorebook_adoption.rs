@@ -36,15 +36,14 @@ impl CharacterService {
         &self,
         name: &str,
     ) -> Result<CharacterLorebookAdoptionDto, ApplicationError> {
-        let mut character = self.repository.find_by_name(name).await?;
-        let previous = character.data.extensions.world().to_string();
-        self.adopt_embedded_lorebook(&mut character, &previous)
+        let character = self.repository.find_by_name(name).await?;
+        self.adopt_embedded_lorebook(&character, character.data.extensions.world())
             .await
     }
 
     pub(super) async fn adopt_embedded_lorebook(
         &self,
-        character: &mut Character,
+        character: &Character,
         previous: &str,
     ) -> Result<CharacterLorebookAdoptionDto, ApplicationError> {
         match self.prepare_lorebook_adoption(character, previous).await? {
@@ -76,7 +75,7 @@ impl CharacterService {
         &self,
         dto: ResolveCharacterLorebookAdoptionDto,
     ) -> Result<CharacterLorebookAdoptionDto, ApplicationError> {
-        let mut character = self.repository.find_by_name(&dto.name).await?;
+        let character = self.repository.find_by_name(&dto.name).await?;
         let previous = character.data.extensions.world().to_string();
         let (placement, can_update) = match self
             .prepare_lorebook_adoption(&character, &previous)
@@ -97,7 +96,7 @@ impl CharacterService {
 
         match dto.choice {
             CharacterLorebookAdoptionChoice::Adopt => {
-                self.place_and_link_lorebook(&mut character, &previous, placement)
+                self.place_and_link_lorebook(&character, &previous, placement)
                     .await
             }
             CharacterLorebookAdoptionChoice::Update => {
@@ -205,7 +204,7 @@ impl CharacterService {
 
     async fn place_and_link_lorebook(
         &self,
-        character: &mut Character,
+        character: &Character,
         previous: &str,
         placement: LorebookPlacement,
     ) -> Result<CharacterLorebookAdoptionDto, ApplicationError> {
@@ -220,7 +219,7 @@ impl CharacterService {
                 .await?;
         }
         if character.data.extensions.world() != target {
-            let linked = async {
+            async {
                 let raw = character.json_data.as_deref().ok_or_else(|| {
                     ApplicationError::InternalError(
                         "Stored character card JSON is missing".to_string(),
@@ -239,7 +238,6 @@ impl CharacterService {
                     format!("Lorebook '{target}' could not be linked: {error}")
                 })
             })?;
-            *character = linked;
         }
         Ok(CharacterLorebookAdoptionDto::Linked {
             world: target,

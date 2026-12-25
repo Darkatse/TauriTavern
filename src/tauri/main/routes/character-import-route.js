@@ -1,19 +1,6 @@
 import { assertCharacterAvatarFileName } from '../services/characters/character-identity.js';
 import { commandErrorStatus, getCommandErrorMessage } from '../../../scripts/util/command-error-utils.js';
 
-/**
- * @param {any} character
- * @param {'agentProfiles' | 'skills'} field
- */
-function hasCharacterEmbeddedAgentAsset(character, field) {
-    const sources = [
-        character?.data?.extensions?.tauritavern,
-        character?.extensions?.tauritavern,
-    ];
-    return sources.some(source => source && typeof source === 'object' && !Array.isArray(source)
-        && source[field] !== undefined && source[field] !== null);
-}
-
 export function registerCharacterImportRoute(router, context, { jsonResponse }) {
     router.post('/api/characters/import', async ({ body }) => {
         if (!(body instanceof FormData)) {
@@ -77,19 +64,13 @@ export function registerCharacterImportRoute(router, context, { jsonResponse }) 
             await fileInfo.cleanup();
         }
 
-        const normalized = context.normalizeCharacter(imported.character);
         context.invalidateCharacterCache();
-        const fileName = String(normalized.avatar || '').replace(/\.png$/i, '');
 
         return jsonResponse({
-            file_name: fileName,
+            file_name: imported.character_id,
             replaced,
-            character: normalized,
             lorebook: imported.lorebook,
-            post_import: {
-                has_agent_profiles: hasCharacterEmbeddedAgentAsset(normalized, 'agentProfiles'),
-                has_agent_skills: hasCharacterEmbeddedAgentAsset(normalized, 'skills'),
-            },
+            agent_assets: imported.agent_assets,
         });
     });
 }

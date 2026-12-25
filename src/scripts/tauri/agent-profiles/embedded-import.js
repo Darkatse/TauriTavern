@@ -67,16 +67,6 @@ export function extractPresetEmbeddedProfiles(preset) {
     return normalizeEmbeddedProfiles(preset?.extensions?.tauritavern?.agentProfiles);
 }
 
-/**
- * @param {any} character
- */
-export function extractCharacterEmbeddedProfiles(character) {
-    return normalizeEmbeddedProfiles(
-        character?.data?.extensions?.tauritavern?.agentProfiles
-        ?? character?.extensions?.tauritavern?.agentProfiles,
-    );
-}
-
 function getAgentProfileApi() {
     const hostAbi = window.__TAURITAVERN__;
     if (!hostAbi) {
@@ -409,22 +399,15 @@ export async function maybePromptForPresetEmbeddedProfiles({ apiId, name, preset
 }
 
 /**
- * @param {{ avatarFileName: string; label: string; loadCharacter: () => Promise<any> }} options
+ * @param {{ avatarFileName: string; label: string; embedded: unknown }} options
  */
-export async function maybePromptForCharacterEmbeddedProfiles({ avatarFileName, label, loadCharacter }) {
+export async function maybePromptForCharacterEmbeddedProfiles({ avatarFileName, label, embedded }) {
     try {
         if (!getAgentProfileApi()) {
             return;
         }
 
-        if (typeof loadCharacter !== 'function') {
-            throw new Error('loadCharacter is required');
-        }
-
-        const character = await loadCharacter();
-        const embedded = character?.data?.extensions?.tauritavern?.agentProfiles
-            ?? character?.extensions?.tauritavern?.agentProfiles;
-        const items = extractCharacterEmbeddedProfiles(character);
+        const items = normalizeEmbeddedProfiles(embedded);
         if (items.length === 0) {
             return;
         }
@@ -433,7 +416,7 @@ export async function maybePromptForCharacterEmbeddedProfiles({ avatarFileName, 
         const storageKey = buildSkillImportReminderKey(['AlertProfileCharacter', avatarFileName, hash]);
         await previewAndPromptEmbeddedProfiles({
             items,
-            sourceLabel: String(label || character?.name || character?.data?.name || t`Imported character`),
+            sourceLabel: label,
             storageKey,
         });
     } catch (error) {

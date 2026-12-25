@@ -203,37 +203,11 @@ export function extractPresetEmbeddedSkills(preset, source) {
 }
 
 /**
- * @param {any} character
- * @param {{ label: string; avatarFileName?: string; characterId?: string }} source
- */
-export function extractCharacterEmbeddedSkills(character, source) {
-    const embedded = character?.data?.extensions?.tauritavern?.skills
-        ?? character?.extensions?.tauritavern?.skills;
-    const label = String(source.label || character?.name || character?.data?.name || '').trim() || t`Imported character`;
-    return normalizeEmbeddedSkills(embedded, {
-        kind: 'character',
-        id: buildCharacterSkillSourceId(source.avatarFileName || source.characterId || label),
-        label,
-    });
-}
-
-/**
  * @param {unknown} apiId
  * @param {unknown} name
  */
 function buildPresetSkillSourceId(apiId, name) {
     return `preset:${requireNonEmptyString(apiId, 'apiId')}:${requireNonEmptyString(name, 'preset name')}`;
-}
-
-/**
- * @param {unknown} value
- */
-function buildCharacterSkillSourceId(value) {
-    const text = String(value ?? '');
-    const characterId = text.endsWith('.png')
-        ? characterStemFromAvatarFileName(text, 'character avatar', { required: true })
-        : requireNonEmptyString(value, 'character id');
-    return `character:${characterId}`;
 }
 
 function getSkillApi() {
@@ -702,22 +676,16 @@ export async function maybePromptForPresetEmbeddedSkills({ apiId, name, preset }
 }
 
 /**
- * @param {{ avatarFileName: string; label: string; loadCharacter: () => Promise<any> }} options
+ * @param {{ avatarFileName: string; label: string; embedded: unknown }} options
  */
-export async function maybePromptForCharacterEmbeddedSkills({ avatarFileName, label, loadCharacter }) {
+export async function maybePromptForCharacterEmbeddedSkills({ avatarFileName, label, embedded }) {
     try {
         if (!getSkillApi()) {
             return;
         }
 
-        if (typeof loadCharacter !== 'function') {
-            throw new Error('loadCharacter is required');
-        }
-
-        const character = await loadCharacter();
-        const embedded = character?.data?.extensions?.tauritavern?.skills
-            ?? character?.extensions?.tauritavern?.skills;
-        const items = extractCharacterEmbeddedSkills(character, { label, avatarFileName });
+        const characterId = characterIdFromAvatarName(avatarFileName);
+        const items = normalizeEmbeddedSkills(embedded, { kind: 'character', id: `character:${characterId}`, label });
         if (items.length === 0) {
             return;
         }
@@ -726,9 +694,9 @@ export async function maybePromptForCharacterEmbeddedSkills({ avatarFileName, la
         const storageKey = buildSkillImportReminderKey(['AlertSkillCharacter', avatarFileName, hash]);
         await previewAndPromptEmbeddedSkills({
             items,
-            sourceLabel: String(label || character?.name || character?.data?.name || t`Imported character`),
+            sourceLabel: label,
             storageKey,
-            targetScope: { kind: 'character', characterId: characterIdFromAvatarName(avatarFileName) },
+            targetScope: { kind: 'character', characterId },
         });
     } catch (error) {
         reportEmbeddedSkillError(error);

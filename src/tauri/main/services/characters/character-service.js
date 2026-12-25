@@ -263,46 +263,9 @@ export function createCharacterService({ safeInvoke }) {
         return normalized;
     }
 
-    /**
-     * @param {{ avatar?: any; fallbackName?: string } | undefined} options
-     */
-    function resolveCachedCharacterId(options = {}) {
-        if (hasCharacterAvatarIdentity(options.avatar)) {
-            const avatarInternalId = getOptionalAvatarInternalId(options.avatar);
-            return avatarInternalId && identityById.has(avatarInternalId) ? avatarInternalId : null;
-        }
-
-        const fallback = String(options.fallbackName || '').trim();
-        if (!fallback) {
-            return null;
-        }
-
-        return getCharacterId(identityByName.get(fallback)) ?? (identityById.has(fallback) ? fallback : null);
-    }
-
-    /**
-     * @param {{ avatar?: any; fallbackName?: string } | undefined} options
-     */
-    async function resolveExistingCharacterId(options = {}) {
-        const avatar = options.avatar;
-        const fallbackName = String(options.fallbackName || '').trim();
-        if (!hasCharacterAvatarIdentity(avatar) && !fallbackName) {
-            return null;
-        }
-
-        const avatarInternalId = getOptionalAvatarInternalId(avatar);
-        if (avatarInternalId) {
-            const character = await readCharacterById(avatarInternalId);
-            return character ? avatarInternalId : null;
-        }
-
-        const cached = resolveCachedCharacterId(options);
-        if (cached) {
-            return cached;
-        }
-
-        await getAllCharacters();
-        return resolveCachedCharacterId(options);
+    /** @param {string} name */
+    function findIndexedCharacterId(name) {
+        return getCharacterId(identityByName.get(name)) ?? (identityById.has(name) ? name : null);
     }
 
     /**
@@ -319,8 +282,13 @@ export function createCharacterService({ safeInvoke }) {
             return null;
         }
 
-        const existing = await resolveExistingCharacterId({ fallbackName: fallback });
-        return existing || fallback;
+        const indexed = findIndexedCharacterId(fallback);
+        if (indexed) {
+            return indexed;
+        }
+
+        await getAllCharacters();
+        return findIndexedCharacterId(fallback) || fallback;
     }
 
     /** @param {string} characterId */
@@ -365,7 +333,6 @@ export function createCharacterService({ safeInvoke }) {
         getAllCharacters,
         invalidateCharacterCache,
         resolveCharacterId,
-        resolveExistingCharacterId,
         getSingleCharacter,
     };
 }

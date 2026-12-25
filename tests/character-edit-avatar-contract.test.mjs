@@ -75,8 +75,6 @@ test('character form edit preserves the embedded lorebook while updating ordinar
     const calls = [];
     const service = createCharacterFormService({
         safeInvoke: async (command, args) => calls.push({ command, args }),
-        resolveCharacterId: async () => 'Alice',
-        resolveExistingCharacterId: async () => 'Alice',
         materializeUploadFile: async () => {
             throw new Error('materializeUploadFile should not be called');
         },
@@ -110,8 +108,6 @@ test('character form edit keeps blank alternate greetings', async () => {
     const calls = [];
     const service = createCharacterFormService({
         safeInvoke: async (command, args) => calls.push({ command, args }),
-        resolveCharacterId: async () => 'Alice',
-        resolveExistingCharacterId: async () => 'Alice',
         materializeUploadFile: async () => {
             throw new Error('materializeUploadFile should not be called');
         },
@@ -144,8 +140,6 @@ test('character form ignores malformed optional card JSON and saves owned fields
     const calls = [];
     const service = createCharacterFormService({
         safeInvoke: async (command, args) => calls.push({ command, args }),
-        resolveCharacterId: async () => 'Alice',
-        resolveExistingCharacterId: async () => 'Alice',
         materializeUploadFile: async () => {
             throw new Error('materializeUploadFile should not be called');
         },
@@ -174,7 +168,7 @@ test('/api/characters/create accepts upstream JSON character payloads', async ()
         },
         createCharacterFromPayload: async (payload) => {
             calls.push({ type: 'payload', payload });
-            return { character: { avatar: 'Alice.png' }, warnings: [] };
+            return { character_id: 'Alice', warnings: [] };
         },
         invalidateCharacterCache: () => calls.push({ type: 'invalidate' }),
     };
@@ -212,7 +206,7 @@ test('/api/characters/create keeps text body and exposes avatar fallback warning
         createCharacterFromForm: async (formData, url) => {
             calls.push({ type: 'form', formData, url });
             return {
-                character: { avatar: 'Alice.png' },
+                character_id: 'Alice',
                 warnings: [{
                     code: CHARACTER_CREATE_WARNINGS.AVATAR_IMPORT_FAILED,
                     message: 'Failed to stage upload: simulated failure',
@@ -249,17 +243,12 @@ test('/api/characters/create keeps text body and exposes avatar fallback warning
     ]);
 });
 
-test('/api/characters/duplicate rejects path-like avatar_url before resolving characters', async () => {
+test('/api/characters/duplicate rejects path-like avatar_url before backend work', async () => {
     const router = createRouteRegistry();
     const context = {
-        resolveExistingCharacterId: async () => {
-            throw new Error('resolveExistingCharacterId should not be called');
-        },
         safeInvoke: async () => {
             throw new Error('safeInvoke should not be called');
         },
-        normalizeCharacter: (character) => character,
-        getAllCharacters: async () => [],
     };
 
     registerCharacterRoutes(router, context, { textResponse, jsonResponse });
@@ -363,7 +352,7 @@ test('character create service uses default avatar when upload materialization f
                 if (command !== 'create_character') {
                     throw new Error(`unexpected command: ${command}`);
                 }
-                return { avatar: 'Assistant.png' };
+                return { character_id: 'Assistant', warnings: [] };
             },
             materializeUploadFile: async (file, options) => {
                 assert.ok(file instanceof Blob);
@@ -383,7 +372,7 @@ test('character create service uses default avatar when upload materialization f
         );
 
         assert.deepEqual(outcome, {
-            character: { avatar: 'Assistant.png' },
+            character_id: 'Assistant',
             warnings: [{
                 code: CHARACTER_CREATE_WARNINGS.AVATAR_IMPORT_FAILED,
                 message: 'Failed to stage upload: simulated temp write failure',

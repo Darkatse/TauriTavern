@@ -1,6 +1,5 @@
 // @ts-check
 import { characterAvatarFileNameFromStem } from '../../main/services/characters/character-identity.js';
-import { readCharacter } from './read.js';
 
 /** @param {ReturnType<import('../backend.js').createBackend>} backend @returns {import('../install.js').CommandHandlers} */
 export function createWriteCommands(backend) {
@@ -31,11 +30,9 @@ export function createWriteCommands(backend) {
             }
             for (const greeting of data.alternate_greetings ?? []) entries.push(['alternate_greetings', greeting]);
             request('/api/characters/edit', { kind: 'form', entries });
-            return readCharacter(backend, name);
         },
         merge_character_card_data: ({ name, dto }) => {
             request('/api/characters/merge-attributes', JSON.stringify({ ...JSON.parse(dto.update_json), avatar: characterAvatarFileNameFromStem(name) }));
-            return readCharacter(backend, name);
         },
     };
 }

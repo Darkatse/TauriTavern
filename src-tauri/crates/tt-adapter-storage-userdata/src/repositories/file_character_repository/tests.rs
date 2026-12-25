@@ -189,8 +189,7 @@ async fn create_with_avatar_allocates_unique_file_stems() {
             None,
         )
         .await
-        .expect("create first character")
-        .character;
+        .expect("create first character");
 
     let created_second = repository
         .create_with_avatar(
@@ -200,11 +199,10 @@ async fn create_with_avatar_allocates_unique_file_stems() {
             None,
         )
         .await
-        .expect("create second character")
-        .character;
+        .expect("create second character");
 
-    assert_eq!(created_first.avatar, "Duplicate.png");
-    assert_eq!(created_second.avatar, "Duplicate1.png");
+    assert_eq!(created_first.character_id, "Duplicate");
+    assert_eq!(created_second.character_id, "Duplicate1");
 
     let loaded_first = repository
         .find_by_name("Duplicate")
@@ -312,10 +310,9 @@ async fn create_with_avatar_sanitizes_file_stem_like_sillytavern() {
             None,
         )
         .await
-        .expect("create character")
-        .character;
+        .expect("create character");
 
-    assert_eq!(created.avatar, "UnsafeName.png");
+    assert_eq!(created.character_id, "UnsafeName");
 }
 
 #[tokio::test]
@@ -342,9 +339,8 @@ async fn create_with_avatar_invalid_avatar_bytes_falls_back_to_default_avatar() 
         result.warnings[0].code,
         CHARACTER_CREATE_WARNING_AVATAR_IMPORT_FAILED
     );
-    let created = result.character;
 
-    let stored_path = temp.path().join("characters").join(&created.avatar);
+    let stored_path = temp.path().join("characters/Invalid Avatar.png");
     let stored_bytes = fs::read(&stored_path)
         .await
         .expect("read stored character png");
@@ -411,8 +407,7 @@ async fn duplicate_copies_png_bytes_and_uses_upstream_suffix() {
         .await
         .expect("duplicate character");
 
-    assert_eq!(duplicated.avatar, "Alice_3.png");
-    assert_eq!(duplicated.file_name, Some("Alice_3".to_string()));
+    assert_eq!(duplicated, "Alice_3");
 
     let duplicated_path = temp.path().join("characters").join("Alice_3.png");
     let duplicated_bytes = fs::read(&duplicated_path)
@@ -1341,14 +1336,12 @@ async fn rename_moves_legacy_alias_chat_directory_to_new_canonical_dir() {
         .await
         .expect("rename character");
 
-    assert_eq!(renamed.name, "Renamed:/Name");
-    assert_eq!(renamed.avatar, "RenamedName.png");
-    assert!(
-        temp.path()
-            .join("characters")
-            .join("RenamedName.png")
-            .exists()
-    );
+    assert_eq!(renamed, "RenamedName");
+    let stored = repository
+        .find_by_name("RenamedName")
+        .await
+        .expect("load renamed character");
+    assert_eq!(stored.name, "Renamed:/Name");
     assert!(!temp.path().join("characters").join("Alice#1.png").exists());
     assert!(
         temp.path()
@@ -1398,8 +1391,7 @@ async fn rename_uses_next_available_file_stem_when_target_exists() {
         .await
         .expect("rename character with conflict");
 
-    assert_eq!(renamed.name, "Taken");
-    assert_eq!(renamed.avatar, "Taken1.png");
+    assert_eq!(renamed, "Taken1");
     assert!(temp.path().join("characters").join("Taken.png").exists());
     assert!(temp.path().join("characters").join("Taken1.png").exists());
     assert!(!temp.path().join("characters").join("Source.png").exists());
@@ -1415,7 +1407,7 @@ async fn rename_preserves_avatar_pixel_data() {
         .await
         .expect("write custom avatar png");
 
-    let created = repository
+    repository
         .create_with_avatar(
             "Original",
             &character_card("Original", "hello").to_string(),
@@ -1423,20 +1415,19 @@ async fn rename_preserves_avatar_pixel_data() {
             None,
         )
         .await
-        .expect("create character with avatar")
-        .character;
+        .expect("create character with avatar");
 
-    let old_file_path = temp.path().join("characters").join(&created.avatar);
+    let old_file_path = temp.path().join("characters/Original.png");
     let old_bytes = fs::read(&old_file_path)
         .await
         .expect("read old character file");
 
-    let renamed = repository
+    repository
         .rename("Original", "Renamed")
         .await
         .expect("rename character");
 
-    let new_file_path = temp.path().join("characters").join(&renamed.avatar);
+    let new_file_path = temp.path().join("characters/Renamed.png");
     let new_bytes = fs::read(&new_file_path)
         .await
         .expect("read renamed character file");
@@ -1703,7 +1694,7 @@ async fn card_files_are_replaced_and_deleted_with_their_card() {
 
     let copy = repository.duplicate("Alice").await.expect("duplicate");
     repository
-        .delete(&copy.get_file_name(), true)
+        .delete(&copy, true)
         .await
         .expect("delete duplicate");
     assert_eq!(stored_files(temp.path()), replaced);

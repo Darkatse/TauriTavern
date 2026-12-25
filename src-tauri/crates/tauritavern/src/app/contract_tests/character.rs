@@ -347,8 +347,7 @@ async fn character_service_replacement_adopts_the_new_lorebook_and_keeps_local_e
         })
         .await
         .expect("replace character");
-    assert_eq!(imported.character.name, "Updated Alice");
-    assert_eq!(imported.character.avatar, "Alice.png");
+    assert_eq!(imported.character_id, "Alice");
     let CharacterLorebookAdoptionDto::Decision {
         world,
         target,
@@ -361,6 +360,8 @@ async fn character_service_replacement_adopts_the_new_lorebook_and_keeps_local_e
     assert_eq!(world, "Lore v1");
     assert_eq!(target, "Lore v2");
     assert!(!can_update);
+    let stored = service.get_character("Alice").await.expect("get character");
+    assert_eq!(stored.name, "Updated Alice");
     assert_eq!(
         read_stored_card(root, "Alice")
             .await
@@ -462,7 +463,11 @@ async fn character_service_import_auto_links_embedded_lorebook_without_dropping_
     let temp = tempfile::tempdir().expect("create temp dir");
     let root = temp.path();
     let (service, world_repository) = character_service_with_world_repository(root).await;
-    let mut card = character_card("Alice", json!({ "custom": "kept" }));
+    let agent_assets = json!({ "skills": { "version": 1, "items": [] } });
+    let mut card = character_card(
+        "Alice",
+        json!({ "custom": "kept", "tauritavern": agent_assets }),
+    );
     card["data"]["character_book"] = json!({
         "name": "Embedded Lore",
         "entries": [{
@@ -487,8 +492,8 @@ async fn character_service_import_auto_links_embedded_lorebook_without_dropping_
         .await
         .expect("import character");
 
-    let stem = imported.character.avatar.trim_end_matches(".png");
-    let stored_card = read_stored_card(root, stem).await;
+    assert_eq!(imported.agent_assets, Some(agent_assets));
+    let stored_card = read_stored_card(root, &imported.character_id).await;
     assert_eq!(
         stored_card.pointer("/data/extensions/world"),
         Some(&json!("Embedded Lore"))
@@ -522,7 +527,7 @@ async fn character_service_import_auto_links_embedded_lorebook_without_dropping_
         })
         .await
         .expect("import new character with a prescribed file name");
-    assert_eq!(named_import.character.avatar, "Named.png");
+    assert_eq!(named_import.character_id, "Named");
     let named_stored_card = read_stored_card(root, "Named").await;
     assert_eq!(
         named_stored_card.pointer("/data/extensions/world"),
@@ -561,14 +566,13 @@ async fn character_service_import_keeps_unrecognized_embedded_lorebook_data() {
         imported.lorebook,
         CharacterLorebookAdoptionDto::Failed
     ));
-    let stem = imported.character.avatar.trim_end_matches(".png");
-    let stored = read_stored_card(root, stem).await;
+    let stored = read_stored_card(root, &imported.character_id).await;
     assert_eq!(
         stored.pointer("/data/character_book/entries"),
         Some(&json!("not a supported entry set"))
     );
     service
-        .adopt_character_lorebook(stem)
+        .adopt_character_lorebook(&imported.character_id)
         .await
         .expect_err("standalone adoption reports the invalid lorebook as an error");
 }
@@ -739,14 +743,10 @@ async fn character_service_replaces_an_unreadable_existing_card() {
         .await
         .expect("replace unreadable card");
 
-    assert_eq!(replaced.character.avatar, "Broken.png");
-    assert_eq!(replaced.character.name, "Recovered");
-    assert_eq!(
-        read_stored_card(root, "Broken")
-            .await
-            .pointer("/data/extensions/world"),
-        Some(&json!(""))
-    );
+    assert_eq!(replaced.character_id, "Broken");
+    let stored = read_stored_card(root, "Broken").await;
+    assert_eq!(stored.pointer("/name"), Some(&json!("Recovered")));
+    assert_eq!(stored.pointer("/data/extensions/world"), Some(&json!("")));
 }
 
 #[tokio::test]

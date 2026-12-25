@@ -32,13 +32,13 @@ pub trait CharacterRepository: Send + Sync {
         character_card_json: &str,
         avatar_path: Option<&Path>,
         crop: Option<ImageCrop>,
-    ) -> Result<Character, DomainError>;
+    ) -> Result<(), DomainError>;
 
-    /// Rename a character
-    async fn rename(&self, old_name: &str, new_name: &str) -> Result<Character, DomainError>;
+    /// Returns the new file name (without extension).
+    async fn rename(&self, old_name: &str, new_name: &str) -> Result<String, DomainError>;
 
-    /// Duplicate a character card file from the stored source PNG bytes.
-    async fn duplicate(&self, name: &str) -> Result<Character, DomainError>;
+    /// Returns the copy's file name (without extension).
+    async fn duplicate(&self, name: &str) -> Result<String, DomainError>;
 
     /// Import a character from a file
     async fn import_character(

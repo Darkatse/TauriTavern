@@ -44,8 +44,8 @@ pub struct CharacterCreateWarningDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CreateCharacterWithAvatarResultDto {
-    pub character: CharacterDto,
+pub struct CreateCharacterResultDto {
+    pub character_id: String,
     pub warnings: Vec<CharacterCreateWarningDto>,
 }
 
@@ -64,10 +64,10 @@ impl From<CharacterCreateWarning> for CharacterCreateWarningDto {
     }
 }
 
-impl From<CharacterCreateResult> for CreateCharacterWithAvatarResultDto {
+impl From<CharacterCreateResult> for CreateCharacterResultDto {
     fn from(result: CharacterCreateResult) -> Self {
         Self {
-            character: CharacterDto::from(result.character),
+            character_id: result.character_id,
             warnings: result.warnings.into_iter().map(Into::into).collect(),
         }
     }
@@ -131,8 +131,9 @@ pub struct ResolveCharacterLorebookAdoptionDto {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ImportCharacterResultDto {
-    pub character: CharacterDto,
+    pub character_id: String,
     pub lorebook: CharacterLorebookAdoptionDto,
+    pub agent_assets: Option<serde_json::Value>,
 }
 
 /// Raw character card merge DTO used by upstream-compatible HTTP routes.

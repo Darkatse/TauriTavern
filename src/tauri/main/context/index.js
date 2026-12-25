@@ -46,8 +46,6 @@ export function createTauriMainContext({ invoke }) {
     });
     const characterFormService = createCharacterFormService({
         safeInvoke: invokeService.safeInvoke,
-        resolveCharacterId: characterService.resolveCharacterId,
-        resolveExistingCharacterId: characterService.resolveExistingCharacterId,
         materializeUploadFile: uploadService.materializeUploadFile,
     });
 
@@ -73,7 +71,6 @@ export function createTauriMainContext({ invoke }) {
         getAllCharacters: characterService.getAllCharacters,
         invalidateCharacterCache: characterService.invalidateCharacterCache,
         resolveCharacterId: characterService.resolveCharacterId,
-        resolveExistingCharacterId: characterService.resolveExistingCharacterId,
         getSingleCharacter: characterService.getSingleCharacter,
         ensureJsonl,
         stripJsonl,

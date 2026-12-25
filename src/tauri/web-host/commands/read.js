@@ -15,7 +15,7 @@ function characterDto(character) {
 }
 
 /** @param {ReturnType<import('../backend.js').createBackend>} backend @param {string} name */
-export function readCharacter({ json }, name) {
+function readCharacter({ json }, name) {
     const avatar = characterAvatarFileNameFromStem(name);
     const character = json('/api/characters/get', { avatar_url: avatar });
     if (typeof character.json_data !== 'string') throw new Error(`/api/characters/get (${avatar}): expected raw card text in json_data`);

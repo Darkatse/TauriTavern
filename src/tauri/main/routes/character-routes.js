@@ -1,11 +1,12 @@
 import { normalizeBinaryPayload, sanitizeAttachmentFileName } from '../binary-utils.js';
 import { CHARACTER_CREATE_WARNINGS } from '../services/characters/character-create-service.js';
-import { assertCharacterAvatarFileName } from '../services/characters/character-identity.js';
-import { commandErrorStatus, getCommandErrorMessage } from '../../../scripts/util/command-error-utils.js';
 import {
-    resolveExistingRouteCharacterId,
-    resolveRouteCharacterId,
-} from './character-route-utils.js';
+    assertCharacterAvatarFileName,
+    characterAvatarFileNameFromStem,
+    characterStemFromAvatarFileName,
+} from '../services/characters/character-identity.js';
+import { commandErrorStatus, getCommandErrorMessage } from '../../../scripts/util/command-error-utils.js';
+import { resolveRouteCharacterId } from './character-route-utils.js';
 import { registerCharacterImportRoute } from './character-import-route.js';
 
 const CHARACTER_CREATE_WARNING_HEADER = 'x-tauritavern-warning';
@@ -40,8 +41,8 @@ function buildCharacterMergeUpdate(body) {
 }
 
 function createCharacterResponse(outcome, textResponse) {
-    const response = textResponse(outcome.character?.avatar || '');
-    const hasAvatarImportWarning = outcome.warnings?.some(
+    const response = textResponse(characterAvatarFileNameFromStem(outcome.character_id));
+    const hasAvatarImportWarning = outcome.warnings.some(
         (warning) => warning?.code === CHARACTER_CREATE_WARNINGS.AVATAR_IMPORT_FAILED,
     );
 
@@ -187,46 +188,36 @@ export function registerCharacterRoutes(router, context, { jsonResponse, ownedJs
             return jsonResponse({ error: 'Character rename payload is invalid' }, 400);
         }
 
-        const renamed = await context.safeInvoke('rename_character', {
+        const newCharacterId = await context.safeInvoke('rename_character', {
             dto: {
                 old_name: oldCharacterId,
                 new_name: newName,
             },
         });
 
-        const normalized = context.normalizeCharacter(renamed);
         context.invalidateCharacterCache();
-        return jsonResponse(normalized);
+        return jsonResponse({ avatar: characterAvatarFileNameFromStem(newCharacterId) });
     });
 
     router.post('/api/characters/duplicate', async ({ body }) => {
-        let avatar = body?.avatar_url;
+        const avatar = body?.avatar_url;
         if (!avatar) {
             return jsonResponse({ error: 'avatar URL not found' }, 400);
         }
 
+        let characterId;
         try {
-            avatar = assertCharacterAvatarFileName(avatar, 'avatar_url', { required: true });
+            characterId = characterStemFromAvatarFileName(avatar, 'avatar_url', { required: true });
         } catch (error) {
             return jsonResponse({ error: getCommandErrorMessage(error) }, 400);
         }
 
-        const resolved = await resolveExistingRouteCharacterId(context, { avatar });
-        if (resolved.responseBody) {
-            return jsonResponse(resolved.responseBody, 400);
-        }
-        const originalCharacterId = resolved.characterId;
-        if (!originalCharacterId) {
-            return jsonResponse({ error: 'Character not found' }, 404);
-        }
-
-        const created = await context.safeInvoke('duplicate_character', {
-            dto: { name: originalCharacterId },
+        const copyId = await context.safeInvoke('duplicate_character', {
+            dto: { name: characterId },
         });
-        const normalized = context.normalizeCharacter(created);
         context.invalidateCharacterCache();
 
-        return jsonResponse({ path: normalized.avatar });
+        return jsonResponse({ path: characterAvatarFileNameFromStem(copyId) });
     });
 
     router.post('/api/characters/merge-attributes', async ({ body }) => {

@@ -247,7 +247,7 @@ ESM `/scripts/secrets.js` 的 `writeSecret`、`deleteSecret`、`readSecretState`
 
 路由位于 `src/tauri/main/routes/*`；公共契约覆盖上游兼容及生态实际依赖的接口。
 
-`/api/characters/import` 的响应比上游多一个 `lorebook` 字段，形状与 `api.characterCards` 相同。角色已经写入、但世界书接管失败时，`lorebook.status` 为 `failed`，错误由后端提示。请求可以用 `staged_path`（宿主暂存文件的路径）代替 `avatar`。
+写入角色的路由与上游一样只返回头像文件名或状态，完整的卡由 `/api/characters/get` 读取。`/api/characters/import` 的响应另有 `replaced`、`lorebook` 与 `agent_assets`：`lorebook` 的形状与 `api.characterCards` 相同，角色已经写入、但世界书接管失败时 `lorebook.status` 为 `failed`，错误由后端提示；`agent_assets` 是卡里的 `data.extensions.tauritavern`。请求可以用 `staged_path`（宿主暂存文件的路径）代替 `avatar`。
 
 `/api/content/importURL`、`/api/content/importUUID` 与 `/api/assets/download` 的 `character` 类别由宿主下载，响应与上游相同；名单外的来源先询问用户（[导入来源](CurrentState/UserEndpointAccess.md#导入来源)）。两条 content 路由都接受 URL 或站点 ID。
 

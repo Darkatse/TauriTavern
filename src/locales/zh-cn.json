@@ -4263,7 +4263,6 @@
     "Data directory migration failed:": "数据目录迁移失败：",
     "Data directory saved. Restart to apply.": "数据目录已保存。重启后生效。",
     "Imported preset": "导入的预设",
-    "Imported character": "导入的角色",
     "New Agent Skill": "新的 Agent Skill",
     "Already installed": "已安装",
     "Different installed version": "已安装其他版本",

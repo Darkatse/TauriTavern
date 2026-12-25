@@ -297,7 +297,7 @@ impl CharacterRepository for FileCharacterRepository {
         character_card_json: &str,
         avatar_path: Option<&Path>,
         crop: Option<ImageCrop>,
-    ) -> Result<Character, DomainError> {
+    ) -> Result<(), DomainError> {
         let file_path = self.get_character_path(name);
 
         if !file_path.exists() {
@@ -327,8 +327,8 @@ impl CharacterRepository for FileCharacterRepository {
         if !replaced_avatar && new_image_data == image_data {
             let character = self.with_file_facts(character, &file_path).await?;
             let mut cache = self.memory_cache.lock().await;
-            cache.set(name.to_string(), character.clone());
-            return Ok(character);
+            cache.set(name.to_string(), character);
+            return Ok(());
         }
 
         if let Err(error) = Self::replace_character_png_file(&file_path, &new_image_data).await {
@@ -341,13 +341,13 @@ impl CharacterRepository for FileCharacterRepository {
         }
 
         let character = self.with_file_facts(character, &file_path).await?;
-        self.publish_character_write(name.to_string(), character.clone())
+        self.publish_character_write(name.to_string(), character)
             .await;
 
-        Ok(character)
+        Ok(())
     }
 
-    async fn rename(&self, old_name: &str, new_name: &str) -> Result<Character, DomainError> {
+    async fn rename(&self, old_name: &str, new_name: &str) -> Result<String, DomainError> {
         self.ensure_directory_exists().await?;
 
         let old_path = self.get_character_path(old_name);
@@ -410,17 +410,17 @@ impl CharacterRepository for FileCharacterRepository {
         let character = self.with_file_facts(character, &new_path).await?;
         {
             let mut cache = self.memory_cache.lock().await;
-            cache.set(target_file_stem.clone(), character.clone());
+            cache.set(target_file_stem.clone(), character);
             if remove_old_cache_entry {
                 cache.remove(old_name);
             }
         }
         self.clear_shallow_index_cache().await;
 
-        Ok(character)
+        Ok(target_file_stem)
     }
 
-    async fn duplicate(&self, name: &str) -> Result<Character, DomainError> {
+    async fn duplicate(&self, name: &str) -> Result<String, DomainError> {
         self.ensure_directory_exists().await?;
 
         let source_file_stem = Self::normalize_character_file_stem(name)?;
@@ -443,10 +443,10 @@ impl CharacterRepository for FileCharacterRepository {
         })?;
 
         let character = self.with_file_facts(character, &target_path).await?;
-        self.publish_character_write(target_file_stem, character.clone())
+        self.publish_character_write(target_file_stem.clone(), character)
             .await;
 
-        Ok(character)
+        Ok(target_file_stem)
     }
 
     async fn import_character(
@@ -564,11 +564,11 @@ impl CharacterRepository for FileCharacterRepository {
         Self::replace_character_png_file(&file_path, &image_data).await?;
 
         let character = self.with_file_facts(character, &file_path).await?;
-        self.publish_character_write(file_stem, character.clone())
+        self.publish_character_write(file_stem.clone(), character)
             .await;
 
         Ok(CharacterCreateResult {
-            character,
+            character_id: file_stem,
             warnings,
         })
     }

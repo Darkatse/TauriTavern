@@ -12,22 +12,8 @@ export const CHARACTER_CREATE_WARNINGS = Object.freeze({
  * @typedef {import('../../context/types.js').MaterializeUploadFileFn} MaterializeUploadFileFn
  * @typedef {(command: import('../../context/types.js').TauriInvokeCommand, args?: any) => Promise<any>} SafeInvokeFn
  * @typedef {{ code: string; message: string }} CharacterCreateWarning
- * @typedef {{ character: any; warnings: CharacterCreateWarning[] }} CharacterCreateOutcome
+ * @typedef {{ character_id: string; warnings: CharacterCreateWarning[] }} CharacterCreateOutcome
  */
-
-/** @param {any} character @param {CharacterCreateWarning[]} [warnings] @returns {CharacterCreateOutcome} */
-function createOutcome(character, warnings = []) {
-    return { character, warnings };
-}
-
-/** @param {any} result @returns {CharacterCreateOutcome} */
-function createOutcomeFromCommandResult(result) {
-    if (result && typeof result === 'object' && 'character' in result && Array.isArray(result.warnings)) {
-        return createOutcome(result.character, result.warnings);
-    }
-
-    return createOutcome(result);
-}
 
 /**
  * @param {{
@@ -36,7 +22,7 @@ function createOutcomeFromCommandResult(result) {
  * }} deps
  */
 export function createCharacterCreateService({ safeInvoke, materializeUploadFile }) {
-    /** @param {FormData} formData @param {URL} requestUrl */
+    /** @param {FormData} formData @param {URL} requestUrl @returns {Promise<CharacterCreateOutcome>} */
     async function createCharacterFromForm(formData, requestUrl) {
         const dto = payloadToCreateCharacterDto(formDataToCharacterPayload(formData));
         const crop = parseCropParam(requestUrl);
@@ -53,36 +39,32 @@ export function createCharacterCreateService({ safeInvoke, materializeUploadFile
             } catch (error) {
                 const message = extractErrorText(error);
                 console.warn('TauriTavern character create avatar import failed; using default avatar.', error);
-                const character = await safeInvoke('create_character', { dto });
-                return createOutcome(character, [{
-                    code: CHARACTER_CREATE_WARNINGS.AVATAR_IMPORT_FAILED,
-                    message,
-                }]);
+                const created = await safeInvoke('create_character', { dto });
+                return {
+                    ...created,
+                    warnings: [{ code: CHARACTER_CREATE_WARNINGS.AVATAR_IMPORT_FAILED, message }],
+                };
             }
 
             try {
-                const result = await safeInvoke('create_character_with_avatar', {
+                return await safeInvoke('create_character_with_avatar', {
                     dto: {
                         character: dto,
                         avatar_path: fileInfo.filePath,
                         crop,
                     },
                 });
-                return createOutcomeFromCommandResult(result);
             } finally {
                 await fileInfo.cleanup();
             }
         }
 
-        const character = await safeInvoke('create_character', { dto });
-        return createOutcome(character);
+        return safeInvoke('create_character', { dto });
     }
 
-    /** @param {Record<string, any>} payload */
+    /** @param {Record<string, any>} payload @returns {Promise<CharacterCreateOutcome>} */
     async function createCharacterFromPayload(payload) {
-        const dto = payloadToCreateCharacterDto(payload);
-        const character = await safeInvoke('create_character', { dto });
-        return createOutcome(character);
+        return safeInvoke('create_character', { dto: payloadToCreateCharacterDto(payload) });
     }
 
     return {

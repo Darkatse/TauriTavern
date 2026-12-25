@@ -12514,8 +12514,7 @@ async function importCharacter(file, { preserveFileName = '', replacement = fals
                 enqueueImportedCharacterAgentAssetScan({
                     avatarFileName,
                     label: String(data.file_name).replace('.png', ''),
-                    character: data.character,
-                    postImport: data.post_import,
+                    agentAssets: data.agent_assets,
                 });
             } catch (error) {
                 console.warn('Character imported, but its Agent assets could not be inspected:', error);
