@@ -1,5 +1,5 @@
 import { expect, onTestFinished, test } from '@rstest/core';
-import { importFrontend } from '../helpers/frontend.mjs';
+import { createFrontend, importFrontend } from '../helpers/frontend.mjs';
 import { HOSTS, installHostIdentity } from '../helpers/host-identity.mjs';
 
 const {
@@ -48,4 +48,46 @@ test('a scheduled cleanup deletes only the selection on the next load and report
     const names = (await indexedDB.databases()).map(database => database.name);
     expect(names).not.toContain('tt-test-drop');
     expect(await runScheduledWebStorageCleanup(), 'A schedule runs once').toBeNull();
+});
+
+test('the Web Storage button opens the manager after compat parked User Settings', async () => {
+    const { window, load, startHost, close } = await createFrontend();
+    onTestFinished(close);
+    await startHost();
+    await load('script.js');
+    const { createEmbeddedRuntimeManager } = await load('tauri/main/services/embedded-runtime/embedded-runtime-manager.js');
+    const { resolvePanelRuntimeProfile } = await load('tauri/main/services/panel-runtime/panel-runtime-profiles.js');
+    const { installTopSettingsPanelParking } = await load('tauri/main/adapters/panel-runtime/top-settings-panel-parking.js');
+    const { installWebStorage } = await load('scripts/tauri/setting/web-storage.js');
+    const { Popup } = await load('scripts/popup.js');
+
+    // At APP_READY, Panel Runtime parks the closed drawer before Web Storage finishes importing.
+    const manager = createEmbeddedRuntimeManager({ profile: resolvePanelRuntimeProfile('compat') });
+    installTopSettingsPanelParking({ manager });
+    expect(window.document.getElementById('web_storage_button')).toBeNull();
+    await installWebStorage(Promise.resolve(null));
+
+    manager.setVisible('panel:user-settings-block', true);
+    manager.reconcile();
+    const shown = Promise.withResolvers();
+    const show = Popup.prototype.show;
+    Popup.prototype.show = function () {
+        shown.resolve(this);
+        return show.call(this);
+    };
+    onTestFinished(() => { Popup.prototype.show = show; });
+    window.document.getElementById('web_storage_button').click();
+
+    const popup = await shown.promise;
+    const rendered = () => popup.dlg.querySelector('.tt-web-storage');
+    if (!rendered()) {
+        await new Promise(resolve => new window.MutationObserver((_, observer) => {
+            if (rendered()) {
+                observer.disconnect();
+                resolve();
+            }
+        }).observe(popup.dlg, { childList: true, subtree: true }));
+    }
+    expect(popup.dlg.open).toBe(true);
+    await popup.completeAffirmative();
 });

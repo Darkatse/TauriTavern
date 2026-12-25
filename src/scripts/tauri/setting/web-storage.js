@@ -112,7 +112,12 @@ function showCleanupReport(report) {
  * @param {Promise<import('../../../tauri/main/services/web-storage/web-storage.js').WebStorageCleanupReport | null>} cleanup
  */
 export async function installWebStorage(cleanup) {
-    document.getElementById('web_storage_button').addEventListener('click', () => runOrPopup(openWebStorageManager));
+    // Panel Runtime may park the drawer content, so the button is found when clicked.
+    document.getElementById('user-settings-block').addEventListener('click', (event) => {
+        if (event.target instanceof Element && event.target.closest('#web_storage_button')) {
+            runOrPopup(openWebStorageManager);
+        }
+    });
 
     try {
         const report = await cleanup;
