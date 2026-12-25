@@ -156,7 +156,8 @@ async fn find_by_name_preserves_nonstandard_create_date() {
     let loaded = repository
         .find_by_name("InvalidDate")
         .await
-        .expect("load character");
+        .expect("load character")
+        .character;
 
     assert_eq!(loaded.create_date, "not-a-date");
 
@@ -207,11 +208,13 @@ async fn create_with_avatar_allocates_unique_file_stems() {
     let loaded_first = repository
         .find_by_name("Duplicate")
         .await
-        .expect("load first character");
+        .expect("load first character")
+        .character;
     let loaded_second = repository
         .find_by_name("Duplicate1")
         .await
-        .expect("load second character");
+        .expect("load second character")
+        .character;
 
     assert_eq!(loaded_first.first_mes, "First greeting");
     assert_eq!(loaded_second.first_mes, "Second greeting");
@@ -224,7 +227,7 @@ async fn write_character_card_json_canonicalizes_dirty_metadata_chunks() {
 
     create_character(&repository, "Dirty Chunks").await;
     repository
-        .find_all(true)
+        .find_all()
         .await
         .expect("create persistent shallow index");
 
@@ -271,7 +274,7 @@ async fn write_character_card_json_replaces_avatar_even_when_metadata_is_unchang
 
     create_character(&repository, "Avatar Edit").await;
     repository
-        .find_all(true)
+        .find_all()
         .await
         .expect("create persistent shallow index");
 
@@ -443,7 +446,8 @@ async fn import_png_does_not_eagerly_create_chat_file() {
     let imported = repository
         .import_character(&import_path, None)
         .await
-        .expect("import png character");
+        .expect("import png character")
+        .character;
 
     let character_id = imported.avatar.trim_end_matches(".png").to_string();
     let chat_path = temp
@@ -475,7 +479,8 @@ async fn import_json_uses_exact_preserved_file_name() {
     let imported = repository
         .import_character(&import_path, Some("Preserved.png".to_string()))
         .await
-        .expect("import json character");
+        .expect("import json character")
+        .character;
 
     assert_eq!(imported.avatar, "Preserved.png");
     assert!(
@@ -520,7 +525,8 @@ async fn failed_replace_keeps_existing_character() {
     let reloaded = repository
         .find_by_name("Preserved")
         .await
-        .expect("reload existing character");
+        .expect("reload existing character")
+        .character;
     assert_eq!(reloaded.first_mes, "old first message");
 }
 
@@ -591,7 +597,8 @@ async fn import_png_preserves_unknown_card_fields() {
     let imported = repository
         .import_character(&import_path, None)
         .await
-        .expect("import png character");
+        .expect("import png character")
+        .character;
 
     let stored_name = imported.avatar.trim_end_matches(".png");
     let stored_json = repository
@@ -676,7 +683,8 @@ async fn import_png_preserves_open_card_field_types() {
     let imported = repository
         .import_character(&import_path, None)
         .await
-        .expect("import open character card");
+        .expect("import open character card")
+        .character;
     let stored_json = repository
         .read_character_card_json(imported.avatar.trim_end_matches(".png"))
         .await
@@ -746,7 +754,8 @@ async fn import_json_preserves_unknown_card_fields() {
     let imported = repository
         .import_character(&import_path, None)
         .await
-        .expect("import json character");
+        .expect("import json character")
+        .character;
 
     let stored_name = imported.avatar.trim_end_matches(".png");
     let stored_json = repository
@@ -792,7 +801,8 @@ async fn import_legacy_json_persists_a_v2_fallback_without_dropping_unknown_fiel
     let imported = repository
         .import_character(&import_path, None)
         .await
-        .expect("import legacy card");
+        .expect("import legacy card")
+        .character;
     let stored_png = fs::read(temp.path().join("characters").join(&imported.avatar))
         .await
         .expect("read imported card");
@@ -862,7 +872,8 @@ async fn import_v3_uses_data_fields_when_top_level_is_stale() {
     let imported = repository
         .import_character(&import_path, None)
         .await
-        .expect("import stale root character");
+        .expect("import stale root character")
+        .character;
 
     assert_eq!(imported.name, "Canonical Import");
     assert_eq!(imported.description, "canonical desc");
@@ -925,7 +936,8 @@ async fn import_json_preserves_top_level_alternate_greetings_array() {
     let imported = repository
         .import_character(&import_path, None)
         .await
-        .expect("import json character");
+        .expect("import json character")
+        .character;
 
     assert_eq!(
         imported.data.alternate_greetings,
@@ -961,7 +973,8 @@ async fn import_json_with_only_alternate_greetings_keeps_payload_for_first_open(
     let imported = repository
         .import_character(&import_path, None)
         .await
-        .expect("import json character");
+        .expect("import json character")
+        .character;
 
     let character_id = imported.avatar.trim_end_matches(".png").to_string();
     let chat_path = temp
@@ -1001,7 +1014,8 @@ async fn import_json_with_lone_surrogate_escape_sequence_succeeds() {
     let imported = repository
         .import_character(&import_path, None)
         .await
-        .expect("import json character");
+        .expect("import json character")
+        .character;
 
     assert_eq!(imported.first_mes, "Hello \u{FFFD}");
     assert_eq!(imported.data.first_mes, "Hello \u{FFFD}");
@@ -1069,7 +1083,8 @@ async fn v2_data_metadata_is_canonical_for_full_and_shallow_reads() {
     let full = repository
         .find_by_name("MetadataTarget")
         .await
-        .expect("load full character");
+        .expect("load full character")
+        .character;
     assert_eq!(full.description, "data desc");
     assert_eq!(full.personality, "data persona");
     assert_eq!(full.scenario, "data scenario");
@@ -1083,7 +1098,7 @@ async fn v2_data_metadata_is_canonical_for_full_and_shallow_reads() {
     assert_eq!(full.character_version, "1.1-data");
 
     let shallow = repository
-        .find_all(true)
+        .find_all()
         .await
         .expect("load shallow character list");
     assert_eq!(shallow.len(), 1);
@@ -1120,18 +1135,20 @@ async fn missing_chat_identity_is_stable_and_incompatible_index_is_rebuilt() {
     .expect("write character png");
 
     let shallow = repository
-        .find_all(true)
+        .find_all()
         .await
         .expect("load shallow character list");
     let full = repository
         .find_by_name("StableMissing")
         .await
-        .expect("load full character");
+        .expect("load full character")
+        .character;
     let reopened = repository_for_root(temp.path())
         .await
         .find_by_name("StableMissing")
         .await
-        .expect("reload full character");
+        .expect("reload full character")
+        .character;
 
     let index_path = shallow_index_path(temp.path());
     let mut stale_index: Value = serde_json::from_slice(
@@ -1150,7 +1167,7 @@ async fn missing_chat_identity_is_stable_and_incompatible_index_is_rebuilt() {
     .expect("write stale shallow index");
     let rebuilt = repository_for_root(temp.path())
         .await
-        .find_all(true)
+        .find_all()
         .await
         .expect("rebuild stale shallow index");
 
@@ -1187,11 +1204,12 @@ async fn legacy_cards_get_data_size_after_normalization() {
     let full = repository
         .find_by_name("LegacySize")
         .await
-        .expect("load full character");
+        .expect("load full character")
+        .character;
     assert!(full.data_size > 0);
 
     let shallow = repository
-        .find_all(true)
+        .find_all()
         .await
         .expect("load shallow character list");
     assert_eq!(shallow.len(), 1);
@@ -1216,7 +1234,7 @@ async fn unreadable_chat_statistics_do_not_hide_the_character() {
 
     let reopened = repository_for_root(temp.path()).await;
     let shallow = reopened
-        .find_all(true)
+        .find_all()
         .await
         .expect("list character despite unreadable chat statistics");
     assert_eq!(shallow.len(), 1);
@@ -1226,7 +1244,8 @@ async fn unreadable_chat_statistics_do_not_hide_the_character() {
     let full = reopened
         .find_by_name("Stats Fallback")
         .await
-        .expect("read character despite unreadable chat statistics");
+        .expect("read character despite unreadable chat statistics")
+        .character;
     assert_eq!((full.chat_size, full.date_last_chat), (0, 0));
 }
 
@@ -1238,7 +1257,7 @@ async fn unreadable_character_does_not_restore_the_entire_stale_shallow_index() 
         create_character(&repository, name).await;
     }
     repository
-        .find_all(true)
+        .find_all()
         .await
         .expect("build initial shallow index");
 
@@ -1258,7 +1277,7 @@ async fn unreadable_character_does_not_restore_the_entire_stale_shallow_index() 
     .expect("write added character");
 
     let avatars: Vec<_> = repository
-        .find_all(true)
+        .find_all()
         .await
         .expect("rebuild partial shallow index")
         .into_iter()
@@ -1305,7 +1324,7 @@ async fn character_chat_listing_reads_legacy_alias_directory() {
         .await
         .expect("clear character cache");
     let characters = repository
-        .find_all(true)
+        .find_all()
         .await
         .expect("list shallow characters");
     let alice = characters
@@ -1340,7 +1359,8 @@ async fn rename_moves_legacy_alias_chat_directory_to_new_canonical_dir() {
     let stored = repository
         .find_by_name("RenamedName")
         .await
-        .expect("load renamed character");
+        .expect("load renamed character")
+        .character;
     assert_eq!(stored.name, "Renamed:/Name");
     assert!(!temp.path().join("characters").join("Alice#1.png").exists());
     assert!(
@@ -1605,7 +1625,8 @@ async fn charx_import_stores_each_file_where_it_is_shown() {
     let imported = repository
         .import_character(&import_path, None)
         .await
-        .expect("import archive");
+        .expect("import archive")
+        .character;
 
     assert_eq!(imported.first_mes, "packed");
     assert_eq!(

@@ -7,6 +7,20 @@ import { createRouteRegistry } from '../src/tauri/main/router.js';
 import { registerCharacterRoutes } from '../src/tauri/main/routes/character-routes.js';
 import { createCharacterService } from '../src/tauri/main/services/characters/character-service.js';
 
+function storedCard(card, facts = {}) {
+    return {
+        json_data: JSON.stringify(card),
+        avatar: 'Alice.png',
+        chat: 'Alice - chat',
+        create_date: '2026-10-25T12:00:00.000Z',
+        chat_size: 1,
+        data_size: 2,
+        date_added: 3,
+        date_last_chat: 4,
+        ...facts,
+    };
+}
+
 function registerGetRoute(context) {
     const router = createRouteRegistry();
     registerCharacterRoutes(router, context, { textResponse, jsonResponse, ownedJsonResponse });
@@ -37,11 +51,7 @@ test('/api/characters/get treats avatar_url as an exact avatar filename identity
         safeInvoke: async (command, args) => {
             calls.push({ command, args });
             assert.equal(command, 'get_character');
-            return {
-                name: args.name,
-                avatar: `${args.name}.png`,
-                data: { extensions: {} },
-            };
+            return storedCard({ spec: 'chara_card_v2', data: { name: args.name } }, { avatar: `${args.name}.png` });
         },
     });
 
@@ -129,11 +139,7 @@ test('/api/characters/get keeps name lookup only when avatar identity is absent'
             calls.push({ command, args });
             assert.equal(command, 'get_character');
             assert.deepEqual(args, { name: 'Alice' });
-            return {
-                name: 'Alice',
-                avatar: 'Alice.png',
-                data: { extensions: {} },
-            };
+            return storedCard({ spec: 'chara_card_v2', data: { name: 'Alice' } });
         },
     });
 
@@ -147,12 +153,7 @@ test('/api/characters/get keeps name lookup only when avatar identity is absent'
 
 test('/api/characters/get serves the same card to json(), text() and clones', async () => {
     const service = createCharacterService({
-        safeInvoke: async () => ({
-            name: 'Alice',
-            avatar: 'Alice.png',
-            chat: 'Alice - 2026-10-25@12h00m00s',
-            json_data: JSON.stringify({ spec: 'chara_card_v2', data: { name: 'Alice', description: 'd' } }),
-        }),
+        safeInvoke: async () => storedCard({ spec: 'chara_card_v2', data: { name: 'Alice', description: 'd' } }),
     });
     const router = registerGetRoute(service);
     const request = () => router.handle({
@@ -178,28 +179,19 @@ test('/api/characters/get serves the same card to json(), text() and clones', as
 
 test('/api/characters/get restores open card fields without narrowing their JSON types', async () => {
     const service = createCharacterService({
-        safeInvoke: async () => ({
-            name: 'Alice',
-            avatar: 'Alice.png',
-            create_date: 'projected date',
-            description: 'projected description',
-            extensions: {
-                depth_prompt: { prompt: '', depth: '', role: 'system' },
-            },
-            json_data: JSON.stringify({
-                spec: 'chara_card_v2',
-                create_date: 123,
-                unknown_root: { kept: true },
-                data: {
-                    name: 'Alice',
-                    description: { raw: true },
-                    unknown_data: [1, 2, 3],
-                    alternate_greetings: '',
-                    extensions: {
-                        depth_prompt: { prompt: '', depth: '', role: 'system' },
-                    },
+        safeInvoke: async () => storedCard({
+            spec: 'chara_card_v2',
+            create_date: 123,
+            unknown_root: { kept: true },
+            data: {
+                name: 'Alice',
+                description: { raw: true },
+                unknown_data: [1, 2, 3],
+                alternate_greetings: '',
+                extensions: {
+                    depth_prompt: { prompt: '', depth: '', role: 'system' },
                 },
-            }),
+            },
         }),
     });
 
@@ -213,6 +205,23 @@ test('/api/characters/get restores open card fields without narrowing their JSON
     assert.deepEqual(character.data.description, { raw: true });
     assert.equal(character.data.alternate_greetings, '');
     assert.equal(character.data.extensions.depth_prompt.depth, '');
+});
+
+test('/api/characters/get upgrades a card without a spec and adds the facts of its file', async () => {
+    const stored = storedCard({ name: 'Alice', description: 'd', creatorcomment: 'notes', tags: 'a, b', custom: 1 });
+    const service = createCharacterService({ safeInvoke: async () => stored });
+
+    const character = await service.getSingleCharacter({ avatar_url: 'Alice.png' });
+
+    assert.equal(character.spec, 'chara_card_v2');
+    assert.equal(character.custom, 1);
+    assert.equal(character.data.description, 'd');
+    assert.equal(character.data.creator_notes, 'notes');
+    assert.deepEqual(character.data.tags, ['a', 'b']);
+    assert.equal(character.talkativeness, 0.5);
+    for (const [field, value] of Object.entries(stored)) {
+        assert.equal(character[field], value, field);
+    }
 });
 
 test('/api/characters/chats maps cached backend summaries to upstream listing shape', async () => {

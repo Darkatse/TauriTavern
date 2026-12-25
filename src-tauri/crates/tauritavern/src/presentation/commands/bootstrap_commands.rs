@@ -20,7 +20,7 @@ pub async fn get_bootstrap_metadata(
         app_state
             .services
             .character_service
-            .get_all_characters(true)
+            .get_all_characters()
             .await
             .map_err(map_command_error(
                 "Failed to load bootstrap characters snapshot",

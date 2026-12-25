@@ -3,10 +3,21 @@ use chrono::{SecondsFormat, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 use tt_domain::models::character::Character;
 use tt_ports::repositories::character_repository::{
-    CharacterChat, CharacterCreateResult, CharacterCreateWarning,
+    CharacterChat, CharacterCreateResult, CharacterCreateWarning, StoredCharacter,
 };
 
-/// Character response DTO
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CharacterCardDto {
+    pub json_data: String,
+    pub avatar: String,
+    pub chat: String,
+    pub create_date: String,
+    pub chat_size: u64,
+    pub data_size: u64,
+    pub date_added: i64,
+    pub date_last_chat: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CharacterDto {
     pub shallow: bool,
@@ -32,9 +43,7 @@ pub struct CharacterDto {
     pub alternate_greetings: Vec<String>,
     pub system_prompt: String,
     pub post_history_instructions: String,
-    pub extensions: Option<serde_json::Value>,
-    pub character_book: Option<serde_json::Value>,
-    pub json_data: Option<String>,
+    pub extensions: serde_json::Value,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -49,10 +58,14 @@ pub struct CreateCharacterResultDto {
     pub warnings: Vec<CharacterCreateWarningDto>,
 }
 
-fn format_timestamp_millis(timestamp_millis: i64) -> Option<String> {
-    Utc.timestamp_millis_opt(timestamp_millis)
-        .single()
-        .map(|dt| dt.to_rfc3339_opts(SecondsFormat::Millis, true))
+fn create_date_or_added(create_date: String, date_added: i64) -> String {
+    if !create_date.trim().is_empty() || date_added <= 0 {
+        return create_date;
+    }
+    match Utc.timestamp_millis_opt(date_added).single() {
+        Some(added) => added.to_rfc3339_opts(SecondsFormat::Millis, true),
+        None => create_date,
+    }
 }
 
 impl From<CharacterCreateWarning> for CharacterCreateWarningDto {
@@ -245,11 +258,29 @@ pub struct GetCharacterChatsDto {
     pub simple: bool,
 }
 
+impl From<StoredCharacter> for CharacterCardDto {
+    fn from(stored: StoredCharacter) -> Self {
+        let StoredCharacter {
+            character,
+            card_json,
+        } = stored;
+        Self {
+            json_data: card_json,
+            avatar: character.avatar,
+            chat: character.chat,
+            create_date: create_date_or_added(character.create_date, character.date_added),
+            chat_size: character.chat_size,
+            data_size: character.data_size,
+            date_added: character.date_added,
+            date_last_chat: character.date_last_chat,
+        }
+    }
+}
+
 /// Convert from domain model to DTO
 impl From<Character> for CharacterDto {
     fn from(character: Character) -> Self {
         let Character {
-            shallow,
             name,
             description,
             personality,
@@ -269,32 +300,12 @@ impl From<Character> for CharacterDto {
             data_size,
             date_added,
             date_last_chat,
-            json_data,
             data,
             ..
         } = character;
 
-        let create_date = if create_date.trim().is_empty() && date_added > 0 {
-            format_timestamp_millis(date_added).unwrap_or(create_date)
-        } else {
-            create_date
-        };
-
-        let extensions = if shallow {
-            Some(serde_json::json!({
-                "talkativeness": data.extensions.talkativeness(),
-                "fav": data.extensions.fav(),
-                "world": data.extensions.world(),
-            }))
-        } else {
-            Some(
-                serde_json::to_value(&data.extensions)
-                    .expect("CharacterExtensions serialization should not fail"),
-            )
-        };
-
         Self {
-            shallow,
+            shallow: true,
             name,
             description,
             personality,
@@ -307,7 +318,7 @@ impl From<Character> for CharacterDto {
             creator_notes,
             character_version,
             tags,
-            create_date,
+            create_date: create_date_or_added(create_date, date_added),
             talkativeness,
             fav,
             chat_size,
@@ -317,9 +328,11 @@ impl From<Character> for CharacterDto {
             alternate_greetings: data.alternate_greetings,
             system_prompt: data.system_prompt,
             post_history_instructions: data.post_history_instructions,
-            extensions,
-            character_book: data.character_book,
-            json_data,
+            extensions: serde_json::json!({
+                "talkativeness": data.extensions.talkativeness(),
+                "fav": data.extensions.fav(),
+                "world": data.extensions.world(),
+            }),
         }
     }
 }

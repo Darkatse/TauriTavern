@@ -16,7 +16,7 @@ use tt_domain::models::character::Character;
 use tt_ports::avatar_images::ImageCrop;
 use tt_ports::repositories::character_repository::{
     CHARACTER_CREATE_WARNING_AVATAR_IMPORT_FAILED, CharacterChat, CharacterCreateResult,
-    CharacterCreateWarning, CharacterRepository,
+    CharacterCreateWarning, CharacterRepository, StoredCharacter,
 };
 
 use super::{FileCharacterRepository, importer::CharacterImportMode};
@@ -49,22 +49,6 @@ impl FileCharacterRepository {
             DomainError::InternalError(format!("Failed to write character temp file: {error}"))
         })?;
         replace_file(&temp_path, file_path).await
-    }
-
-    pub(crate) async fn discard_character_read_cache(&self, file_name: &str) {
-        {
-            let mut cache = self.memory_cache.lock().await;
-            cache.remove(file_name);
-        }
-        self.clear_shallow_index_cache().await;
-    }
-
-    pub(crate) async fn publish_character_write(&self, file_name: String, character: Character) {
-        {
-            let mut cache = self.memory_cache.lock().await;
-            cache.set(file_name, character);
-        }
-        self.clear_shallow_index_cache().await;
     }
 
     async fn default_create_avatar_carrier(&self) -> Result<CreateAvatarCarrier, DomainError> {
@@ -188,36 +172,20 @@ impl FileCharacterRepository {
 
 #[async_trait]
 impl CharacterRepository for FileCharacterRepository {
-    async fn find_by_name(&self, name: &str) -> Result<Character, DomainError> {
-        let cached = {
-            let cache = self.memory_cache.lock().await;
-            cache.get(name)
-        };
-
-        if let Some(character) = cached
-            && !character.shallow
-        {
-            return Ok(character);
-        }
-
-        let file_path = self.get_character_path(name);
-        if !file_path.exists() {
-            return Err(DomainError::NotFound(format!(
-                "Character not found: {}",
-                name
-            )));
-        }
-
-        let character = self.read_character_from_file(&file_path).await?;
-
-        let mut cache = self.memory_cache.lock().await;
-        cache.set(name.to_string(), character.clone());
-
-        Ok(character)
+    async fn find_by_name(&self, name: &str) -> Result<StoredCharacter, DomainError> {
+        let card_json = self.read_character_card_json(name).await?;
+        let character = Self::decode_character(&card_json)?;
+        let character = self
+            .with_file_facts(character, &self.get_character_path(name))
+            .await?;
+        Ok(StoredCharacter {
+            character,
+            card_json,
+        })
     }
 
-    async fn find_all(&self, shallow: bool) -> Result<Vec<Character>, DomainError> {
-        self.load_all_characters(shallow).await
+    async fn find_all(&self) -> Result<Vec<Character>, DomainError> {
+        self.load_shallow_character_index().await
     }
 
     async fn list_avatar_filenames(&self) -> Result<Vec<String>, DomainError> {
@@ -273,10 +241,6 @@ impl CharacterRepository for FileCharacterRepository {
             self.chat_repository.clear_chat_summary_index().await;
         }
 
-        {
-            let mut cache = self.memory_cache.lock().await;
-            cache.remove(name);
-        }
         self.clear_shallow_index_cache().await;
 
         if let Err(error) = self.delete_card_files(card_files, name).await {
@@ -322,28 +286,14 @@ impl CharacterRepository for FileCharacterRepository {
             })?
         };
 
+        Self::decode_character(character_card_json)?;
         let new_image_data = write_character_data_to_png(&image_data, character_card_json)?;
-        let character = Self::decode_character_png(&new_image_data)?;
         if !replaced_avatar && new_image_data == image_data {
-            let character = self.with_file_facts(character, &file_path).await?;
-            let mut cache = self.memory_cache.lock().await;
-            cache.set(name.to_string(), character);
             return Ok(());
         }
 
-        if let Err(error) = Self::replace_character_png_file(&file_path, &new_image_data).await {
-            {
-                let mut cache = self.memory_cache.lock().await;
-                cache.remove(name);
-            }
-            self.clear_shallow_index_cache().await;
-            return Err(error);
-        }
-
-        let character = self.with_file_facts(character, &file_path).await?;
-        self.publish_character_write(name.to_string(), character)
-            .await;
-
+        Self::replace_character_png_file(&file_path, &new_image_data).await?;
+        self.clear_shallow_index_cache().await;
         Ok(())
     }
 
@@ -378,8 +328,9 @@ impl CharacterRepository for FileCharacterRepository {
             .map_err(invalid_card)?
             .set("name", &name);
 
-        let new_image_data = write_character_data_to_png(&old_image_data, &card.to_string())?;
-        let character = Self::decode_character_png(&new_image_data)?;
+        let card_json = card.to_string();
+        Self::decode_character(&card_json)?;
+        let new_image_data = write_character_data_to_png(&old_image_data, &card_json)?;
 
         Self::replace_character_png_file(&new_path, &new_image_data).await?;
 
@@ -406,15 +357,6 @@ impl CharacterRepository for FileCharacterRepository {
             })?;
         }
 
-        let remove_old_cache_entry = old_name != target_file_stem;
-        let character = self.with_file_facts(character, &new_path).await?;
-        {
-            let mut cache = self.memory_cache.lock().await;
-            cache.set(target_file_stem.clone(), character);
-            if remove_old_cache_entry {
-                cache.remove(old_name);
-            }
-        }
         self.clear_shallow_index_cache().await;
 
         Ok(target_file_stem)
@@ -434,17 +376,14 @@ impl CharacterRepository for FileCharacterRepository {
 
         let target_file_stem = self.next_duplicate_file_stem(&source_file_stem)?;
         let target_path = self.get_character_path(&target_file_stem);
-        let character =
-            Self::decode_character(read_character_data_from_png_file(&source_path).await?)?;
+        Self::decode_character(&read_character_data_from_png_file(&source_path).await?)?;
 
         fs::copy(&source_path, &target_path).await.map_err(|e| {
             tracing::error!("Failed to duplicate character file: {}", e);
             DomainError::InternalError(format!("Failed to duplicate character file: {}", e))
         })?;
 
-        let character = self.with_file_facts(character, &target_path).await?;
-        self.publish_character_write(target_file_stem.clone(), character)
-            .await;
+        self.clear_shallow_index_cache().await;
 
         Ok(target_file_stem)
     }
@@ -453,21 +392,15 @@ impl CharacterRepository for FileCharacterRepository {
         &self,
         file_path: &Path,
         preserve_file_name: Option<String>,
-    ) -> Result<Character, DomainError> {
+    ) -> Result<StoredCharacter, DomainError> {
         self.ensure_directory_exists().await?;
-        let character = self
-            .import_character_file(
-                file_path,
-                CharacterImportMode::New {
-                    preserve_file_name: preserve_file_name.as_deref(),
-                },
-            )
-            .await?;
-
-        let file_name = character.get_file_name();
-        self.publish_character_write(file_name.clone(), character.clone())
-            .await;
-        Ok(character)
+        self.import_character_file(
+            file_path,
+            CharacterImportMode::New {
+                preserve_file_name: preserve_file_name.as_deref(),
+            },
+        )
+        .await
     }
 
     async fn replace_character(
@@ -475,7 +408,7 @@ impl CharacterRepository for FileCharacterRepository {
         file_path: &Path,
         name: &str,
         primary_lorebook: &str,
-    ) -> Result<Character, DomainError> {
+    ) -> Result<StoredCharacter, DomainError> {
         self.ensure_directory_exists().await?;
         if !validate_path_segment(name) {
             return Err(DomainError::InvalidData(
@@ -489,18 +422,14 @@ impl CharacterRepository for FileCharacterRepository {
             )));
         }
 
-        let character = self
-            .import_character_file(
-                file_path,
-                CharacterImportMode::Replace {
-                    file_stem: name,
-                    primary_lorebook,
-                },
-            )
-            .await?;
-        self.publish_character_write(name.to_string(), character.clone())
-            .await;
-        Ok(character)
+        self.import_character_file(
+            file_path,
+            CharacterImportMode::Replace {
+                file_stem: name,
+                primary_lorebook,
+            },
+        )
+        .await
     }
 
     async fn read_character_card_json(&self, name: &str) -> Result<String, DomainError> {
@@ -556,16 +485,14 @@ impl CharacterRepository for FileCharacterRepository {
             .write_create_character_png(avatar_carrier, character_card_json)
             .await?;
 
-        let character = Self::decode_character_png(&image_data)?;
+        Self::decode_character(character_card_json)?;
 
         let base = Self::normalize_character_file_stem(file_name)?;
         let file_stem = self.ensure_unique_file_stem(&base);
         let file_path = self.get_character_path(&file_stem);
         Self::replace_character_png_file(&file_path, &image_data).await?;
 
-        let character = self.with_file_facts(character, &file_path).await?;
-        self.publish_character_write(file_stem.clone(), character)
-            .await;
+        self.clear_shallow_index_cache().await;
 
         Ok(CharacterCreateResult {
             character_id: file_stem,
@@ -634,10 +561,6 @@ impl CharacterRepository for FileCharacterRepository {
     }
 
     async fn clear_cache(&self) -> Result<(), DomainError> {
-        {
-            let mut cache = self.memory_cache.lock().await;
-            cache.clear();
-        }
         self.clear_shallow_index_cache().await;
         Ok(())
     }

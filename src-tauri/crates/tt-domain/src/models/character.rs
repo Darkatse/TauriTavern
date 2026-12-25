@@ -52,10 +52,6 @@ pub struct Character {
     pub date_added: i64,
     #[serde(skip)]
     pub date_last_chat: i64,
-    #[serde(skip)]
-    pub json_data: Option<String>,
-    #[serde(skip)]
-    pub shallow: bool,
 }
 
 /// Backend projection of the V2/V3 `data` object.
@@ -370,8 +366,6 @@ impl Character {
         }
 
         self.data.character_book = None;
-        self.json_data = None;
-        self.shallow = true;
 
         self
     }
@@ -401,11 +395,9 @@ mod tests {
             "regex_scripts".to_string(),
             serde_json::json!([{ "replaceString": "x".repeat(1024) }]),
         );
-        character.json_data = Some("{\"huge\":true}".to_string());
 
         let shallow = character.into_shallow();
 
-        assert!(shallow.shallow);
         assert_eq!(shallow.name, "Alice");
         assert_eq!(shallow.data.name, "Alice");
 
@@ -418,7 +410,6 @@ mod tests {
         assert!(shallow.data.group_only_greetings.is_empty());
         assert!(shallow.data.extensions.get("regex_scripts").is_none());
         assert!(shallow.data.character_book.is_none());
-        assert!(shallow.json_data.is_none());
     }
 
     #[test]

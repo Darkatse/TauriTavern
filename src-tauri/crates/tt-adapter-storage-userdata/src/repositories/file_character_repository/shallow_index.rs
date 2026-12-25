@@ -16,13 +16,36 @@ use tt_domain::errors::DomainError;
 use tt_domain::models::character::Character;
 
 use super::FileCharacterRepository;
-use super::cache::{
-    CharacterShallowIndexCache, CharacterShallowIndexCachedCharacter,
-    CharacterShallowIndexEntrySignature, CharacterShallowIndexSignature,
-};
 use super::helpers::{file_ctime_millis, file_modified_millis};
 
 const PERSISTENT_SHALLOW_INDEX_SCHEMA_VERSION: u32 = 2;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct CharacterShallowIndexEntrySignature {
+    avatar: String,
+    file_size: u64,
+    modified_millis: i64,
+    created_millis: i64,
+    chat_size: u64,
+    date_last_chat: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CharacterShallowIndexSignature {
+    entries: Vec<CharacterShallowIndexEntrySignature>,
+}
+
+#[derive(Debug, Clone)]
+struct CharacterShallowIndexCachedCharacter {
+    signature: CharacterShallowIndexEntrySignature,
+    character: Character,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct CharacterShallowIndexCache {
+    signature: CharacterShallowIndexSignature,
+    characters: Vec<CharacterShallowIndexCachedCharacter>,
+}
 
 #[derive(Serialize, Deserialize)]
 struct PersistentShallowIndexSnapshot {
@@ -215,7 +238,6 @@ impl FileCharacterRepository {
                 character.data_size = entry.data_size;
                 character.date_added = entry.signature.created_millis;
                 character.date_last_chat = entry.signature.date_last_chat;
-                character.shallow = true;
                 CharacterShallowIndexCachedCharacter {
                     signature: entry.signature,
                     character,
@@ -477,8 +499,8 @@ impl FileCharacterRepository {
     async fn read_shallow_character_from_entry(
         entry: CharacterShallowIndexScanEntry,
     ) -> Result<Character, DomainError> {
-        let json_data = read_character_data_from_png_file(&entry.path).await?;
-        let mut character = Self::decode_character(json_data)?;
+        let card_json = read_character_data_from_png_file(&entry.path).await?;
+        let mut character = Self::decode_character(&card_json)?;
         let signature = entry.signature;
         character.file_name = Some(entry.file_stem);
         character.avatar = signature.avatar;

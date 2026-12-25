@@ -1,10 +1,13 @@
 // @ts-check
 
 import { commandErrorStatus } from '../../../../scripts/util/command-error-utils.js';
+import { buildCharacterCard } from './character-create-mapper.js';
 import {
     characterStemFromAvatarFileName,
     hasCharacterAvatarIdentity,
 } from './character-identity.js';
+
+const STORED_CARD_FACTS = ['avatar', 'chat_size', 'data_size', 'date_added', 'date_last_chat', 'json_data'];
 
 /**
  * @typedef {(command: import('../../context/types.js').TauriInvokeCommand, args?: any) => Promise<any>} SafeInvokeFn
@@ -41,146 +44,97 @@ export function createCharacterService({ safeInvoke }) {
         return '';
     }
 
-    /** @param {any} character */
-    function rawCharacterFromJsonData(character) {
-        if (typeof character?.json_data !== 'string' || !character.json_data.trim()) {
-            return {};
-        }
-
-        const value = JSON.parse(character.json_data);
-        if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    /** @param {any} stored */
+    function characterFromStoredCard(stored) {
+        const card = JSON.parse(stored.json_data);
+        if (!card || typeof card !== 'object' || Array.isArray(card)) {
             throw new Error('Backend returned non-object character json_data');
         }
 
-        return value;
+        const character = hasBodyField(card, 'spec') ? card : buildCharacterCard({ ...card, json_data: card });
+        const data = character.data;
+        if (data !== undefined) {
+            const { talkativeness = 0.5, fav = false } = data?.extensions ?? {};
+            const fieldMappings = {
+                name: data?.name,
+                description: data?.description,
+                personality: data?.personality,
+                scenario: data?.scenario,
+                first_mes: data?.first_mes,
+                mes_example: data?.mes_example,
+                talkativeness,
+                fav,
+                tags: data?.tags,
+            };
+
+            for (const [field, value] of Object.entries(fieldMappings)) {
+                if (value !== undefined) {
+                    character[field] = value;
+                }
+            }
+        }
+
+        character.chat ??= stored.chat;
+        character.create_date ||= stored.create_date;
+        for (const field of STORED_CARD_FACTS) {
+            character[field] = stored[field];
+        }
+
+        return character;
     }
 
-    /** @param {any} character */
+    /** @param {any} entry */
+    function characterFromListEntry(entry) {
+        const projected = normalizeExtensions(entry.data);
+        const extensions = normalizeExtensions(entry.extensions);
+
+        if (!Object.prototype.hasOwnProperty.call(extensions, 'talkativeness')) {
+            extensions.talkativeness = Number(entry.talkativeness ?? 0.5);
+        }
+
+        if (!Object.prototype.hasOwnProperty.call(extensions, 'fav')) {
+            extensions.fav = Boolean(entry.fav);
+        }
+
+        const fields = Object.fromEntries([
+            'name',
+            'description',
+            'personality',
+            'scenario',
+            'first_mes',
+            'mes_example',
+            'creator',
+            'creator_notes',
+            'character_version',
+            'system_prompt',
+            'post_history_instructions',
+        ].map(field => [field, pickCharacterTextValue(entry[field], projected[field])]));
+
+        return {
+            ...entry,
+            ...fields,
+            creatorcomment: fields.creator_notes,
+            data: {
+                ...projected,
+                ...fields,
+                tags: Array.isArray(entry.tags) ? entry.tags : [],
+                alternate_greetings: Array.isArray(entry.alternate_greetings) ? entry.alternate_greetings : [],
+                character_book: null,
+                extensions,
+            },
+            shallow: Boolean(entry.shallow),
+        };
+    }
+
+    /** SillyTavern behind Web Host may list full cards. @param {any} character */
     function normalizeCharacter(character) {
         if (!character || typeof character !== 'object') {
             return character;
         }
 
-        const rawCharacter = rawCharacterFromJsonData(character);
-        if (hasBodyField(rawCharacter, 'spec')) {
-            const normalized = { ...rawCharacter };
-            const rawData = rawCharacter.data;
-
-            if (rawData !== undefined) {
-                const fieldMappings = {
-                    name: rawData?.name,
-                    description: rawData?.description,
-                    personality: rawData?.personality,
-                    scenario: rawData?.scenario,
-                    first_mes: rawData?.first_mes,
-                    mes_example: rawData?.mes_example,
-                    talkativeness: rawData?.extensions?.talkativeness,
-                    fav: rawData?.extensions?.fav,
-                    tags: rawData?.tags,
-                };
-
-                for (const [field, value] of Object.entries(fieldMappings)) {
-                    if (value !== undefined) {
-                        normalized[field] = value;
-                    } else if (field === 'talkativeness') {
-                        normalized[field] = 0.5;
-                    } else if (field === 'fav') {
-                        normalized[field] = false;
-                    }
-                }
-            }
-
-            normalized.chat ??= character.chat;
-            if (!normalized.create_date && hasBodyField(character, 'create_date')) {
-                normalized.create_date = character.create_date;
-            }
-            for (const field of [
-                'avatar',
-                'chat_size',
-                'data_size',
-                'date_added',
-                'date_last_chat',
-                'json_data',
-                'shallow',
-            ]) {
-                if (hasBodyField(character, field)) {
-                    normalized[field] = character[field];
-                }
-            }
-
-            return normalized;
-        }
-
-        const rawData = normalizeExtensions(rawCharacter.data);
-        const projectedData = normalizeExtensions(character.data);
-        const extensions = normalizeExtensions(character.extensions);
-
-        if (!Object.prototype.hasOwnProperty.call(extensions, 'talkativeness')) {
-            extensions.talkativeness = Number(character.talkativeness ?? 0.5);
-        }
-
-        if (!Object.prototype.hasOwnProperty.call(extensions, 'fav')) {
-            extensions.fav = Boolean(character.fav);
-        }
-
-        const characterBook = Object.prototype.hasOwnProperty.call(character, 'character_book')
-            ? character.character_book
-            : projectedData.character_book ?? rawData.character_book;
-
-        const name = pickCharacterTextValue(character.name, projectedData.name, rawData.name, rawCharacter.name);
-        const description = pickCharacterTextValue(character.description, projectedData.description, rawData.description, rawCharacter.description);
-        const personality = pickCharacterTextValue(character.personality, projectedData.personality, rawData.personality, rawCharacter.personality);
-        const scenario = pickCharacterTextValue(character.scenario, projectedData.scenario, rawData.scenario, rawCharacter.scenario);
-        const firstMes = pickCharacterTextValue(character.first_mes, projectedData.first_mes, rawData.first_mes, rawCharacter.first_mes);
-        const mesExample = pickCharacterTextValue(character.mes_example, projectedData.mes_example, rawData.mes_example, rawCharacter.mes_example);
-        const creator = pickCharacterTextValue(character.creator, projectedData.creator, rawData.creator, rawCharacter.creator);
-        const creatorNotes = pickCharacterTextValue(character.creator_notes, projectedData.creator_notes, rawData.creator_notes, rawCharacter.creator_notes);
-        const characterVersion = pickCharacterTextValue(character.character_version, projectedData.character_version, rawData.character_version, rawCharacter.character_version);
-        const systemPrompt = pickCharacterTextValue(character.system_prompt, projectedData.system_prompt, rawData.system_prompt);
-        const postHistoryInstructions = pickCharacterTextValue(
-            character.post_history_instructions,
-            projectedData.post_history_instructions,
-            rawData.post_history_instructions,
-        );
-
-        const data = {
-            ...rawData,
-            ...projectedData,
-            name,
-            description,
-            personality,
-            scenario,
-            first_mes: firstMes,
-            mes_example: mesExample,
-            creator,
-            creator_notes: creatorNotes,
-            character_version: characterVersion,
-            system_prompt: systemPrompt,
-            post_history_instructions: postHistoryInstructions,
-            tags: Array.isArray(character.tags) ? character.tags : [],
-            alternate_greetings: Array.isArray(character.alternate_greetings) ? character.alternate_greetings : [],
-            character_book: characterBook ?? null,
-            extensions,
-        };
-
-        return {
-            ...rawCharacter,
-            ...character,
-            name,
-            description,
-            personality,
-            scenario,
-            first_mes: firstMes,
-            mes_example: mesExample,
-            creator,
-            creator_notes: creatorNotes,
-            character_version: characterVersion,
-            system_prompt: systemPrompt,
-            post_history_instructions: postHistoryInstructions,
-            creatorcomment: creatorNotes,
-            data,
-            shallow: Boolean(character.shallow),
-        };
+        return typeof character.json_data === 'string'
+            ? characterFromStoredCard(character)
+            : characterFromListEntry(character);
     }
 
     /**
@@ -256,7 +210,7 @@ export function createCharacterService({ safeInvoke }) {
 
     /** Reads the shallow character list and indexes it. */
     async function getAllCharacters() {
-        const characters = await safeInvoke('get_all_characters', { shallow: true });
+        const characters = await safeInvoke('get_all_characters');
         const normalized = Array.isArray(characters) ? characters.map(normalizeCharacter) : [];
         invalidateCharacterCache();
         normalized.forEach(indexCharacter);
@@ -293,9 +247,9 @@ export function createCharacterService({ safeInvoke }) {
 
     /** @param {string} characterId */
     async function readCharacterById(characterId) {
-        let character;
+        let stored;
         try {
-            character = await safeInvoke('get_character', { name: characterId });
+            stored = await safeInvoke('get_character', { name: characterId });
         } catch (error) {
             if (commandErrorStatus(error) === 404) {
                 return null;
@@ -303,9 +257,9 @@ export function createCharacterService({ safeInvoke }) {
             throw error;
         }
 
-        const normalized = normalizeCharacter(character);
-        indexCharacter(normalized);
-        return normalized;
+        const character = characterFromStoredCard(stored);
+        indexCharacter(character);
+        return character;
     }
 
     /** @param {any} body */

@@ -115,7 +115,7 @@ const host = installWebHost({
 
 **聊天读取**。后端返回的消息记录编码成 JSONL，作为字节资源经 `read_bytes` 读取，分块与原生相同。ST 用空对象 `{}` 表示聊天不存在：`allowNotFound` 为真时返回 `null`，否则以 `{ NotFound }` 拒绝。
 
-**角色**。`get_bootstrap_metadata` 保留后端给出的 `shallow` 标记，浅卡片的 `json_data` 为 `null`。`get_character` 得到完整卡片，`json_data` 是 ST 返回的原始卡片文本。ST 读卡失败时仍返回 200 和一个不含 `json_data` 的空壳，Web Host 把它当作错误。完整卡片更新转回 ST 的文本表单，保留 `json_data` 中的其他字段；头像文件与裁剪不在范围内。
+**角色**。`get_bootstrap_metadata` 保留后端给出的 `shallow` 标记。`get_character` 返回 ST 的完整角色，`json_data` 是原始卡片文本。ST 读卡失败时仍返回 200 和一个不含 `json_data` 的空壳，Web Host 把它当作错误。完整卡片更新转回 ST 的文本表单，保留 `json_data` 中的其他字段；头像文件与裁剪不在范围内。
 
 **TT 设置**。读取时合并默认值与 `store` 文档里的设置，新增字段由默认值补上。更新遵循 Rust 更新 DTO 的 `Option` 语义：未提供或为 `null` 的普通字段保留；嵌套段落按字段更新，数组替换。`allow_keys_exposure` 与 `request_proxy` 只经各自的命令修改，不在更新 DTO 里，更新时忽略。更新在同一任务里读取、合并并保存。
 

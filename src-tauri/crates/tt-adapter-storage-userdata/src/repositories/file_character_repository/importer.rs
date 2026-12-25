@@ -19,6 +19,7 @@ use tt_domain::models::chat::{
     normalize_chat_file_stem as normalize_domain_chat_file_stem, truncate_chat_file_stem_prefix,
 };
 use tt_domain::models::filename::sanitize_filename;
+use tt_ports::repositories::character_repository::StoredCharacter;
 
 use super::FileCharacterRepository;
 use crate::zipkit::{MediaArchive, run_blocking};
@@ -586,10 +587,10 @@ impl FileCharacterRepository {
         &self,
         file_stem: &str,
         base_image_data: &[u8],
-        card_json: &str,
-    ) -> Result<Character, DomainError> {
-        let image_data = write_character_data_to_png(base_image_data, card_json)?;
-        let character = Self::decode_character_png(&image_data)?;
+        card_json: String,
+    ) -> Result<StoredCharacter, DomainError> {
+        let character = Self::decode_character(&card_json)?;
+        let image_data = write_character_data_to_png(base_image_data, &card_json)?;
         let target_path = self.get_character_path(file_stem);
         let temp_path = unique_temp_path(&target_path);
 
@@ -600,17 +601,21 @@ impl FileCharacterRepository {
                 e
             ))
         })?;
-        self.discard_character_read_cache(file_stem).await;
         replace_file(&temp_path, &target_path).await?;
+        self.clear_shallow_index_cache().await;
 
-        self.with_file_facts(character, &target_path).await
+        let character = self.with_file_facts(character, &target_path).await?;
+        Ok(StoredCharacter {
+            character,
+            card_json,
+        })
     }
 
     pub(super) async fn import_character_file(
         &self,
         file_path: &Path,
         mode: CharacterImportMode<'_>,
-    ) -> Result<Character, DomainError> {
+    ) -> Result<StoredCharacter, DomainError> {
         let (card_json, carrier) = Self::read_card_file(file_path).await?;
         let ImportedCharacterCard {
             mut character,
@@ -628,7 +633,7 @@ impl FileCharacterRepository {
                     .await;
             }
         };
-        self.persist_character_card_json(&file_stem, &image, &card.to_string())
+        self.persist_character_card_json(&file_stem, &image, card.to_string())
             .await
     }
 

@@ -10,10 +10,10 @@ use crate::presentation::commands::helpers::{
 use crate::presentation::errors::CommandError;
 use tt_application::dto::character_dto::{
     AdoptCharacterLorebookDto, BulkMergeCharacterCardDataDto, BulkMergeCharacterCardDataResultDto,
-    CharacterChatDto, CharacterDto, CharacterLorebookAdoptionDto, CreateCharacterDto,
-    CreateCharacterResultDto, CreateWithAvatarDto, DeleteCharacterDto, DuplicateCharacterDto,
-    ExportCharacterContentDto, GetCharacterChatsDto, ImportCharacterDto, ImportCharacterResultDto,
-    MergeCharacterCardDataDto, RenameCharacterDto, ReplaceCharacterDto,
+    CharacterCardDto, CharacterChatDto, CharacterDto, CharacterLorebookAdoptionDto,
+    CreateCharacterDto, CreateCharacterResultDto, CreateWithAvatarDto, DeleteCharacterDto,
+    DuplicateCharacterDto, ExportCharacterContentDto, GetCharacterChatsDto, ImportCharacterDto,
+    ImportCharacterResultDto, MergeCharacterCardDataDto, RenameCharacterDto, ReplaceCharacterDto,
     ResolveCharacterLorebookAdoptionDto, UpdateAvatarDto, UpdateCharacterCardDataDto,
 };
 use tt_domain::models::skill::{SkillScope, SkillScopeRetargetRequest};
@@ -22,15 +22,14 @@ const SKILL_SOURCE_KIND_CHARACTER: &str = "character";
 
 #[tauri::command]
 pub async fn get_all_characters(
-    shallow: bool,
     app_state: State<'_, Arc<AppState>>,
 ) -> Result<Vec<CharacterDto>, CommandError> {
-    log_command(format!("get_all_characters (shallow: {})", shallow));
+    log_command("get_all_characters");
 
     app_state
         .services
         .character_service
-        .get_all_characters(shallow)
+        .get_all_characters()
         .await
         .map_err(map_command_error("Failed to get all characters"))
 }
@@ -39,7 +38,7 @@ pub async fn get_all_characters(
 pub async fn get_character(
     name: String,
     app_state: State<'_, Arc<AppState>>,
-) -> Result<CharacterDto, CommandError> {
+) -> Result<CharacterCardDto, CommandError> {
     log_command(format!("get_character {}", name));
 
     app_state

@@ -4,6 +4,7 @@ use tt_domain::errors::DomainError;
 use tt_domain::models::character::Character;
 use tt_domain::models::filename::MAX_SANITIZED_FILENAME_BYTES;
 use tt_domain::models::world_info::{WORLD_INFO_EXTENSION, sanitize_world_info_name};
+use tt_ports::repositories::character_repository::StoredCharacter;
 
 use super::lorebook_codec::character_book_to_world_info;
 use super::{CharacterService, card_contract};
@@ -36,17 +37,20 @@ impl CharacterService {
         &self,
         name: &str,
     ) -> Result<CharacterLorebookAdoptionDto, ApplicationError> {
-        let character = self.repository.find_by_name(name).await?;
-        self.adopt_embedded_lorebook(&character, character.data.extensions.world())
+        let stored = self.repository.find_by_name(name).await?;
+        self.adopt_embedded_lorebook(&stored, stored.character.data.extensions.world())
             .await
     }
 
     pub(super) async fn adopt_embedded_lorebook(
         &self,
-        character: &Character,
+        stored: &StoredCharacter,
         previous: &str,
     ) -> Result<CharacterLorebookAdoptionDto, ApplicationError> {
-        match self.prepare_lorebook_adoption(character, previous).await? {
+        match self
+            .prepare_lorebook_adoption(&stored.character, previous)
+            .await?
+        {
             LorebookAdoptionPlan::None => Ok(CharacterLorebookAdoptionDto::None),
             LorebookAdoptionPlan::Keep => Ok(CharacterLorebookAdoptionDto::Linked {
                 world: previous.to_string(),
@@ -55,7 +59,7 @@ impl CharacterService {
                 updated: false,
             }),
             LorebookAdoptionPlan::Place(placement) => {
-                self.place_and_link_lorebook(character, previous, placement)
+                self.place_and_link_lorebook(stored, previous, placement)
                     .await
             }
             LorebookAdoptionPlan::Decision {
@@ -75,10 +79,10 @@ impl CharacterService {
         &self,
         dto: ResolveCharacterLorebookAdoptionDto,
     ) -> Result<CharacterLorebookAdoptionDto, ApplicationError> {
-        let character = self.repository.find_by_name(&dto.name).await?;
-        let previous = character.data.extensions.world().to_string();
+        let stored = self.repository.find_by_name(&dto.name).await?;
+        let previous = stored.character.data.extensions.world().to_string();
         let (placement, can_update) = match self
-            .prepare_lorebook_adoption(&character, &previous)
+            .prepare_lorebook_adoption(&stored.character, &previous)
             .await?
         {
             LorebookAdoptionPlan::Decision {
@@ -96,7 +100,7 @@ impl CharacterService {
 
         match dto.choice {
             CharacterLorebookAdoptionChoice::Adopt => {
-                self.place_and_link_lorebook(&character, &previous, placement)
+                self.place_and_link_lorebook(&stored, &previous, placement)
                     .await
             }
             CharacterLorebookAdoptionChoice::Update => {
@@ -204,7 +208,7 @@ impl CharacterService {
 
     async fn place_and_link_lorebook(
         &self,
-        character: &Character,
+        stored: &StoredCharacter,
         previous: &str,
         placement: LorebookPlacement,
     ) -> Result<CharacterLorebookAdoptionDto, ApplicationError> {
@@ -218,14 +222,10 @@ impl CharacterService {
                 .save_world_info(&target, &world_info)
                 .await?;
         }
+        let character = &stored.character;
         if character.data.extensions.world() != target {
             async {
-                let raw = character.json_data.as_deref().ok_or_else(|| {
-                    ApplicationError::InternalError(
-                        "Stored character card JSON is missing".to_string(),
-                    )
-                })?;
-                let mut card = card_contract::parse_character_card_json(raw)?;
+                let mut card = card_contract::parse_character_card_json(&stored.card_json)?;
                 card_contract::set_character_world(&mut card, &target)?;
                 self.write_character_card(&character.get_file_name(), card, None, None)
                     .await

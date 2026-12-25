@@ -3,12 +3,12 @@ mod lorebook_adoption;
 mod lorebook_codec;
 
 use crate::dto::character_dto::{
-    BulkMergeCharacterCardDataDto, BulkMergeCharacterCardDataResultDto, CharacterChatDto,
-    CharacterDto, CharacterLorebookAdoptionDto, CreateCharacterDto, CreateCharacterResultDto,
-    CreateWithAvatarDto, DeleteCharacterDto, DuplicateCharacterDto, ExportCharacterContentDto,
-    ExportCharacterContentResultDto, GetCharacterChatsDto, ImportCharacterDto,
-    ImportCharacterResultDto, MergeCharacterCardDataDto, RenameCharacterDto, ReplaceCharacterDto,
-    UpdateAvatarDto, UpdateCharacterCardDataDto,
+    BulkMergeCharacterCardDataDto, BulkMergeCharacterCardDataResultDto, CharacterCardDto,
+    CharacterChatDto, CharacterDto, CharacterLorebookAdoptionDto, CreateCharacterDto,
+    CreateCharacterResultDto, CreateWithAvatarDto, DeleteCharacterDto, DuplicateCharacterDto,
+    ExportCharacterContentDto, ExportCharacterContentResultDto, GetCharacterChatsDto,
+    ImportCharacterDto, ImportCharacterResultDto, MergeCharacterCardDataDto, RenameCharacterDto,
+    ReplaceCharacterDto, UpdateAvatarDto, UpdateCharacterCardDataDto,
 };
 use crate::errors::ApplicationError;
 use crate::services::agent_workspace_lifecycle_service::{
@@ -23,10 +23,9 @@ use std::sync::Arc;
 use tt_contracts::client_asset_paths::validate_path_segment;
 use tt_domain::errors::DomainError;
 use tt_domain::json_document::JsonDocument;
-use tt_domain::models::character::Character;
 use tt_domain::models::chat::humanized_date;
 use tt_ports::avatar_images::ImageCrop;
-use tt_ports::repositories::character_repository::CharacterRepository;
+use tt_ports::repositories::character_repository::{CharacterRepository, StoredCharacter};
 use tt_ports::repositories::chat_repository::ChatRepository;
 use tt_ports::repositories::world_info_repository::WorldInfoRepository;
 
@@ -60,20 +59,16 @@ impl CharacterService {
     }
 
     /// Get all characters
-    pub async fn get_all_characters(
-        &self,
-        shallow: bool,
-    ) -> Result<Vec<CharacterDto>, ApplicationError> {
+    pub async fn get_all_characters(&self) -> Result<Vec<CharacterDto>, ApplicationError> {
         tracing::debug!("Getting all characters");
-        let characters = self.repository.find_all(shallow).await?;
+        let characters = self.repository.find_all().await?;
         Ok(characters.into_iter().map(CharacterDto::from).collect())
     }
 
     /// Get a character by name
-    pub async fn get_character(&self, name: &str) -> Result<CharacterDto, ApplicationError> {
+    pub async fn get_character(&self, name: &str) -> Result<CharacterCardDto, ApplicationError> {
         tracing::debug!("Getting character: {}", name);
-        let character = self.repository.find_by_name(name).await?;
-        Ok(CharacterDto::from(character))
+        Ok(self.repository.find_by_name(name).await?.into())
     }
 
     /// Create a new character
@@ -357,11 +352,11 @@ impl CharacterService {
         dto: ImportCharacterDto,
     ) -> Result<ImportCharacterResultDto, ApplicationError> {
         tracing::debug!("Importing character from: {}", dto.file_path);
-        let character = self
+        let stored = self
             .repository
             .import_character(Path::new(&dto.file_path), dto.preserve_file_name)
             .await?;
-        Ok(self.finish_character_import(character, "").await)
+        Ok(self.finish_character_import(stored, "").await)
     }
 
     /// Replace a stored character and adopt its embedded lorebook.
@@ -393,22 +388,23 @@ impl CharacterService {
                 String::new()
             }
         };
-        let character = self
+        let stored = self
             .repository
             .replace_character(Path::new(&dto.file_path), &dto.name, &primary_lorebook)
             .await?;
 
         Ok(self
-            .finish_character_import(character, &primary_lorebook)
+            .finish_character_import(stored, &primary_lorebook)
             .await)
     }
 
     async fn finish_character_import(
         &self,
-        character: Character,
+        stored: StoredCharacter,
         previous: &str,
     ) -> ImportCharacterResultDto {
-        let lorebook = match self.adopt_embedded_lorebook(&character, previous).await {
+        let character = &stored.character;
+        let lorebook = match self.adopt_embedded_lorebook(&stored, previous).await {
             Ok(lorebook) => lorebook,
             Err(error) => {
                 tracing::error!(
