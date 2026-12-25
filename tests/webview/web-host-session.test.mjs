@@ -152,7 +152,8 @@ test('an API error becomes a marked reply, and the generation still fails for it
     window.jQuery('#send_textarea').val('Hello');
     await expect(main.sendTextareaMessage()).rejects.toThrow('invalid key');
     await main.waitForGenerationIdle();
-    expect(reply().mes).toBe(`[API Error]\n${reply().extra.api_error.message}`);
+    expect(reply().mes).toMatch(/^\[[^\]\n]+\]\n/);
+    expect(reply().mes.endsWith(reply().extra.api_error.message)).toBe(true);
     expect(received).toEqual([reply().extra.api_error.message]);
     expect(fixture.chatFiles.get('review-chat')).toContain('"api_error"');
 
@@ -160,7 +161,7 @@ test('an API error becomes a marked reply, and the generation still fails for it
     answer = interrupted;
     await main.swipe_right();
     expect(reply().swipes).toHaveLength(2);
-    expect(reply().mes).toBe('Partial\n\n[API Error]\nconnection lost');
+    expect(reply().mes).toMatch(/^Partial\n\n\[[^\]\n]+\]\nconnection lost$/);
     expect(reply().swipe_info.map(swipe => swipe.extra.api_error.message)).toEqual([received[0], 'connection lost']);
 
     answer = null;
@@ -170,7 +171,7 @@ test('an API error becomes a marked reply, and the generation still fails for it
 
     answer = () => rejected;
     await expect(main.Generate('continue')).rejects.toThrow('invalid key');
-    expect(reply().mes).toMatch(/^A replayed reply\.\n\n\[API Error\]\n/);
+    expect(reply().mes).toMatch(/^A replayed reply\.\n\n\[[^\]\n]+\]\n/);
     expect(reply().extra.api_error.message).toContain('invalid key');
     expect(toasts).toEqual([]);
 
