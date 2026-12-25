@@ -138,7 +138,7 @@ impl CharacterService {
 
         let created = self
             .repository
-            .create_with_avatar(file_name, &card_json, avatar_path, crop)
+            .create_with_avatar(file_name, card_json, avatar_path, crop)
             .await?;
         Ok(created.into())
     }
@@ -182,15 +182,15 @@ impl CharacterService {
     ) -> Result<(), ApplicationError> {
         tracing::debug!("Merging character card data: {}", name);
 
-        let raw_json = self.repository.read_character_card_json(name).await?;
-        let mut card = card_contract::parse_character_card_json(&raw_json)?;
+        let card_json = self.repository.read_character_card_json(name).await?;
+        let mut card = card_contract::parse_character_card_json(&card_json)?;
         let update = card_contract::parse_character_card_json(&dto.update_json)?;
         card.merge_with_unset(update)
             .map_err(card_contract::invalid_character_card_json)?;
         let card_json = card_contract::into_character_card_json(card);
         card_contract::validate_character_card_schema(&card_json)?;
         self.repository
-            .write_character_card_json(name, &card_json, None, None)
+            .write_character_card_json(name, card_json, None, None)
             .await?;
 
         Ok(())
@@ -404,22 +404,25 @@ impl CharacterService {
         previous: &str,
     ) -> ImportCharacterResultDto {
         let character = &stored.character;
-        let lorebook = match self.adopt_embedded_lorebook(&stored, previous).await {
+        let character_id = character.get_file_name();
+        let character_name = character.name.clone();
+        let agent_assets = character.data.extensions.get("tauritavern").cloned();
+        let lorebook = match self.adopt_embedded_lorebook(stored, previous).await {
             Ok(lorebook) => lorebook,
             Err(error) => {
                 tracing::error!(
                     target: tt_contracts::observability::USER_VISIBLE_ERROR,
                     "Character '{}' was imported, but its embedded lorebook could not be adopted: {}",
-                    character.name,
+                    character_name,
                     error
                 );
                 CharacterLorebookAdoptionDto::Failed
             }
         };
         ImportCharacterResultDto {
-            character_id: character.get_file_name(),
+            character_id,
             lorebook,
-            agent_assets: character.data.extensions.get("tauritavern").cloned(),
+            agent_assets,
         }
     }
 
@@ -446,7 +449,7 @@ impl CharacterService {
 
         let png_bytes = self
             .repository
-            .export_character_png_bytes(&dto.name, &card.to_string())
+            .export_character_png_bytes(&dto.name, card.to_string())
             .await?;
 
         Ok(ExportCharacterContentResultDto { data: png_bytes })
@@ -460,7 +463,7 @@ impl CharacterService {
         self.repository
             .write_character_card_json(
                 &dto.name,
-                &card_json,
+                card_json,
                 Some(Path::new(&dto.avatar_path)),
                 crop,
             )
@@ -536,8 +539,8 @@ impl CharacterService {
         update: JsonDocument,
         filter_path: Option<&[&str]>,
     ) -> Result<bool, ApplicationError> {
-        let raw_json = self.repository.read_character_card_json(name).await?;
-        let mut card = card_contract::parse_character_card_json(&raw_json)?;
+        let card_json = self.repository.read_character_card_json(name).await?;
+        let mut card = card_contract::parse_character_card_json(&card_json)?;
 
         if let Some(path) = filter_path
             && card
@@ -565,14 +568,14 @@ impl CharacterService {
         let card_json = card_contract::into_character_card_json(card);
 
         self.repository
-            .write_character_card_json(name, &card_json, avatar_path, crop)
+            .write_character_card_json(name, card_json, avatar_path, crop)
             .await
             .map_err(Into::into)
     }
 
     async fn build_export_card(&self, name: &str) -> Result<JsonDocument, DomainError> {
-        let raw_json = self.repository.read_character_card_json(name).await?;
-        let mut card = card_contract::parse_character_card_json(&raw_json)?;
+        let card_json = self.repository.read_character_card_json(name).await?;
+        let mut card = card_contract::parse_character_card_json(&card_json)?;
 
         if let Err(error) = self.materialize_primary_lorebook(&mut card).await {
             tracing::error!(

@@ -20,7 +20,7 @@ use tt_ports::repositories::sprite_repository::{
     SpriteName, SpriteRepository, SpriteSet, StoredSprite,
 };
 
-use crate::zipkit::run_blocking;
+use crate::blocking::run_blocking;
 
 pub struct FileSpriteRepository {
     characters_dir: PathBuf,

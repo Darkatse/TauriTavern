@@ -5,11 +5,11 @@ use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::path::Path;
 use std::string::FromUtf8Error;
+use std::sync::Arc;
 
 use tokio::fs;
 
-use crate::png_card_metadata::{read_character_data_from_png, write_character_data_to_png};
-use tt_adapter_storage_core::file_system::{replace_file, unique_temp_path};
+use crate::png_card_metadata::{CardImage, read_character_data_from_png_file};
 use tt_contracts::client_asset_paths::validate_path_segment;
 use tt_domain::errors::DomainError;
 use tt_domain::json_document::JsonDocument;
@@ -22,15 +22,17 @@ use tt_domain::models::filename::sanitize_filename;
 use tt_ports::repositories::character_repository::StoredCharacter;
 
 use super::FileCharacterRepository;
-use crate::zipkit::{MediaArchive, run_blocking};
+use crate::blocking::run_blocking;
+use crate::zipkit::MediaArchive;
 
-struct ImportedCharacterCard {
-    character: Character,
+struct PreparedCard {
+    file_stem: String,
+    character_name: String,
     card: JsonDocument,
 }
 
 enum CardCarrier {
-    Png(Vec<u8>),
+    Png,
     Json,
     Charx(MediaArchive),
 }
@@ -66,8 +68,8 @@ impl FileCharacterRepository {
         Some(value)
     }
 
-    fn normalize_json_surrogate_escapes(json_data: &str) -> Cow<'_, str> {
-        let bytes = json_data.as_bytes();
+    fn normalize_json_surrogate_escapes(card_json: &str) -> Cow<'_, str> {
+        let bytes = card_json.as_bytes();
         let mut output: Option<String> = None;
         let mut copy_start = 0usize;
         let mut index = 0usize;
@@ -100,8 +102,8 @@ impl FileCharacterRepository {
                         continue;
                     }
 
-                    let out = output.get_or_insert_with(|| String::with_capacity(json_data.len()));
-                    out.push_str(&json_data[copy_start..index]);
+                    let out = output.get_or_insert_with(|| String::with_capacity(card_json.len()));
+                    out.push_str(&card_json[copy_start..index]);
                     out.push_str("\\uFFFD");
                     index += 6;
                     copy_start = index;
@@ -109,8 +111,8 @@ impl FileCharacterRepository {
                 }
 
                 if is_low_surrogate {
-                    let out = output.get_or_insert_with(|| String::with_capacity(json_data.len()));
-                    out.push_str(&json_data[copy_start..index]);
+                    let out = output.get_or_insert_with(|| String::with_capacity(card_json.len()));
+                    out.push_str(&card_json[copy_start..index]);
                     out.push_str("\\uFFFD");
                     index += 6;
                     copy_start = index;
@@ -122,10 +124,10 @@ impl FileCharacterRepository {
         }
 
         if let Some(mut out) = output {
-            out.push_str(&json_data[copy_start..]);
+            out.push_str(&card_json[copy_start..]);
             Cow::Owned(out)
         } else {
-            Cow::Borrowed(json_data)
+            Cow::Borrowed(card_json)
         }
     }
 
@@ -232,19 +234,13 @@ impl FileCharacterRepository {
         }
     }
 
-    fn parse_imported_character_json(
-        &self,
-        json_data: &str,
-    ) -> Result<ImportedCharacterCard, DomainError> {
-        let normalized_json = Self::normalize_json_surrogate_escapes(json_data);
-        let invalid_json = |error: serde_json::Error| {
+    fn decode_imported_character(card_json: &str) -> Result<Character, DomainError> {
+        let raw_value: Value = serde_json::from_str(card_json).map_err(|error| {
             DomainError::InvalidData(format!(
                 "Failed to parse imported character JSON: {}",
                 error
             ))
-        };
-
-        let raw_value: Value = serde_json::from_str(&normalized_json).map_err(invalid_json)?;
+        })?;
         let has_talkativeness = raw_value.get("talkativeness").is_some()
             || raw_value
                 .pointer("/data/extensions/talkativeness")
@@ -265,10 +261,7 @@ impl FileCharacterRepository {
             character.data.extensions.set_talkativeness(0.5);
         }
 
-        Ok(ImportedCharacterCard {
-            character,
-            card: JsonDocument::parse(normalized_json.as_bytes()).map_err(invalid_json)?,
-        })
+        Ok(character)
     }
 
     fn apply_legacy_aliases(character: &mut Character, raw_value: &Value) {
@@ -457,34 +450,6 @@ impl FileCharacterRepository {
         Self::fallback_chat_file_stem(character_name)
     }
 
-    fn prepare_imported_character_for_storage(character: &mut Character, file_stem: &str) {
-        // Match SillyTavern import semantics: imported cards lose local-only state.
-        let now = Utc::now();
-        character.create_date = now.to_rfc3339_opts(SecondsFormat::Millis, true);
-        character.file_name = Some(file_stem.to_string());
-        character.avatar = format!("{}.png", file_stem);
-        character.chat = Self::chat_file_stem(&character.name, &humanized_chat_date(now));
-        character.fav = false;
-    }
-
-    fn prepare_imported_character(
-        &self,
-        character: &mut Character,
-        source_path: &Path,
-        mode: CharacterImportMode<'_>,
-    ) -> Result<String, DomainError> {
-        let file_stem = match mode {
-            CharacterImportMode::New { preserve_file_name } => {
-                self.resolve_import_file_stem(character, source_path, preserve_file_name)?
-            }
-            CharacterImportMode::Replace { file_stem, .. } => file_stem.to_string(),
-        };
-
-        Self::prepare_imported_character_for_storage(character, &file_stem);
-
-        Ok(file_stem)
-    }
-
     fn apply_spec_card_import_state(
         card: &mut JsonDocument,
         character: &Character,
@@ -557,57 +522,77 @@ impl FileCharacterRepository {
         Ok(())
     }
 
-    fn prepare_imported_card(
-        card: &mut JsonDocument,
-        character: &Character,
+    fn prepare_card(
+        &self,
+        card_json: String,
+        source_path: &Path,
         mode: CharacterImportMode<'_>,
-    ) -> Result<(), DomainError> {
-        let primary_lorebook = match mode {
+    ) -> Result<PreparedCard, DomainError> {
+        let card_json = Self::normalize_json_surrogate_escapes(&card_json);
+        let mut character = Self::decode_imported_character(&card_json)?;
+        let (file_stem, primary_lorebook) = match mode {
+            CharacterImportMode::New { preserve_file_name } => (
+                self.resolve_import_file_stem(&character, source_path, preserve_file_name)?,
+                None,
+            ),
             CharacterImportMode::Replace {
-                primary_lorebook, ..
-            } => Some(primary_lorebook),
-            CharacterImportMode::New { .. } => None,
+                file_stem,
+                primary_lorebook,
+            } => (file_stem.to_string(), Some(primary_lorebook)),
         };
 
-        card.remove("json_data");
-        card.get::<IgnoredAny>(&["spec"])
-            .and_then(|spec| match spec {
-                Some(_) => Self::apply_spec_card_import_state(card, character, primary_lorebook),
-                None => Self::convert_legacy_card(card, character, primary_lorebook),
-            })
-            .map_err(|error| {
+        // Match SillyTavern import semantics: imported cards lose local-only state.
+        let now = Utc::now();
+        character.create_date = now.to_rfc3339_opts(SecondsFormat::Millis, true);
+        character.avatar = format!("{}.png", file_stem);
+        character.chat = Self::chat_file_stem(&character.name, &humanized_chat_date(now));
+        character.fav = false;
+
+        let card =
+            Self::imported_card(&card_json, &character, primary_lorebook).map_err(|error| {
                 DomainError::InvalidData(format!(
                     "Failed to prepare imported character card: {}",
                     error
                 ))
-            })
+            })?;
+        Ok(PreparedCard {
+            file_stem,
+            character_name: character.name,
+            card,
+        })
     }
 
-    pub(super) async fn persist_character_card_json(
+    fn imported_card(
+        card_json: &str,
+        character: &Character,
+        primary_lorebook: Option<&str>,
+    ) -> serde_json::Result<JsonDocument> {
+        let mut card = JsonDocument::parse(card_json.as_bytes())?;
+        card.remove("json_data");
+        if card.get::<IgnoredAny>(&["spec"])?.is_some() {
+            Self::apply_spec_card_import_state(&mut card, character, primary_lorebook)?;
+        } else {
+            Self::convert_legacy_card(&mut card, character, primary_lorebook)?;
+        }
+        Ok(card)
+    }
+
+    pub(super) async fn store_imported_card(
         &self,
         file_stem: &str,
-        base_image_data: &[u8],
-        card_json: String,
+        image: CardImage,
+        card: JsonDocument,
     ) -> Result<StoredCharacter, DomainError> {
-        let character = Self::decode_character(&card_json)?;
-        let image_data = write_character_data_to_png(base_image_data, &card_json)?;
-        let target_path = self.get_character_path(file_stem);
-        let temp_path = unique_temp_path(&target_path);
-
-        fs::write(&temp_path, image_data).await.map_err(|e| {
-            DomainError::InternalError(format!(
-                "Failed to write imported character temp file {}: {}",
-                temp_path.display(),
-                e
-            ))
-        })?;
-        replace_file(&temp_path, &target_path).await?;
-        self.clear_shallow_index_cache().await;
-
-        let character = self.with_file_facts(character, &target_path).await?;
+        let card_json = Arc::new(card.to_string());
+        // Freed before the write: a card can be hundreds of megabytes.
+        drop(card);
+        let character = self.store_card(file_stem, image, card_json.clone()).await?;
+        let character = self
+            .with_file_facts(character, &self.get_character_path(file_stem))
+            .await?;
         Ok(StoredCharacter {
             character,
-            card_json,
+            card_json: Arc::unwrap_or_clone(card_json),
         })
     }
 
@@ -617,24 +602,21 @@ impl FileCharacterRepository {
         mode: CharacterImportMode<'_>,
     ) -> Result<StoredCharacter, DomainError> {
         let (card_json, carrier) = Self::read_card_file(file_path).await?;
-        let ImportedCharacterCard {
-            mut character,
-            mut card,
-        } = self.parse_imported_character_json(&card_json)?;
-        let file_stem = self.prepare_imported_character(&mut character, file_path, mode)?;
-        Self::prepare_imported_card(&mut card, &character, mode)?;
-
+        let PreparedCard {
+            file_stem,
+            character_name,
+            card,
+        } = self.prepare_card(card_json, file_path, mode)?;
         let image = match carrier {
-            CardCarrier::Png(image) => image,
-            CardCarrier::Json => self.read_default_avatar().await?,
+            CardCarrier::Png => CardImage::File(file_path.to_path_buf()),
+            CardCarrier::Json => CardImage::Bytes(self.read_default_avatar().await?),
             CardCarrier::Charx(archive) => {
                 return self
-                    .import_packed_card(archive, &file_stem, &character.name, &card)
+                    .import_packed_card(archive, &file_stem, &character_name, card)
                     .await;
             }
         };
-        self.persist_character_card_json(&file_stem, &image, card.to_string())
-            .await
+        self.store_imported_card(&file_stem, image, card).await
     }
 
     async fn read_card_file(file_path: &Path) -> Result<(String, CardCarrier), DomainError> {
@@ -652,9 +634,8 @@ impl FileCharacterRepository {
             .as_str()
         {
             "png" => {
-                let image = fs::read(file_path).await.map_err(read_error)?;
-                let card_json = read_character_data_from_png(&image)?;
-                Ok((card_json, CardCarrier::Png(image)))
+                let card_json = read_character_data_from_png_file(file_path).await?;
+                Ok((card_json, CardCarrier::Png))
             }
             "json" => {
                 let card_json = fs::read(file_path).await.map_err(read_error)?;

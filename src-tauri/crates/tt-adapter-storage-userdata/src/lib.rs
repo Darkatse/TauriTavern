@@ -1,5 +1,6 @@
 pub mod png_card_metadata;
 
+mod blocking;
 mod hashing;
 mod repositories;
 mod zipkit;

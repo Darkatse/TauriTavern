@@ -12,11 +12,12 @@ use tt_ports::repositories::character_repository::StoredCharacter;
 use tt_ports::repositories::sprite_repository::SpriteSet;
 
 use super::FileCharacterRepository;
-use crate::png_card_metadata::read_character_data_from_png_file;
+use crate::blocking::run_blocking;
+use crate::png_card_metadata::{CardImage, read_character_data_from_png_file};
 use crate::repositories::file_sprite_repository::{
     delete_files, is_image_extension, sprite_name_of,
 };
-use crate::zipkit::{MediaArchive, run_blocking};
+use crate::zipkit::MediaArchive;
 
 const EMBEDDED_URI_PREFIXES: [&str; 2] = ["embeded://", "embedded://"];
 const GALLERY_VIDEO_EXTENSIONS: [&str; 9] = [
@@ -170,10 +171,10 @@ impl FileCharacterRepository {
         mut archive: MediaArchive,
         file_stem: &str,
         character_name: &str,
-        card: &JsonDocument,
+        card: JsonDocument,
     ) -> Result<StoredCharacter, DomainError> {
         let mut files = self
-            .card_files(card, character_name)
+            .card_files(&card, character_name)
             .unwrap_or_else(|error| {
                 tracing::error!(
                     target: USER_VISIBLE_ERROR,
@@ -187,7 +188,7 @@ impl FileCharacterRepository {
         previous.forget_files_of(&files);
 
         let mut missing = files.forget_missing(&archive);
-        let icon = icon_entry(card);
+        let icon = icon_entry(&card);
         let icon_index = icon.as_deref().and_then(|entry| archive.index_of(entry));
         if icon_index.is_none() {
             missing.extend(icon);
@@ -201,7 +202,7 @@ impl FileCharacterRepository {
         files.delete_other_formats().await?;
         let image = self.packed_card_image(character_name, icon).await?;
         let stored = self
-            .persist_character_card_json(file_stem, &image, card.to_string())
+            .store_imported_card(file_stem, CardImage::Bytes(image), card)
             .await?;
 
         if !missing.is_empty() {

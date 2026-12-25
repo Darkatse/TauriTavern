@@ -210,7 +210,6 @@ impl FileCharacterRepository {
         })
     }
 
-    /// Writes call this first: a card that cannot be read back must not change any file.
     pub(crate) fn decode_character(card_json: &str) -> Result<Character, DomainError> {
         let raw_value: Value = serde_json::from_str(card_json).map_err(|e| {
             DomainError::InvalidData(format!("Failed to parse character data: {}", e))

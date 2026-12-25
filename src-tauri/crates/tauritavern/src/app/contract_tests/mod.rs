@@ -542,8 +542,18 @@ fn character_book(name: &str, content: &str) -> Value {
     })
 }
 
+fn write_card(image: &[u8], card_json: &str) -> Result<Vec<u8>, tt_domain::errors::DomainError> {
+    let mut png = Vec::new();
+    write_character_data_to_png(std::io::Cursor::new(image), card_json, &mut png)?;
+    Ok(png)
+}
+
+fn read_card(png: &[u8]) -> Result<String, tt_domain::errors::DomainError> {
+    read_character_data_from_png(std::io::Cursor::new(png))
+}
+
 fn character_png(card: &Value) -> Vec<u8> {
-    write_character_data_to_png(
+    write_card(
         &minimal_png(),
         &serde_json::to_string(card).expect("serialize character card"),
     )
@@ -558,7 +568,7 @@ async fn read_stored_card(root: &Path, name: &str) -> Value {
 }
 
 fn read_card_json(png: &[u8]) -> Value {
-    let card_json = read_character_data_from_png(png).expect("read character card from png");
+    let card_json = read_card(png).expect("read character card from png");
     serde_json::from_str(&card_json).expect("parse character card json")
 }
 

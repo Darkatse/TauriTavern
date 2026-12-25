@@ -86,9 +86,12 @@ mod tests {
         let pixels = RgbaImage::from_pixel(800, 400, Rgba([0, 0, 255, 255]));
         let mut png = Cursor::new(Vec::new());
         pixels.write_to(&mut png, ImageFormat::Png).unwrap();
-        let mut private_chunk = Vec::new();
-        write_chunk(&mut private_chunk, *b"prIv", b"kept");
-        let png = replace_text_chunks(&png.into_inner(), &[], &private_chunk).unwrap();
+        let source = png;
+        let mut png = Vec::new();
+        replace_text_chunks(source, &[], &mut png, |output| {
+            write_chunk(output, *b"prIv", b"kept")
+        })
+        .unwrap();
 
         let mut jpeg = Cursor::new(Vec::new());
         DynamicImage::ImageRgba8(pixels)

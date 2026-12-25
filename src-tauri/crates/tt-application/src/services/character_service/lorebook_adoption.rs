@@ -38,13 +38,13 @@ impl CharacterService {
         name: &str,
     ) -> Result<CharacterLorebookAdoptionDto, ApplicationError> {
         let stored = self.repository.find_by_name(name).await?;
-        self.adopt_embedded_lorebook(&stored, stored.character.data.extensions.world())
-            .await
+        let previous = stored.character.data.extensions.world().to_string();
+        self.adopt_embedded_lorebook(stored, &previous).await
     }
 
     pub(super) async fn adopt_embedded_lorebook(
         &self,
-        stored: &StoredCharacter,
+        stored: StoredCharacter,
         previous: &str,
     ) -> Result<CharacterLorebookAdoptionDto, ApplicationError> {
         match self
@@ -100,7 +100,7 @@ impl CharacterService {
 
         match dto.choice {
             CharacterLorebookAdoptionChoice::Adopt => {
-                self.place_and_link_lorebook(&stored, &previous, placement)
+                self.place_and_link_lorebook(stored, &previous, placement)
                     .await
             }
             CharacterLorebookAdoptionChoice::Update => {
@@ -208,7 +208,7 @@ impl CharacterService {
 
     async fn place_and_link_lorebook(
         &self,
-        stored: &StoredCharacter,
+        stored: StoredCharacter,
         previous: &str,
         placement: LorebookPlacement,
     ) -> Result<CharacterLorebookAdoptionDto, ApplicationError> {
@@ -222,16 +222,8 @@ impl CharacterService {
                 .save_world_info(&target, &world_info)
                 .await?;
         }
-        let character = &stored.character;
-        if character.data.extensions.world() != target {
-            async {
-                let mut card = card_contract::parse_character_card_json(&stored.card_json)?;
-                card_contract::set_character_world(&mut card, &target)?;
-                self.write_character_card(&character.get_file_name(), card, None, None)
-                    .await
-            }
-            .await
-            .map_err(|error| {
+        if stored.character.data.extensions.world() != target {
+            self.link_lorebook(stored, &target).await.map_err(|error| {
                 ApplicationError::InternalError(if create {
                     format!("Lorebook '{target}' was saved but could not be linked: {error}")
                 } else {
@@ -245,6 +237,19 @@ impl CharacterService {
             created: create,
             updated: false,
         })
+    }
+
+    async fn link_lorebook(
+        &self,
+        stored: StoredCharacter,
+        world: &str,
+    ) -> Result<(), ApplicationError> {
+        let name = stored.character.get_file_name();
+        let mut card = card_contract::parse_character_card_json(&stored.card_json)?;
+        // Freed before the write: a card can be hundreds of megabytes.
+        drop(stored);
+        card_contract::set_character_world(&mut card, world)?;
+        self.write_character_card(&name, card, None, None).await
     }
 
     fn is_lorebook_update_target(current: &str, incoming: &str) -> Result<bool, DomainError> {

@@ -710,7 +710,7 @@ async fn character_service_replaces_an_unreadable_existing_card() {
     let service = character_service(root).await;
     fs::write(
         root.join("default-user/characters/Broken.png"),
-        write_character_data_to_png(&minimal_png(), "{").expect("write invalid card metadata"),
+        write_card(&minimal_png(), "{").expect("write invalid card metadata"),
     )
     .await
     .expect("write unreadable existing card");

@@ -100,9 +100,11 @@ pub(crate) fn with_persona(image: &[u8], persona: &Persona) -> Result<Vec<u8>, D
     };
     let text = serde_json::to_string(persona)
         .map_err(|error| DomainError::InvalidData(error.to_string()))?;
-    let mut chunk = Vec::new();
-    write_utf8_text_chunk(&mut chunk, KEYWORD, &text);
-    replace_text_chunks(image, &[KEYWORD], &chunk)
+    let mut card = Vec::with_capacity(image.len() + text.len());
+    replace_text_chunks(Cursor::new(image), &[KEYWORD], &mut card, |output| {
+        write_utf8_text_chunk(output, KEYWORD, &text)
+    })?;
+    Ok(card)
 }
 
 pub(crate) fn publish(path: &Path, bytes: &[u8]) -> Result<(), DomainError> {

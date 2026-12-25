@@ -282,10 +282,10 @@ mod tests {
                 .unwrap()
                 .any(|entry| fs::read(entry.unwrap().path()).unwrap() == b"broken image")
         );
-        assert_eq!(
-            replace_text_chunks(&fs::read(card_path).unwrap(), &["persona"], &[]).unwrap(),
-            original_image
-        );
+        let card = fs::File::open(card_path).unwrap();
+        let mut image = Vec::new();
+        replace_text_chunks(card, &["persona"], &mut image, |_| Ok(())).unwrap();
+        assert_eq!(image, original_image);
     }
 
     #[tokio::test]

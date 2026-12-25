@@ -87,5 +87,5 @@ pub trait ImportContentResolver: Send + Sync {
 /// Writes a character card into an image file, which becomes a PNG character card.
 #[async_trait]
 pub trait CharacterCardEmbedder: Send + Sync {
-    async fn embed(&self, image: &Path, card_json: &str) -> Result<(), DomainError>;
+    async fn embed(&self, image: &Path, card_json: String) -> Result<(), DomainError>;
 }

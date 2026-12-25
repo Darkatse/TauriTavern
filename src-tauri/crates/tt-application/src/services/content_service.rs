@@ -118,7 +118,7 @@ impl ContentService {
                 downloader
                     .fetch_to_file(image, destination, sources)
                     .await?;
-                self.card_embedder.embed(destination, &card_json).await?;
+                self.card_embedder.embed(destination, card_json).await?;
                 Ok(DownloadedContent {
                     kind: ContentKind::Character,
                     extension: "png",
@@ -373,7 +373,7 @@ mod tests {
 
     #[async_trait]
     impl CharacterCardEmbedder for TestCardEmbedder {
-        async fn embed(&self, _image: &Path, _card_json: &str) -> Result<(), DomainError> {
+        async fn embed(&self, _image: &Path, _card_json: String) -> Result<(), DomainError> {
             unimplemented!("not used by these tests")
         }
     }

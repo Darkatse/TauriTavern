@@ -1,14 +1,15 @@
 use std::path::Path;
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde_json::Value;
 use tokio::fs;
 
+use crate::blocking::run_blocking;
 use crate::png_card_metadata::{
-    is_png_bytes, read_character_data_from_png, read_character_data_from_png_file,
-    write_character_data_to_png,
+    CardImage, is_png_bytes, png_file_holds_card, read_character_data_from_png_file,
 };
-use tt_adapter_storage_core::file_system::{replace_file, unique_temp_path};
+use tt_adapter_storage_core::file_system::write_file_blocking;
 use tt_contracts::client_asset_paths::validate_path_segment;
 use tt_domain::errors::DomainError;
 use tt_domain::json_document::JsonDocument;
@@ -21,12 +22,6 @@ use tt_ports::repositories::character_repository::{
 
 use super::{FileCharacterRepository, importer::CharacterImportMode};
 
-struct CreateAvatarCarrier {
-    image_data: Vec<u8>,
-    can_fallback_to_default: bool,
-    warnings: Vec<CharacterCreateWarning>,
-}
-
 fn avatar_import_warning(message: impl Into<String>) -> CharacterCreateWarning {
     CharacterCreateWarning {
         code: CHARACTER_CREATE_WARNING_AVATAR_IMPORT_FAILED.to_string(),
@@ -35,37 +30,29 @@ fn avatar_import_warning(message: impl Into<String>) -> CharacterCreateWarning {
 }
 
 impl FileCharacterRepository {
-    async fn replace_character_png_file(
-        file_path: &Path,
-        image_data: &[u8],
-    ) -> Result<(), DomainError> {
-        let temp_path = unique_temp_path(file_path);
-        fs::write(&temp_path, image_data).await.map_err(|error| {
-            tracing::error!(
-                "Failed to write character temp file {}: {}",
-                temp_path.display(),
-                error
-            );
-            DomainError::InternalError(format!("Failed to write character temp file: {error}"))
-        })?;
-        replace_file(&temp_path, file_path).await
-    }
-
-    async fn default_create_avatar_carrier(&self) -> Result<CreateAvatarCarrier, DomainError> {
-        Ok(CreateAvatarCarrier {
-            image_data: self.read_default_avatar().await?,
-            can_fallback_to_default: false,
-            warnings: Vec::new(),
+    pub(super) async fn store_card(
+        &self,
+        file_stem: &str,
+        image: CardImage,
+        card_json: Arc<String>,
+    ) -> Result<Character, DomainError> {
+        let character = Self::decode_character(&card_json)?;
+        let path = self.get_character_path(file_stem);
+        run_blocking(move || {
+            write_file_blocking(&path, |output| image.write_card(&card_json, output))
         })
+        .await?;
+        self.clear_shallow_index_cache().await;
+        Ok(character)
     }
 
-    async fn resolve_create_avatar_carrier(
+    async fn read_create_avatar(
         &self,
         avatar_path: Option<&Path>,
         crop: Option<ImageCrop>,
-    ) -> Result<CreateAvatarCarrier, DomainError> {
+    ) -> (Option<Vec<u8>>, Vec<CharacterCreateWarning>) {
         let Some(path) = avatar_path else {
-            return self.default_create_avatar_carrier().await;
+            return (None, Vec::new());
         };
 
         let file_data = match fs::read(path).await {
@@ -76,72 +63,39 @@ impl FileCharacterRepository {
                     path.display(),
                     error
                 );
-                let mut carrier = self.default_create_avatar_carrier().await?;
-                carrier.warnings.push(avatar_import_warning(
+                let warning = avatar_import_warning(
                     "Uploaded avatar could not be read; default avatar was used.",
-                ));
-                return Ok(carrier);
+                );
+                return (None, vec![warning]);
             }
         };
 
         let raw_png_candidate = is_png_bytes(&file_data).then(|| file_data.clone());
 
         match self.avatar_images.process(file_data, crop).await {
-            Ok(image_data) => Ok(CreateAvatarCarrier {
-                image_data,
-                can_fallback_to_default: true,
-                warnings: Vec::new(),
-            }),
+            Ok(image_data) => (Some(image_data), Vec::new()),
+            Err(error) if raw_png_candidate.is_none() => {
+                tracing::warn!(
+                    "Failed to process avatar file for character create {}: {}. Using default avatar.",
+                    path.display(),
+                    error
+                );
+                let warning = avatar_import_warning(
+                    "Uploaded avatar could not be processed; default avatar was used.",
+                );
+                (None, vec![warning])
+            }
             Err(error) => {
-                let Some(image_data) = raw_png_candidate else {
-                    tracing::warn!(
-                        "Failed to process avatar file for character create {}: {}. Using default avatar.",
-                        path.display(),
-                        error
-                    );
-                    let mut carrier = self.default_create_avatar_carrier().await?;
-                    carrier.warnings.push(avatar_import_warning(
-                        "Uploaded avatar could not be processed; default avatar was used.",
-                    ));
-                    return Ok(carrier);
-                };
-
                 tracing::warn!(
                     "Failed to process avatar file for character create {}: {}. Trying raw PNG bytes before default avatar fallback.",
                     path.display(),
                     error
                 );
-                Ok(CreateAvatarCarrier {
-                    image_data,
-                    can_fallback_to_default: true,
-                    warnings: vec![avatar_import_warning(
-                        "Uploaded avatar could not be processed; original PNG bytes were used.",
-                    )],
-                })
-            }
-        }
-    }
-
-    async fn write_create_character_png(
-        &self,
-        mut carrier: CreateAvatarCarrier,
-        json_data: &str,
-    ) -> Result<(Vec<u8>, Vec<CharacterCreateWarning>), DomainError> {
-        match write_character_data_to_png(&carrier.image_data, json_data) {
-            Ok(image_data) => Ok((image_data, carrier.warnings)),
-            Err(error) if carrier.can_fallback_to_default => {
-                tracing::warn!(
-                    "Failed to write character metadata to uploaded avatar: {}. Using default avatar.",
-                    error
+                let warning = avatar_import_warning(
+                    "Uploaded avatar could not be processed; original PNG bytes were used.",
                 );
-                let default_avatar = self.read_default_avatar().await?;
-                carrier.warnings.push(avatar_import_warning(
-                    "Uploaded avatar could not store character data; default avatar was used.",
-                ));
-                let image_data = write_character_data_to_png(&default_avatar, json_data)?;
-                Ok((image_data, carrier.warnings))
+                (raw_png_candidate, vec![warning])
             }
-            Err(error) => Err(error),
         }
     }
 
@@ -258,7 +212,7 @@ impl CharacterRepository for FileCharacterRepository {
     async fn write_character_card_json(
         &self,
         name: &str,
-        character_card_json: &str,
+        card_json: String,
         avatar_path: Option<&Path>,
         crop: Option<ImageCrop>,
     ) -> Result<(), DomainError> {
@@ -271,29 +225,23 @@ impl CharacterRepository for FileCharacterRepository {
             )));
         }
 
-        let replaced_avatar = avatar_path.is_some();
-        let image_data = if let Some(avatar_path) = avatar_path {
+        let card_json = Arc::new(card_json);
+        let image = if let Some(avatar_path) = avatar_path {
             let file_data = fs::read(avatar_path).await.map_err(|e| {
                 tracing::error!("Failed to read avatar file: {}", e);
                 DomainError::InternalError(format!("Failed to read avatar file: {}", e))
             })?;
 
-            self.avatar_images.process(file_data, crop).await?
+            CardImage::Bytes(self.avatar_images.process(file_data, crop).await?)
         } else {
-            fs::read(&file_path).await.map_err(|e| {
-                tracing::error!("Failed to read character file: {}", e);
-                DomainError::InternalError(format!("Failed to read character file: {}", e))
-            })?
+            let (path, card) = (file_path.clone(), card_json.clone());
+            if run_blocking(move || png_file_holds_card(&path, &card)).await? {
+                return Ok(());
+            }
+            CardImage::File(file_path)
         };
 
-        Self::decode_character(character_card_json)?;
-        let new_image_data = write_character_data_to_png(&image_data, character_card_json)?;
-        if !replaced_avatar && new_image_data == image_data {
-            return Ok(());
-        }
-
-        Self::replace_character_png_file(&file_path, &new_image_data).await?;
-        self.clear_shallow_index_cache().await;
+        self.store_card(name, image, card_json).await?;
         Ok(())
     }
 
@@ -312,12 +260,7 @@ impl CharacterRepository for FileCharacterRepository {
         let target_file_stem = self.resolve_renamed_file_stem(new_name, old_name)?;
         let new_path = self.get_character_path(&target_file_stem);
 
-        let old_image_data = fs::read(&old_path).await.map_err(|e| {
-            tracing::error!("Failed to read character file: {}", e);
-            DomainError::InternalError(format!("Failed to read character file: {}", e))
-        })?;
-
-        let card_json = read_character_data_from_png(&old_image_data)?;
+        let card_json = read_character_data_from_png_file(&old_path).await?;
         let invalid_card = |error: serde_json::Error| {
             DomainError::InvalidData(format!("Failed to parse character data: {}", error))
         };
@@ -328,11 +271,12 @@ impl CharacterRepository for FileCharacterRepository {
             .map_err(invalid_card)?
             .set("name", &name);
 
-        let card_json = card.to_string();
-        Self::decode_character(&card_json)?;
-        let new_image_data = write_character_data_to_png(&old_image_data, &card_json)?;
-
-        Self::replace_character_png_file(&new_path, &new_image_data).await?;
+        self.store_card(
+            &target_file_stem,
+            CardImage::File(old_path.clone()),
+            Arc::new(card.to_string()),
+        )
+        .await?;
 
         let old_chat_dir = self.resolve_chat_directory(old_name).await?;
         let new_chat_dir = self.get_chat_directory(&target_file_stem);
@@ -356,8 +300,6 @@ impl CharacterRepository for FileCharacterRepository {
                 DomainError::InternalError(format!("Failed to delete old character file: {}", e))
             })?;
         }
-
-        self.clear_shallow_index_cache().await;
 
         Ok(target_file_stem)
     }
@@ -447,7 +389,7 @@ impl CharacterRepository for FileCharacterRepository {
     async fn export_character_png_bytes(
         &self,
         name: &str,
-        character_card_json: &str,
+        card_json: String,
     ) -> Result<Vec<u8>, DomainError> {
         let file_path = self.get_character_path(name);
         if !file_path.exists() {
@@ -457,43 +399,51 @@ impl CharacterRepository for FileCharacterRepository {
             )));
         }
 
-        let image_data = fs::read(&file_path).await.map_err(|e| {
-            tracing::error!(
-                "Failed to read character file for export {}: {}",
-                file_path.display(),
-                e
-            );
-            DomainError::InternalError(format!("Failed to read character file: {}", e))
-        })?;
-
-        write_character_data_to_png(&image_data, character_card_json)
+        run_blocking(move || {
+            let mut png = Vec::new();
+            CardImage::File(file_path).write_card(&card_json, &mut png)?;
+            Ok(png)
+        })
+        .await
     }
 
     async fn create_with_avatar(
         &self,
         file_name: &str,
-        character_card_json: &str,
+        card_json: String,
         avatar_path: Option<&Path>,
         crop: Option<ImageCrop>,
     ) -> Result<CharacterCreateResult, DomainError> {
         self.ensure_directory_exists().await?;
 
-        let avatar_carrier = self
-            .resolve_create_avatar_carrier(avatar_path, crop)
-            .await?;
-        let (image_data, warnings) = self
-            .write_create_character_png(avatar_carrier, character_card_json)
-            .await?;
+        let file_stem =
+            self.ensure_unique_file_stem(&Self::normalize_character_file_stem(file_name)?);
+        let card_json = Arc::new(card_json);
+        let (avatar, mut warnings) = self.read_create_avatar(avatar_path, crop).await;
+        if let Some(avatar) = avatar {
+            let image = CardImage::Bytes(avatar);
+            match self.store_card(&file_stem, image, card_json.clone()).await {
+                Ok(_) => {
+                    return Ok(CharacterCreateResult {
+                        character_id: file_stem,
+                        warnings,
+                    });
+                }
+                Err(DomainError::InvalidData(error)) => {
+                    tracing::warn!(
+                        "Failed to write character metadata to uploaded avatar: {}. Using default avatar.",
+                        error
+                    );
+                    warnings.push(avatar_import_warning(
+                        "Uploaded avatar could not store character data; default avatar was used.",
+                    ));
+                }
+                Err(error) => return Err(error),
+            }
+        }
 
-        Self::decode_character(character_card_json)?;
-
-        let base = Self::normalize_character_file_stem(file_name)?;
-        let file_stem = self.ensure_unique_file_stem(&base);
-        let file_path = self.get_character_path(&file_stem);
-        Self::replace_character_png_file(&file_path, &image_data).await?;
-
-        self.clear_shallow_index_cache().await;
-
+        let image = CardImage::Bytes(self.read_default_avatar().await?);
+        self.store_card(&file_stem, image, card_json).await?;
         Ok(CharacterCreateResult {
             character_id: file_stem,
             warnings,

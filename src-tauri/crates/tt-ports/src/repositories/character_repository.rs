@@ -29,7 +29,7 @@ pub trait CharacterRepository: Send + Sync {
     async fn write_character_card_json(
         &self,
         name: &str,
-        character_card_json: &str,
+        card_json: String,
         avatar_path: Option<&Path>,
         crop: Option<ImageCrop>,
     ) -> Result<(), DomainError>;
@@ -62,14 +62,14 @@ pub trait CharacterRepository: Send + Sync {
     async fn export_character_png_bytes(
         &self,
         name: &str,
-        character_card_json: &str,
+        card_json: String,
     ) -> Result<Vec<u8>, DomainError>;
 
     /// The stored file name is `file_name` sanitized and made unique.
     async fn create_with_avatar(
         &self,
         file_name: &str,
-        character_card_json: &str,
+        card_json: String,
         avatar_path: Option<&Path>,
         crop: Option<ImageCrop>,
     ) -> Result<CharacterCreateResult, DomainError>;

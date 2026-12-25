@@ -154,14 +154,6 @@ impl Drop for StagedFiles {
     }
 }
 
-pub(crate) async fn run_blocking<T: Send + 'static>(
-    task: impl FnOnce() -> Result<T, DomainError> + Send + 'static,
-) -> Result<T, DomainError> {
-    tokio::task::spawn_blocking(task)
-        .await
-        .map_err(|error| DomainError::InternalError(format!("Archive task failed: {error}")))?
-}
-
 fn invalid_archive(error: zip::result::ZipError) -> DomainError {
     DomainError::InvalidData(format!("Failed to read archive: {error}"))
 }
