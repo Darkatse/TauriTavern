@@ -16,6 +16,8 @@ use tt_ports::repositories::settings_repository::SettingsRepository;
 
 use super::chat_completion_service::opencode;
 
+mod channel;
+
 pub(crate) const CONNECTION_PAYLOAD_KEYS: &[&str] = &[
     "chat_completion_source",
     "custom_api_format",
@@ -230,10 +232,10 @@ impl LlmConnectionService {
     }
 
     pub async fn list_connections(&self) -> Result<Vec<LlmConnectionSummary>, ApplicationError> {
-        self.repository
-            .list_connections()
-            .await
-            .map_err(ApplicationError::from)
+        let mut connections = self.repository.list_connections().await?;
+        // Copies of channels written by earlier versions.
+        connections.retain(|connection| !channel::is_channel(&connection.id));
+        Ok(connections)
     }
 
     pub async fn load_connection(
@@ -242,11 +244,26 @@ impl LlmConnectionService {
     ) -> Result<Option<LlmConnectionDefinition>, ApplicationError> {
         let id =
             LlmConnectionId::parse(connection_id).map_err(ApplicationError::ValidationError)?;
-        let Some(connection) = self.repository.load_connection(&id).await? else {
+        let Some(connection) = self.find_connection(&id).await? else {
             return Ok(None);
         };
         self.validate_connection(&connection)?;
         Ok(Some(connection))
+    }
+
+    async fn find_connection(
+        &self,
+        id: &LlmConnectionId,
+    ) -> Result<Option<LlmConnectionDefinition>, ApplicationError> {
+        if channel::is_channel(id) {
+            let settings = self
+                .settings_repository
+                .load_user_settings()
+                .await?
+                .settings;
+            return channel::find_connection(&settings, id);
+        }
+        Ok(self.repository.load_connection(id).await?)
     }
 
     pub async fn save_connection(
@@ -254,6 +271,7 @@ impl LlmConnectionService {
         connection: LlmConnectionDefinition,
     ) -> Result<(), ApplicationError> {
         self.validate_connection(&connection)?;
+        channel::reject_change(&connection.id)?;
         self.repository
             .save_connection(&connection)
             .await
@@ -263,6 +281,7 @@ impl LlmConnectionService {
     pub async fn delete_connection(&self, connection_id: &str) -> Result<(), ApplicationError> {
         let id =
             LlmConnectionId::parse(connection_id).map_err(ApplicationError::ValidationError)?;
+        channel::reject_change(&id)?;
         self.repository
             .delete_connection(&id)
             .await
@@ -484,7 +503,7 @@ impl LlmConnectionService {
 
         let id =
             LlmConnectionId::parse(connection_ref).map_err(ApplicationError::ValidationError)?;
-        let connection = self.repository.load_connection(&id).await?.ok_or_else(|| {
+        let connection = self.find_connection(&id).await?.ok_or_else(|| {
             ApplicationError::NotFound(format!(
                 "llm_connection.not_found: LLM connection `{}` does not exist",
                 id.as_str()

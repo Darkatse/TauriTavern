@@ -1,5 +1,5 @@
 import { prettyJson } from './host-api';
-import { findModelTargetForBinding, type AgentModelTarget } from './model-target-connection';
+import { findModelTargetForBinding, modelTargetLabel, type AgentModelTarget } from './model-target-connection';
 import { AGENT_MODEL_REQUIRES_CONFIGURATION } from '../../../tauritavern/agent/agent-profile-portable.js';
 import { normalizeProfileForSave, type AgentProfileDraft } from './profile-model';
 import {
@@ -70,7 +70,7 @@ export function modelSummaryLabel(
     }
     const target = selectedModelTarget(modelTargets, draft);
     if (target) {
-        return target.name || target.model || '';
+        return modelTargetLabel(target);
     }
     return model.modelId || model.connectionRef || tr('savedModel');
 }

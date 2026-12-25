@@ -209,6 +209,7 @@ import {
     prepareOpenAIMessages,
     sendOpenAIRequest,
     loadOpenAISettings,
+    getSettingsToStore,
     oai_settings,
     openai_messages_count,
     chat_completion_sources,
@@ -361,6 +362,7 @@ import {
     registerHtmlCodePreviewParticipant,
 } from './scripts/html-code-preview.js';
 import { getPresetManager, initPresetManager } from './scripts/preset-manager.js';
+import { installCompactPresetRows } from './scripts/tauri/compact-rows/preset-rows.js';
 import {
     getLastMessageId,
     initMacros,
@@ -819,6 +821,7 @@ let settingsSavePending = false;
 let pendingSettingsLoopCounter = 0;
 let settingsSavePromise = null;
 let settingsSaveQueued = false;
+let settingsSaveFailed = false;
 const scheduleSettingsSave = debounce((loopCounter = 0) => {
     settingsSavePending = false;
     return saveSettings(loopCounter);
@@ -853,6 +856,18 @@ function flushPendingSettingsSave(force = false) {
     const loopCounter = pendingSettingsLoopCounter;
     cancelPendingSettingsSave();
     return saveSettings(loopCounter);
+}
+
+/**
+ * Finishes saving the settings, for code whose next step reads them from the backend.
+ * @param {boolean} [force] Saves even when nothing is waiting to be saved
+ * @returns {Promise<void>} Rejects when they could not be saved
+ */
+export async function flushSettings(force = false) {
+    // After a failed save nothing is waiting any more, but the backend still has the old settings.
+    if (await flushPendingSettingsSave(force || settingsSaveFailed) === false) {
+        throw new Error(t`Settings could not be saved`);
+    }
 }
 
 function flushSessionState() {
@@ -1252,6 +1267,7 @@ async function firstLoadInit() {
         initExtensionSlashCommands();
         ToolManager.initToolSlashCommands();
         await initPresetManager();
+        installCompactPresetRows();
         await initSystemMessages();
         await applySettingsSnapshot(settingsSnapshot);
         void prefetchBackgrounds();
@@ -9700,6 +9716,7 @@ export async function saveSettings(loopCounter = 0) {
         } finally {
             settingsSavePromise = null;
             settingsSaveQueued = false;
+            settingsSaveFailed = !result;
         }
     })();
 
@@ -9745,7 +9762,7 @@ async function saveSettingsNow(loopCounter = 0) {
         tag_map: tag_map,
         nai_settings: nai_settings,
         kai_settings: kai_settings,
-        oai_settings: oai_settings,
+        oai_settings: getSettingsToStore(),
         background: background_settings,
         proxies: proxies,
         selected_proxy: selected_proxy,
@@ -14046,6 +14063,7 @@ jQuery(async function () {
             '.text_pole',
             '#toast-container',
             '.select2-results',
+            '.tt-row-menu', // Compact-row menus sit on <body> but belong to their drawer.
         ];
 
         for (const id of forbiddenTargets) {

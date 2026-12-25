@@ -2,6 +2,7 @@ import { DEFAULT_PROFILE_ID, RUNTIME_ONLY_TOOLS } from './constants';
 import { translateAgentSystem as tr } from './i18n';
 import {
     modelBindingFromTarget,
+    modelTargetKey,
     type AgentModelTarget,
 } from './model-target-connection';
 import { AGENT_MODEL_REQUIRES_CONFIGURATION } from '../../../tauritavern/agent/agent-profile-portable.js';
@@ -88,11 +89,11 @@ export function applyModelMode(draft: AgentProfileDraft, mode: string, modelTarg
 export function applyModelTarget(
     draft: AgentProfileDraft,
     modelTargets: readonly AgentModelTarget[],
-    targetId: string,
+    key: string,
 ): void {
-    const target = modelTargets.find((item) => item.id === targetId);
+    const target = modelTargets.find((item) => modelTargetKey(item) === key);
     if (!target) {
-        throw new Error(tr('savedModelTargetNotFound', { id: targetId }));
+        throw new Error(tr('savedModelTargetNotFound', { id: key }));
     }
     draft.model = modelBindingFromTarget(target);
 }

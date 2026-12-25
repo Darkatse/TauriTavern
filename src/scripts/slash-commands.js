@@ -317,6 +317,13 @@ export function connectCurrentApi() {
     return triggerApiConnectionButton(apiConfig.button);
 }
 
+/** Connects the currently selected API and waits until the attempt has ended, whatever its result. */
+export async function connectCurrentApiAndWait() {
+    const button = getCurrentConnectApiConfig()?.button;
+    // Unlike `trigger`, this returns the handler's promise.
+    if (button) await $(button).triggerHandler('click');
+}
+
 export function initDefaultSlashCommands() {
     eventSource.on(event_types.CHAT_CHANGED, processChatSlashCommands);
     setupConnectAPIMap();
@@ -6362,7 +6369,7 @@ function setBackgroundCallback(_, bg) {
  *
  * @returns {{control: HTMLSelectElement|HTMLInputElement, options: HTMLOptionElement[], supportsCustomModels: boolean, customModelSource: string?}?} An array of objects representing the available model options, or null if not supported
  */
-function getModelOptions(quiet) {
+export function getModelOptions(quiet) {
     const nullResult = { control: null, options: null, supportsCustomModels: false, customModelSource: null };
     const modelSelectMap = [
         { id: 'generic_model_textgenerationwebui', api: 'textgenerationwebui', type: textgen_types.GENERIC },

@@ -1,8 +1,7 @@
-import { ensureModelTargetLlmConnectionForProfile } from '../../../scripts/tauritavern/agent/model-target-llm-connection.js';
 import { updateFrozenMacroContext } from '../../../scripts/tauritavern/agent/frozen-run-input-snapshot.js';
 import { captureVariables } from '../../../scripts/variables/values.js';
 
-export function createAgentSessionsApi({ safeInvoke, promptAssembly, attachAssemblyBridge }) {
+export function createAgentSessionsApi({ safeInvoke, flushSettings, promptAssembly, attachAssemblyBridge }) {
     const preparing = new Set();
 
     async function load() {
@@ -13,7 +12,6 @@ export function createAgentSessionsApi({ safeInvoke, promptAssembly, attachAssem
         if (!profile || typeof profile !== 'object' || Array.isArray(profile)) {
             throw new Error('agent.profile_required: profile must be an object');
         }
-        await ensureModelTargetLlmConnectionForProfile(profile);
         return safeInvoke('save_agent_session_profile', { dto: { profile } });
     }
 
@@ -37,9 +35,9 @@ export function createAgentSessionsApi({ safeInvoke, promptAssembly, attachAssem
                 local: variables?.local ?? {},
                 global: extension_settings.variables.global,
             });
+            await flushSettings();
             const { profile } = await load();
             if (!profile) throw new Error('agent.session_profile_missing: configure the Session Profile before sending');
-            await ensureModelTargetLlmConnectionForProfile(profile);
             const prepared = await safeInvoke('prepare_agent_session_run', { dto: { sessionId, input, profile } });
             const frozenInput = prepared.request.frozenRunInputSnapshot;
             const macroContext = MacroEnvBuilder.createSessionContext(prepared.macroMessages, {

@@ -2,14 +2,33 @@
    Uses only SmartTheme variables so user themes keep applying. */
 
 .tt-gp-bar {
-    margin: 6px 0 4px;
+    margin: 4px 0;
 }
 
+/* Looks like the header of a drawer and folds the rows below it. */
 .tt-gp-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    min-height: 28px;
     margin-bottom: 4px;
-    font-size: calc(var(--mainFontSize) * 0.85);
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
     font-weight: 600;
-    opacity: 0.75;
+    text-align: start;
+    cursor: pointer;
+}
+
+/* The parameters of upstream; what extensions add between them stays. */
+.tt-gp-collapsed .tt-gp-block,
+.tt-gp-collapsed > hr,
+.tt-gp-collapsed > [data-source],
+.tt-gp-collapsed > .tt-gp-bar > :not(.tt-gp-title) {
+    display: none !important; /* outranks jQuery's inline `display` */
 }
 
 .tt-gp-actions {
@@ -17,7 +36,8 @@
     gap: 6px;
 }
 
-.tt-gp-add {
+.tt-gp-more,
+.tt-gp-maximize {
     flex: 1;
     display: inline-flex;
     align-items: center;
@@ -31,19 +51,11 @@
     margin: 0;
 }
 
-.tt-gp-mode[aria-pressed="true"] {
-    color: var(--SmartThemeQuoteColor);
-}
-
-.tt-gp-add:disabled {
-    opacity: 0.45;
-    cursor: not-allowed;
-}
-
 /* Author `display` values outrank the UA `[hidden]` rule; restate for every element we hide. */
-.tt-gp-add[hidden],
-.tt-gp-picker[hidden],
-.tt-gp-json[hidden] {
+.tt-gp-more[hidden],
+.tt-gp-maximize[hidden],
+.tt-gp-json[hidden],
+.tt-gp-custom[hidden] {
     display: none;
 }
 
@@ -54,101 +66,218 @@
     padding-top: 6px;
 }
 
-.tt-gp-json-hint {
+.tt-gp-json-hint,
+.tt-gp-json-status {
     opacity: 0.7;
 }
 
 .tt-gp-json-text {
     width: 100%;
     margin: 0;
-    font-family: var(--monoFontFamily, monospace);
+    font-family: 'Noto Sans Mono', sans-serif;
     font-size: calc(var(--mainFontSize) * 0.9);
     resize: vertical;
 }
 
+/* The large editor of the complete body: everything but the text keeps its size. */
+.tt-gp-body {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    height: 100%;
+    text-align: left;
+}
+
+.tt-gp-body-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.tt-gp-body-head > * {
+    flex: none;
+    margin: 0;
+}
+
+.tt-gp-body-head > .tt-gp-body-endpoint {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    background: none;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    opacity: 0.6;
+}
+
+.tt-gp-body > .tt-gp-json-text {
+    flex: 1;
+    min-height: 0;
+    resize: none;
+}
+
+.tt-gp-mode[aria-expanded="true"] {
+    color: var(--SmartThemeQuoteColor);
+}
+
 .tt-gp-json-error {
+    opacity: 1;
     color: var(--fullred);
     white-space: pre-wrap;
 }
 
-.tt-gp-json-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 6px;
-}
-
-.tt-gp-json-actions .menu_button {
-    margin: 0;
-}
-
-.tt-gp-picker {
+.tt-gp-custom {
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    padding: 6px 4px 2px;
+    gap: 2px;
+    margin-top: 6px;
 }
 
-.tt-gp-group {
+.tt-gp-custom-row {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
-    gap: 5px;
 }
 
-.tt-gp-group-title {
-    flex-basis: 100%;
-    font-size: calc(var(--mainFontSize) * 0.8);
-    opacity: 0.6;
-}
-
-.tt-gp-chip {
-    padding: 3px 10px;
-    border: 1px solid color-mix(in srgb, var(--SmartThemeBorderColor) 80%, transparent);
-    border-radius: 999px;
+.tt-gp-custom-edit {
+    display: flex;
+    flex: 1;
+    gap: 8px;
+    align-items: center;
+    justify-content: space-between;
+    min-width: 0;
+    padding: 2px 0;
+    border: 0;
     background: transparent;
     color: var(--SmartThemeBodyColor);
-    font-size: calc(var(--mainFontSize) * 0.9);
+    font: inherit;
+    text-align: left;
     cursor: pointer;
 }
 
-.tt-gp-chip:hover,
-.tt-gp-chip:focus-visible {
-    border-color: var(--SmartThemeQuoteColor);
-    color: var(--SmartThemeQuoteColor);
+.tt-gp-custom-edit > code {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
-.tt-gp-block.tt-gp-inactive {
+.tt-gp-custom-row .tt-gp-remove {
+    opacity: 0.7;
+}
+
+/* A custom parameter of the same name is sent instead. */
+.tt-gp-overridden {
+    opacity: 0.45;
+}
+
+/* Listed with the ones in use to be added: only the name, what explains it, and the button. */
+.tt-gp-unused .tt-gp-rest {
+    display: none !important; /* outranks jQuery's inline `display` */
+}
+
+.tt-gp-unused .tt-gp-name {
+    opacity: 0.5;
+}
+
+/* A row in the list is a switch that is on; its button turns it off. */
+.tt-gp-block[data-tt-param] > .checkbox_label > input {
+    display: none;
+}
+
+/* One grid for all rows: the same height, names at the left edge. */
+.tt-gp-block {
+    --tt-gp-box: calc(var(--mainFontSize) + 8px);
+    margin-block: 0;
+}
+
+.tt-gp-block:is(.m-t-1, .marginTop10, .marginBot10) {
+    margin-block: 0 !important; /* outranks these utility classes */
+}
+
+.tt-gp-compact,
+.tt-gp-block .oneline-dropdown,
+.tt-gp-block > .checkbox_label,
+.tt-gp-block > .range-block-title,
+.tt-gp-block > .inline-drawer-header {
+    min-height: 30px;
+    padding-block: 0;
+}
+
+.tt-gp-block .checkbox_label {
+    align-items: center;
+    column-gap: 0;
+}
+
+.tt-gp-block .checkbox_label > input {
+    flex: none;
+    margin: 0 8px 0 0;
+}
+
+/* Icons that tell what the model supports. */
+.tt-gp-block .checkbox_label > div {
+    margin-inline-start: 6px;
+}
+
+.tt-gp-block[data-tt-kind="toggle"] {
+    justify-content: flex-start;
+}
+
+/* What belongs to a toggle starts below its label. */
+.tt-gp-block[data-tt-kind="toggle"] > :not(.checkbox_label, .tt-gp-hint, .tt-gp-remove) {
+    box-sizing: border-box;
+    padding-inline-start: var(--tt-gp-box);
+}
+
+.tt-gp-block .range-block-title:has(> .tt-gp-remove),
+.tt-gp-block .oneline-dropdown,
+.tt-gp-block .oneline-dropdown label {
+    display: flex;
+    column-gap: 0;
+    align-items: center;
+}
+
+.tt-gp-block .oneline-dropdown label {
+    margin: 0;
+}
+
+.tt-gp-block .range-block-title:has(> .tt-gp-remove) > i {
+    margin-left: 10px;
+}
+
+.tt-gp-block.tt-gp-hidden {
     display: none !important;
 }
 
-/* The remove button stays on its label's row. */
+/* The buttons stay on their label's row. */
 .tt-gp-block > .range-block-title {
     width: auto;
 }
 
 .tt-gp-block > .checkbox_label {
-    flex: 1;
+    flex: 0 1 auto;
+    width: auto;
 }
 
-/* Slider blocks: label left, number box right, no range track. */
+/* Number blocks: label left, number box right, no range track. */
 .tt-gp-compact {
     flex-wrap: nowrap;
     align-items: center;
-    gap: 8px;
-    margin-bottom: 2px;
+    gap: 0 8px;
+    margin-bottom: 0;
 }
 
-.tt-gp-compact:has(> .range-input-description, > .range-input-error) {
+.tt-gp-compact:has(> .toggle-description, > .range-input-description, > .range-input-error, > .checkbox_label) {
     flex-wrap: wrap;
 }
 
 .tt-gp-compact > .range-block-title {
-    flex: 1 1 auto;
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
     text-align: left;
-    white-space: nowrap;
 }
 
+.tt-gp-compact > .wide100p,
 .tt-gp-compact > .range-block-range-and-counter {
+    width: auto;
     flex: 0 0 auto;
 }
 
@@ -161,27 +290,91 @@
     margin: 0;
 }
 
-.tt-gp-compact .range-block-counter input {
-    width: 5.5em;
+.tt-gp-compact input[type="number"] {
+    box-sizing: border-box;
+    width: 6em;
+    height: 26px;
+    margin: 0;
     text-align: right;
 }
 
-/* Sits inline after the block's own label, so it never covers controls. */
+/* Sit inline after the block's own label, in its colour, so they never cover controls. */
+.tt-gp-hint,
 .tt-gp-remove {
     margin-left: 6px;
     padding: 0 4px;
     border: 0;
     background: transparent;
-    color: var(--SmartThemeBodyColor);
+    color: inherit;
     font-size: inherit;
     line-height: 1;
     vertical-align: middle;
     cursor: pointer;
-    opacity: 0.35;
+    opacity: 0.5;
     transition: opacity 0.15s;
 }
 
-.tt-gp-block:hover .tt-gp-remove,
-.tt-gp-remove:focus-visible {
-    opacity: 0.9;
+/* The header of a drawer spreads its parts. */
+.tt-gp-block .inline-drawer-header > .tt-gp-remove {
+    margin-inline-end: auto;
+}
+
+:is(.tt-gp-hint, .tt-gp-remove):is(:hover, :focus-visible, [aria-expanded="true"]) {
+    opacity: 1;
+}
+
+/* jQuery shows the parts for the active source with an inline `display`. */
+.tt-gp-hint[hidden],
+.tt-gp-hint-folded {
+    display: none !important;
+}
+
+.tt-gp-compact > .checkbox_label,
+.tt-gp-compact > .toggle-description,
+.tt-gp-compact > .range-input-description {
+    flex-basis: 100%;
+    order: 1;
+}
+
+/* Dropdown rows: the buttons stay next to the label, the list takes the right side. */
+.tt-gp-block .marginTop10 {
+    margin-top: 0 !important; /* outranks the utility class */
+}
+
+.tt-gp-block .oneline-dropdown label {
+    flex-grow: 0;
+}
+
+.tt-gp-block .oneline-dropdown select {
+    width: min(145px, 48%); /* narrow panels keep it on the row */
+    min-width: 0;
+    margin: 0 0 0 auto;
+}
+
+/* The current choice of a drawer stands on the row of its title. */
+.tt-gp-block .inline-drawer-header small.flexBasis100p {
+    flex-basis: auto;
+}
+
+@media (pointer: coarse) {
+    .tt-gp-hint,
+    .tt-gp-remove {
+        min-width: 36px;
+        min-height: 36px;
+    }
+
+    .tt-gp-compact,
+    .tt-gp-block .oneline-dropdown,
+    .tt-gp-block > .checkbox_label,
+    .tt-gp-block > .range-block-title,
+    .tt-gp-block > .inline-drawer-header {
+        min-height: 36px;
+    }
+}
+
+/* With the keyboard open on a small screen, the text needs the room. */
+@media (max-height: 500px) {
+    #tt-gp-body-hint {
+        display: none;
+    }
 }

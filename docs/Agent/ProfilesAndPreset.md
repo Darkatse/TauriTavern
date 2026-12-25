@@ -56,7 +56,7 @@ await agent.profiles.save(reviewer);
 
 `preset.reasoningEffort` 仅允许用于 `mode = ref`：省略时跟随预设，`auto` 不发送强度，其余档位覆盖预设。该字段不负责开启模型的思考模式。
 
-Profile 面板中的 Model Target 会物化为 LLM Connection。连接的端点和凭据更新供后续解析使用，Profile 的 `modelId` 则保留用户选定的值。导出或嵌入到角色卡、预设时，本机的独立模型绑定会改为 `requiresConfiguration`，导入后重新选择即可。
+Profile 面板中的 Model Target 以 `model-target-<id>` 引用，后端每次解析时直接读取 Connection Manager 保存的渠道。端点和凭据的更新供后续解析使用，Profile 的 `modelId` 则保留用户选定的值。导出或嵌入到角色卡、预设时，本机的独立模型绑定会改为 `requiresConfiguration`，导入后重新选择即可。
 
 ## 调整工作方式
 

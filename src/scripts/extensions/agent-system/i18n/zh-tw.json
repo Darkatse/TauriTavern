@@ -1,5 +1,6 @@
 {
     "agent_system.advancedJson": "進階 JSON",
+    "agent_system.agentMode": "Agent 模式",
     "agent_system.agentModeOff": "Agent 模式已關閉",
     "agent_system.agentModeOn": "Agent 模式已開啟",
     "agent_system.agentProfileBuiltInDelete": "default-writer 為內建設定檔，不能刪除。",
@@ -95,8 +96,6 @@
     "agent_system.mountContainerNotFound": "找不到 agent_system_container 容器",
     "agent_system.modelRetries": "模型重試次數",
     "agent_system.modelSource": "模型來源",
-    "agent_system.modelTargetInvalidationFailed": "已儲存模型「{name}」無法移除過期的 Agent LLM 連線：{error}",
-    "agent_system.modelTargetSyncFailed": "已儲存模型「{name}」無法同步到 Agent LLM 連線：{error}",
     "agent_system.name": "名稱",
     "agent_system.new": "新增",
     "agent_system.newAgentProfile": "新增Agent 設定檔",

@@ -8,11 +8,11 @@
  * DOM, so new upstream settings appear in the panel without edits here.
  *
  * Kinds, decided per `settingsToUpdate` entry:
- * - `toggle`: checkbox. Visible ⇔ enabled; nothing extra is stored.
- * - `request`: preset key listed in `PAYLOAD_KEYS`. Removing omits the payload
+ * - `toggle`: checkbox; upstream's own setting.
+ * - `request`: preset key listed in `PAYLOAD_KEYS`. Unticking omits the payload
  *   key from the outgoing request (server default applies); the value is kept.
- * - `local`: anything else. Removing only hides the block on this device; the
- *   value keeps applying. This is the safe default for unknown upstream keys.
+ * - `local`: anything else. It can only be hidden; its value keeps applying.
+ *   This is the safe default for unknown upstream keys.
  */
 
 /**
@@ -37,25 +37,23 @@ export const PAYLOAD_KEYS = Object.freeze({
     verbosity: 'verbosity',
     openrouter_middleout: 'middleout',
     assistant_prefill: 'assistant_prefill',
+    bias_preset_selected: 'logit_bias',
 });
+
+/** Request keys whose control names a preset instead of holding the value; JSON leaves them to the form. */
+export const FORM_ONLY_KEYS = new Set(['logit_bias']);
 
 /** @type {ReadonlySet<string>} */
 export const REQUEST_PARAM_KEYS = new Set(Object.values(PAYLOAD_KEYS));
 
 /** Preset keys inside the panel that belong to the header row and are never optional. */
-export const EXCLUDED_PRESET_KEYS = new Set(['openai_max_context', 'max_context_unlocked', 'openai_max_tokens', 'stream_openai']);
+export const EXCLUDED_PRESET_KEYS = new Set(['openai_max_context', 'openai_max_tokens', 'stream_openai']);
+
+/** Number controls outside the slider parameters that take one row as well: label left, number right. */
+export const COMPACT_CONTROL_IDS = Object.freeze(['openai_max_context', 'openai_max_tokens', 'n_openai', 'seed_openai', 'tool_call_recurse_limit']);
 
 /** Upstream containers whose settings the panel manages. */
 export const PANEL_SCOPE = '#range_block_openai, #openai_settings';
-
-/**
- * A block supported by at most this many sources is a provider-specific
- * feature (Middle-out, Assistant Prefill, Gemini image output…) and is
- * grouped under the current source; everything else is a general parameter
- * that merely lacks support on some providers. Support itself is still
- * decided by upstream's `[data-source]` visibility.
- */
-export const SOURCE_SPECIFIC_MAX_SOURCES = 3;
 
 /**
  * Prompt drawers that are not settings entries; managed as `local`.

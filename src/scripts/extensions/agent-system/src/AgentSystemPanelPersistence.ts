@@ -1,6 +1,5 @@
 import { DEFAULT_PROFILE_ID } from './constants';
 import { prettyJson } from './host-api';
-import { findModelTargetForBinding, modelTargetIdFromConnectionRef } from './model-target-connection';
 import { sanitizePortableAgentProfile } from '../../../tauritavern/agent/agent-profile-portable.js';
 import { normalizeProfileForSave } from './profile-model';
 import {
@@ -118,21 +117,6 @@ export function createAgentSystemPanelPersistence(
         return repaired;
     }
 
-    // Materialize the Model Target binding as an LLM connection before the
-    // profile references it; save order stays binding -> profile -> settings.
-    async function persistProfileModelBinding(profile: TauriTavernAgentProfileDefinition): Promise<void> {
-        if (profile.model.mode !== 'connectionRef' || !modelTargetIdFromConnectionRef(profile.model.connectionRef ?? '')) {
-            return;
-        }
-        const modelTargets = deps.listModelTargets();
-        context.commit({ modelTargets });
-        const target = findModelTargetForBinding(modelTargets, profile.model);
-        if (!target) {
-            return;
-        }
-        await deps.saveModelTargetConnection(target);
-    }
-
     function profileDraftHasUnsavedChanges(savedProfile: TauriTavernAgentProfileDefinition): boolean {
         return prettyJson(normalizeProfileForSave(context.getSnapshot().draft))
             !== prettyJson(normalizeProfileForSave(savedProfile));
@@ -150,7 +134,6 @@ export function createAgentSystemPanelPersistence(
         try {
             const profile = normalizeProfileForSave(snapshot.draft);
             const wasActiveProfile = activeProfileIdOf(snapshot.settings) === profile.id;
-            await persistProfileModelBinding(profile);
             await deps.getProfilesApi().save({ profile });
             deps.notifySuccess(deps.tr('agentProfileSaved'));
             try {

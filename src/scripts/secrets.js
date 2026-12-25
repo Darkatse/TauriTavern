@@ -348,6 +348,13 @@ async function viewSecrets() {
  * @type {import('../../src/endpoints/secrets.js').SecretStateMap}
  */
 export let secret_state = {};
+
+/** @returns {string | undefined} The ID of the key in use for the current API */
+export function getActiveSecretId() {
+    const secrets = secret_state[resolveSecretKey()];
+    return Array.isArray(secrets) ? secrets.find(secret => secret.active)?.id : undefined;
+}
+
 let primedSecretState = null;
 
 export function primeSecretStateSnapshot(snapshot) {

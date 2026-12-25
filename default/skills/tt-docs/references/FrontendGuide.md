@@ -211,10 +211,13 @@ src/
 
 实现位于 `src/scripts/tauri/generation-params/`，在 `APP_READY` 后导入并挂载。参数发现、渠道支持与值的读写沿用上游设置和控件。
 
-- 移除请求参数表示本次生成不启用该参数，保留原值；移除开关表示关闭；隐藏本地区块不改变其内容或行为。旧预设缺少 Fast Mode 字段时明确关闭。
-- 请求参数的移除状态保存在预设 `extensions.tauritavern.omit_params`，本地区块显隐仅保存在设备上。旧预设保持原行为，移除范围限于可选参数，不能删除 `messages`、`model` 等结构字段。
+- 面板只列正在使用的参数，列出即使用。名称旁的 × 停用参数并收起这一行，保留原值；「更多参数」在原位置列出未使用的，用 + 加回来。开关类由 × 和 + 代替上游的勾选框，后者仍是事实来源。没有条目的 Logit 偏置和为 -1 的种子不发送，不算在用；刚加回来的在本次运行中保留。流式输出始终列出。行的结构各不相同，名称和说明以外的部分由面板标为 `.tt-gp-rest`，未使用时收起。旧预设缺少 Fast Mode 字段时明确关闭。
+- 停用的请求参数保存在预设 `extensions.tauritavern.omit_params`。快速提示词编辑、角色名称行为等没有可停用的参数，只能隐藏，内容照常生效，列表保存在同处的 `hidden_blocks`，并记为这台设备的默认，供没有该字段的预设使用。SillyTavern 不读取这两个字段，但导入、另存和导出时原样保留。旧预设保持原行为，可以停用的范围限于可选参数，不能删除 `messages`、`model` 等结构字段。
 - Prompt 组装和生成判断使用本次生效设置，`createGenerationParameters()` 出口统一省略字段；用户显式配置的 Additional Parameters 仍拥有最终覆盖权。
-- JSON 视图只编辑当前格式可用的参数，非法输入整体不应用；它不是最终请求预览，后续仍遵循渠道与模型的转换规则；最终发出的请求在[请求查看器](CurrentState/RequestInspector.md)里看。
+- `</>` 在面板内展开完整参数对象。改动在停顿、离开编辑器或收起时保存；无法保存的文本留在原处并说明原因，此时不能收起；切换预设或连接会放弃它并提示。只写回改动的键，没有改动的继续跟随预设与模型。表单能容纳的值写回上游控件；其余的键和值都是自定义参数，写入当前来源的 Additional Parameters（`include_body`），由后端在最后覆盖请求。界面不判断它们是否有效，由服务商判断。已经是自定义参数的键保持自定义，表单里同名的行变淡，包括写在分组里的（如 `generationConfig.topP`）。附加参数含没加引号的宏时，YAML 无法原样写回，面板不修改它，正在展开的编辑框随之收起。读写见 `body-changes.js`。
+- 控件的说明文字（`.toggle-description`、`.range-input-description`）由 `block-hints.js` 收进标题旁的说明按钮：悬停显示，点击在原位展开，只取当前来源适用的部分。上游元素与 id 保留，新增说明照常写在 `index.html`。标题旁的文档链接移到说明末尾，一行只有一个说明图标。标题「请求参数管理」收起其下的参数，状态只记在设备上；扩展插在其间的内容保持显示。数字控件占一行，滑块参数之外的见 `COMPACT_CONTROL_IDS`。
+- 「编辑完整请求体」（`body-editor.js`、`request-body.js`）显示服务商收到的请求体：底稿来自 `api.dev.requestInspector.previewBaseBody()`，聊天与工具以占位文字代替。扩展与预设脚本在 `CHAT_COMPLETION_SETTINGS_READY` 或 `fetch` 处的改写发生在此之后，不在其中。保存的只是与底稿的最小差异：控件原样写入请求体的字段写回控件，包括分组里的（如 `generationConfig.topP`）；删除控件持有的可选参数等于停用它；其余改动写入 `include_body`，其余删除写入 `exclude_body`；没有改动的字段继续跟随渠道、模型与预设。后端按顶层字段替换，所以改动分组里的其他内容时整组固定下来。`model`、`stream` 与占位字段不能在这里改，它们有各自的入口，应用也依赖它们。
+- 自定义参数属于连接：`editAdditionalParameters()` 触发 `ADDITIONAL_PARAMETERS_EDITED`，面板显示的正是选中条目的连接时，Connection Manager 随即记入该条目。其他参数属于预设。编辑框不是最终请求预览；最终发出的请求在[请求查看器](CurrentState/RequestInspector.md)里看。
 
 ## 6.5 CodeMirror 编辑器
 
@@ -252,6 +255,37 @@ src/
 - 代码直接设置滚动位置时（如滚到末尾、删除末尾条目），浏览器还没判断条目离视口远近，带进视口的条目按记录或占位的高度排版，读者会停在别处。这类操作能到达的条目不跳过渲染：聊天由 ChatSurface 给末尾三楼写 `data-tt-chat-end`。
 - 模态 `<dialog>` 打开后，页面其余部分不可选。Chromium 仍保留原来的选区，并在每一帧为它在页面里搜索显示位置，页面越大越慢；WebKit 会丢掉这个选区。`scripts/tauri/perf/modal-selection.js` 在焦点从外部进入模态对话框时清除选区；焦点落在可编辑元素上时不清除，由它接管选区。
 - WebKit 每次按下鼠标、或删除持有选区的节点时，会在页面里搜索放置选区的位置，在由表单组成的长列表里要好几秒。世界书列表因此对字段以外的按下调用 `preventDefault()`，同时让当前焦点 `blur()`（`change` 时保存的字段靠失焦提交）；拆除列表前先清除其中的选区。不要用 `user-select: none` 代替，WKWebView 仍会搜索。
+
+## 6.7 紧凑选择行
+
+`src/scripts/tauri/compact-rows/` 提供「标签 | 下拉框 | 常用按钮 | ⋯」紧凑行的样式与 ⋯ 菜单。AI 响应配置面板顶部的各行都用它，标签等宽，上下对齐。
+
+- 「模型」行（`connection-manager/model-row.js`）在所有 API 的预设行上方。它与 API 面板的渠道选择器都从 [api.models](API/Models.md) 读取清单、切换模型：左侧列出每个模型，面板里每个渠道只占一项，模型在其下的列表中选择。当前 API 类型的条目在前，另一类型归入最后一组。保存与菜单动作交给 API 面板的按钮。
+- 「预设」行：`installCompactPresetRows()` 为每个 API 的预设区安装，在系统扩展挂载按钮和 Panel Runtime 停放面板之前执行。原控件加 `FOLDED_CLASS`（`.tt-row-folded`）收起，id 与事件处理不变，由菜单项点击；它们离开焦点顺序与可访问树，菜单项就是键盘、读屏与 Agent 入口。标题栏为 `display: contents`，扩展加在标题栏或按钮栏里的按钮仍然可见。下拉框的名称仍来自收起的标题。
+- Chat Completion 的两个导出项对应导出弹窗「是否导出连接数据」的两个选项（`exportOpenAIPreset({ includeConnection })`），文件格式与上游相同。「导出预设」先去掉连接字段，再就剩下的敏感字段询问；直接点击 `#export_oai_preset` 仍走原来的弹窗。
+- 「Agent」行：Agent System 挂在 Chat Completion 预设行下方（`agent-system/src/preset-agent-row.ts`），可选择生效的 Profile、开关 Agent 模式，⋯ 中打开 Agent 系统与当前预设的 Agent 资源。它与扩展设置里的入口共用一个 controller。Agent 模式只支持 Chat Completion，其他预设区没有这一行，Agent 资源按钮仍在按钮栏里。
+- ⋯ 菜单由 `createRowMenu({ id, subjectId, items })` 创建，打开、关闭与焦点交给 `initPopupMenu`（见 [FrontendAccessibility](FrontendAccessibility.md)）。菜单挂在 `body` 上，抽屉裁剪不到它，并列入「按下抽屉外即收起抽屉」的排除目标；Android 返回键先关闭菜单，再关闭抽屉。菜单项每次打开时重新读取；`disabledReason` 让菜单项不可用但仍可聚焦，并说明原因。
+
+### 连接由谁决定
+
+`openai.js` 用同一条规则决定预设是否携带连接字段，加载与保存一致：绑定开关打开，且没有选中的模型拥有连接时才携带。模型条目不记录的连接设置（`PRESET_ROUTING_KEYS`，如 OpenRouter 的供应商、Azure 的地址）始终只看绑定开关，留在预设里。
+
+- 选中 Model Target，或同时记录了 API 与模型的 Connection Profile 时，由它拥有连接（Connection Manager 通过 `setConnectionOwner()` 登记），绑定开关停用。其他 Profile 仍依赖预设补全连接；Profile 应用期间，其中的 `/preset` 也照常按绑定开关加载连接字段。
+- 预设不携带连接时，加载不改变当前连接；覆盖、另存与重命名保留预设原先存储的连接字段，不写入当前连接。
+- 附加参数（请求头、附加与排除 body）常含密钥，不能跟着切换到别的端点。渠道（所有来源）与 Custom 端点的 Profile 把它们记录在 `adapterHints`，其他 Profile 的仍来自预设。旧条目在启动时、应用任何条目之前补记，只记确定属于它的；应用仍没有记录的 Custom 条目且端点改变时，清空并提示（`connection-manager/request-hints.js`）。
+
+### 一个渠道多个模型
+
+界面里的「渠道」就是 Model Target：一份连接配置（API、地址、密钥、代理、附加参数）加一组模型。
+
+- `model` 是默认模型；只有多个模型时才写 `models`（默认模型在首位）。单模型的 Target 与旧数据完全相同，不迁移，也不自动合并。读取一律经过 `modelTargetModels()`。
+- 选中的模型记在 `selectedItem.model`。模型菜单的选项值是 `api.models` 的 ID（`modelTarget:<id>:<model>`），始终指明模型。
+- 需要平铺模型的界面使用 `listSavedModelTargets()`，它为每个模型返回一项；用 `modelTargetKey()` 区分，用 `modelTargetLabel()` 显示。
+- 模型的上限（温度、惩罚项）只在使用该模型时代替用户或预设的数值：换到容得下的模型时恢复，保存预设与设置时写入原来的数值。见 `openai.js` 的 `modelLimits`。上下文长度没有模型上限，由用户填写；预设里的 `max_context_unlocked` 只为与 SillyTavern 交换而保留。
+- 模型列表（`connection-manager/channel-models.js`）位于 API 面板中各来源的模型控件处，用户在列表里的改动（填写、挑选、移除、全部加入）立即写入当前渠道；从别处设置的模型（如 `/model`）显示在列表里但不自动保存。面板显示的 API、格式、地址、反代或密钥与渠道保存的不同时，列表不属于该渠道，和面板其他字段一样是草稿：保存、另存或新建时写入，切换条目时丢弃。其他字段不自动保存，否则试一下别的来源就会覆盖渠道。单选按钮标出正在使用的模型，选择它等同于执行 `/model`；每行的测试按钮用面板当前的连接向该模型发一条短消息，不切换模型，原 `#test_api_button` 随之收起。Custom 来源隐藏原有的模型 ID 与可用模型控件，但它们仍是设置的所有者；其他来源保留自己的下拉框。
+- 「+」新建 Model Target，只问名称。已有的 Connection Profile 继续可用、可改、可删，新建只保留 `/profile-create` 与「另存为」。
+- API 类型 `#main_api` 决定其下的全部内容，渠道选择器紧随其后。`#tt_api_advanced` 收纳不常用的项，放在各 API 区块之外：Panel Runtime 会把未使用的区块移出页面，而自动连接与查看密钥对所有 API 有效。只用于 Chat Completion 的项加 `.tt-chat-completion-only`。
+- 模型在别处被改变时（预设、`/model`、原下拉框），列表只有一个模型则替换它，有多个则加入列表。拉取模型会用面板当前的设置连接一次，连接失败时仍可手填。
 
 ## 7. 插件系统前端适配
 

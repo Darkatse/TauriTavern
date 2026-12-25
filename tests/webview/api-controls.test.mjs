@@ -75,6 +75,34 @@ test('Select2 keeps the field name and accepts native, generic and jQuery activa
     source.select2('destroy');
 });
 
+test('the compact preset menu exports the preset without or with its connection', async () => {
+    const openai = (await load('scripts/openai.js'));
+    const { eventSource, event_types } = (await load('scripts/events.js'));
+    const { Popup } = (await load('scripts/popup.js'));
+    const { installCompactPresetRows } = (await load('scripts/tauri/compact-rows/preset-rows.js'));
+    const stored = { temperature: 0.5, chat_completion_source: 'custom', custom_model: 'stored-model', custom_url: 'http://localhost:5001/v1' };
+    openai.loadOpenAISettings({ openai_setting_names: ['Exported'], openai_settings: [JSON.stringify(stored)] },
+        { ...openai.oai_settings, preset_settings_openai: 'Exported' });
+    installCompactPresetRows();
+    const exportFrom = label => {
+        const exported = new Promise(resolve => eventSource.once(event_types.OAI_PRESET_EXPORT_READY, preset => resolve({ ...preset })));
+        window.document.getElementById('tt_preset_menu_openai_button').click();
+        [...window.document.querySelectorAll('#tt_preset_menu_openai button')].find(item => item.textContent === label).click();
+        return exported;
+    };
+
+    const withoutConnection = await exportFrom('Export preset');
+    expect(withoutConnection.temperature).toBe(0.5);
+    for (const field of ['chat_completion_source', 'custom_model', 'custom_url']) expect(withoutConnection).not.toHaveProperty(field);
+    expect(Popup.util.popups).toHaveLength(0);
+
+    const withConnection = exportFrom('Export preset with connection');
+    await expect.poll(() => Popup.util.popups.length).toBe(1);
+    // Only the sensitive-field question remains; keeping the fields exports at once.
+    await Popup.util.popups[0].completeNegative();
+    expect(await withConnection).toEqual(stored);
+});
+
 test('a saved key rejects on refresh failure and clears the input to avoid a duplicate write', async () => {
     const secrets = (await load('scripts/secrets.js'));
     $('#api_key_openai').val('TEST-ONLY');
@@ -144,6 +172,60 @@ test('Connection Manager text completion uses quiet errors, profile api_type and
         textgen.textgenerationwebui_settings.type = previousType;
         textgen.textgenerationwebui_settings.ollama_model = previousOllamaModel;
         window.__TAURITAVERN__.iosPolicy = previousIosPolicy;
+    }
+});
+
+test('extensions send requests with a saved model and their menus follow its channel', async () => {
+    const { CONNECT_API_MAP, initDefaultSlashCommands } = await load('scripts/slash-commands.js');
+    if (Object.keys(CONNECT_API_MAP).length === 0) initDefaultSlashCommands();
+    const { ConnectionManagerRequestService } = await load('scripts/extensions/shared.js');
+    const { extension_settings } = await load('scripts/extensions.js');
+    const { secret_state } = await load('scripts/secrets.js');
+    const { notifyModelsChanged } = await load('scripts/tauritavern/model-list.js');
+    const previousFetch = window.fetch;
+    const previousSettings = extension_settings.connectionManager;
+    const relay = {
+        id: 'relay', kind: 'tauritavern.modelTarget', name: 'Relay', mode: 'cc', api: 'custom', model: 'alpha',
+        'api-url': 'https://relay.example/v1', 'custom-api-format': 'openai_compat', secretRef: { key: 'api_key_custom', id: 'relay-key' },
+        adapterHints: { promptPostProcessing: 'merge', customIncludeHeaders: 'X-Route: relay', customIncludeBody: '', customExcludeBody: '' },
+    };
+    extension_settings.connectionManager = { profiles: [{ id: 'old', name: 'Old', mode: 'cc', api: 'openai' }], modelTargets: [relay] };
+    const menu = window.document.createElement('select');
+    menu.id = 'extension-model-menu';
+    window.document.body.append(menu);
+    let sent;
+    window.fetch = async (_url, options) => {
+        sent = JSON.parse(options.body);
+        return window.Response.json({ choices: [{ message: { content: 'Hello' } }] });
+    };
+
+    try {
+        const options = () => [...menu.querySelectorAll('optgroup option')].map(option => option.value).sort();
+        ConnectionManagerRequestService.handleDropdown('#extension-model-menu', 'modelTarget:relay:alpha');
+        expect(options()).toEqual(['modelTarget:relay:alpha', 'old']);
+
+        relay.models = ['alpha', 'beta'];
+        notifyModelsChanged();
+        await expect.poll(options).toEqual(['modelTarget:relay:alpha', 'modelTarget:relay:beta', 'old']);
+        expect(menu.value).toBe('modelTarget:relay:alpha');
+
+        const reply = await ConnectionManagerRequestService.sendRequest('modelTarget:relay:beta', [{ role: 'user', content: 'Hi' }], 16);
+        expect(reply.content).toBe('Hello');
+        expect(sent).toMatchObject({
+            chat_completion_source: 'custom', model: 'beta', custom_url: 'https://relay.example/v1', secret_id: 'relay-key',
+            custom_prompt_post_processing: 'merge', custom_include_headers: 'X-Route: relay',
+        });
+
+        // Also other sources, and with the credential the channel was saved with.
+        Object.assign(relay, { api: 'vertexai', 'api-url': 'global', 'custom-api-format': undefined, secretRef: { key: 'vertexai_service_account_json', id: 'account' } });
+        secret_state.vertexai_service_account_json = [{ id: 'account', active: true }];
+        await ConnectionManagerRequestService.sendRequest('modelTarget:relay:beta', [{ role: 'user', content: 'Hi' }], 16);
+        expect(sent).toMatchObject({ chat_completion_source: 'vertexai', vertexai_auth_mode: 'full', secret_id: 'account', custom_include_headers: 'X-Route: relay' });
+    } finally {
+        window.fetch = previousFetch;
+        extension_settings.connectionManager = previousSettings;
+        delete secret_state.vertexai_service_account_json;
+        menu.remove();
     }
 });
 
