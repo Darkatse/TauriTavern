@@ -37,7 +37,7 @@ pub(super) async fn copy_directory_contents(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => {
             return Err(DomainError::InternalError(format!(
-                "Failed to inspect persistent root {}: {}",
+                "Failed to inspect workspace root {}: {}",
                 source.display(),
                 error
             )));
@@ -45,13 +45,13 @@ pub(super) async fn copy_directory_contents(
     };
     if source_metadata.file_type().is_symlink() {
         return Err(DomainError::InvalidData(format!(
-            "Persistent root targets a symlink: {}",
+            "Workspace root targets a symlink: {}",
             source.display()
         )));
     }
     if !source_metadata.is_dir() {
         return Err(DomainError::InvalidData(format!(
-            "Persistent root is not a directory: {}",
+            "Workspace root is not a directory: {}",
             source.display()
         )));
     }
@@ -60,7 +60,7 @@ pub(super) async fn copy_directory_contents(
     while let Some((source_dir, target_dir)) = stack.pop() {
         fs::create_dir_all(&target_dir).await.map_err(|error| {
             DomainError::InternalError(format!(
-                "Failed to create persistent projection directory {}: {}",
+                "Failed to create workspace directory {}: {}",
                 target_dir.display(),
                 error
             ))
@@ -68,7 +68,7 @@ pub(super) async fn copy_directory_contents(
 
         let mut children = fs::read_dir(&source_dir).await.map_err(|error| {
             DomainError::InternalError(format!(
-                "Failed to read persistent root {}: {}",
+                "Failed to read workspace root {}: {}",
                 source_dir.display(),
                 error
             ))
@@ -76,7 +76,7 @@ pub(super) async fn copy_directory_contents(
         let mut child_paths = Vec::new();
         while let Some(entry) = children.next_entry().await.map_err(|error| {
             DomainError::InternalError(format!(
-                "Failed to read persistent root entry {}: {}",
+                "Failed to read workspace root entry {}: {}",
                 source_dir.display(),
                 error
             ))
@@ -88,14 +88,14 @@ pub(super) async fn copy_directory_contents(
         for child in child_paths {
             let metadata = fs::symlink_metadata(&child).await.map_err(|error| {
                 DomainError::InternalError(format!(
-                    "Failed to inspect persistent root entry {}: {}",
+                    "Failed to inspect workspace root entry {}: {}",
                     child.display(),
                     error
                 ))
             })?;
             if metadata.file_type().is_symlink() {
                 return Err(DomainError::InvalidData(format!(
-                    "Persistent root entry targets a symlink: {}",
+                    "Workspace root entry targets a symlink: {}",
                     child.display()
                 )));
             }
@@ -104,7 +104,7 @@ pub(super) async fn copy_directory_contents(
             }
             let relative = child.strip_prefix(&source_dir).map_err(|error| {
                 DomainError::InvalidData(format!(
-                    "Persistent root entry escaped scan root {}: {}",
+                    "Workspace root entry escaped scan root {}: {}",
                     source_dir.display(),
                     error
                 ))
@@ -115,7 +115,7 @@ pub(super) async fn copy_directory_contents(
             } else if metadata.is_file() {
                 fs::copy(&child, &target_child).await.map_err(|error| {
                     DomainError::InternalError(format!(
-                        "Failed to copy persistent file {} to {}: {}",
+                        "Failed to copy workspace file {} to {}: {}",
                         child.display(),
                         target_child.display(),
                         error
@@ -123,7 +123,7 @@ pub(super) async fn copy_directory_contents(
                 })?;
             } else {
                 return Err(DomainError::InvalidData(format!(
-                    "Unsupported persistent node: {}",
+                    "Unsupported workspace node: {}",
                     child.display()
                 )));
             }

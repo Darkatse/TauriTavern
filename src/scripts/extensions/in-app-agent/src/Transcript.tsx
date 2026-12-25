@@ -1,7 +1,7 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { AssistantSnapshot } from './controller';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { isIdle, type AssistantSnapshot } from './controller';
 import type { AssistantActions, AssistantController } from './host';
-import { CopyButton, Disclosure, ErrorNotice, Icon, Markdown, formatDuration, formatTick, useNow } from './components';
+import { CopyButton, Disclosure, ErrorNotice, Icon, Markdown, formatDuration, formatTick, isSubmitKey, useNow } from './components';
 import { tr, type MessageKey } from './i18n';
 
 type Part = TauriTavernAgentModelContentPart;
@@ -144,23 +144,23 @@ function RunBar({ active, startedAt, endedAt, toolCalls, expanded, onToggle }: {
     </button>;
 }
 
-function ToolImage({ path, mimeType, runId, actions }: { path: string; mimeType: string; runId: string; actions: AssistantActions }) {
+function ToolImage({ path, mimeType, sessionId, actions }: { path: string; mimeType: string; sessionId: string; actions: AssistantActions }) {
     const [url, setUrl] = useState<string | null>(null);
     const [error, setError] = useState<unknown>(null);
     useEffect(() => {
         let active = true;
         let objectUrl: string | null = null;
-        void actions.readImage(runId, { path, mimeType }).then(blob => {
+        void actions.readImage(sessionId, { path, mimeType }).then(blob => {
             if (!active) return;
             objectUrl = URL.createObjectURL(blob);
             setUrl(objectUrl);
         }).catch(error => { if (active) setError(error); });
         return () => { active = false; if (objectUrl) URL.revokeObjectURL(objectUrl); };
-    }, [runId, path, mimeType, actions]);
+    }, [sessionId, path, mimeType, actions]);
     return error != null ? <ErrorNotice error={error} /> : url ? <img className="ttia-tool-image" src={url} alt={path} /> : null;
 }
 
-function ToolResult({ result, runId, actions, expanded }: { result: Result; runId: string; actions: AssistantActions; expanded: boolean }) {
+function ToolResult({ result, sessionId, actions, expanded }: { result: Result; sessionId: string; actions: AssistantActions; expanded: boolean }) {
     const [full, setFull] = useState<string | null>(null);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<unknown>(null);
@@ -172,15 +172,15 @@ function ToolResult({ result, runId, actions, expanded }: { result: Result; runI
         <pre>{content}</pre>
         {path && full === null && <button type="button" disabled={loading} onClick={() => {
             setLoading(true); setError(null);
-            void actions.readResult(runId, path).then(file => setFull(file.text)).catch(setError).finally(() => setLoading(false));
+            void actions.readResult(sessionId, path).then(file => setFull(file.text)).catch(setError).finally(() => setLoading(false));
         }}>{loading ? tr('loading') : tr('fullResult')}</button>}
-        {expanded && result.images?.map(image => <ToolImage key={`${runId}:${image.path}`} path={image.path} mimeType={image.mimeType} runId={runId} actions={actions} />)}
+        {expanded && result.images?.map(image => <ToolImage key={image.path} path={image.path} mimeType={image.mimeType} sessionId={sessionId} actions={actions} />)}
         {result.resourceRefs.length > 0 && <div className="ttia-refs">{result.resourceRefs.join('\n')}</div>}
         {error != null && <ErrorNotice error={error} />}
     </div>;
 }
-function ToolCall({ call, result, runId, origin, events, active, actions }: {
-    call: Call; result: Result | undefined; runId: string; origin: TauriTavernAgentSessionMessage['origin']; events: TauriTavernAgentRunEvent[] | undefined; active: boolean; actions: AssistantActions;
+function ToolCall({ call, result, sessionId, runId, origin, events, active, actions }: {
+    call: Call; result: Result | undefined; sessionId: string; runId: string; origin: TauriTavernAgentSessionMessage['origin']; events: TauriTavernAgentRunEvent[] | undefined; active: boolean; actions: AssistantActions;
 }) {
     const matches = (item: TauriTavernAgentRunEvent, types: string[]) => Boolean(origin && item.runId === runId && types.includes(item.type)
         && record(item.payload).callId === call.callId && record(item.payload).round === origin.round
@@ -210,7 +210,7 @@ function ToolCall({ call, result, runId, origin, events, active, actions }: {
             <div className="ttia-detail-label">{tr(typeof code === 'string' ? 'code' : 'arguments')}
                 <CopyButton text={typeof code === 'string' ? code : args} copy={actions.copy} /></div>
             <pre>{typeof code === 'string' ? code : args}</pre>
-            {result && <ToolResult result={result} runId={runId} actions={actions} expanded={open} />}
+            {result && <ToolResult result={result} sessionId={sessionId} actions={actions} expanded={open} />}
         </div>}
     </Disclosure>;
 }
@@ -235,9 +235,9 @@ function pairToolResults(messages: TauriTavernAgentSessionMessage[]) {
 }
 
 // Props stay identical while a row is unchanged.
-const AssistantMessage = memo(function AssistantMessage({ parts, hideReasoning = false, results, runId, origin, scope, events, active, finalReply, streaming = false, actions }: {
-    parts: Part[]; hideReasoning?: boolean; results: Map<string, Result>; runId: string; origin: TauriTavernAgentSessionMessage['origin']; scope: string;
-    events: TauriTavernAgentRunEvent[] | undefined; active: boolean; finalReply?: boolean; streaming?: boolean; actions: AssistantActions;
+const AssistantMessage = memo(function AssistantMessage({ parts, hideReasoning = false, results, sessionId, runId, origin, scope, events, active, finalSeq, streaming = false, controller, actions }: {
+    parts: Part[]; hideReasoning?: boolean; results: Map<string, Result>; sessionId: string; runId: string; origin: TauriTavernAgentSessionMessage['origin']; scope: string;
+    events: TauriTavernAgentRunEvent[] | undefined; active: boolean; finalSeq?: number | undefined; streaming?: boolean; controller: AssistantController; actions: AssistantActions;
 }) {
     const text = parts.filter(part => part.type === 'text').map(part => part.text).join('\n');
     // Stored part order is provider data; reasoning has a fixed place in the UI.
@@ -257,7 +257,7 @@ const AssistantMessage = memo(function AssistantMessage({ parts, hideReasoning =
                     calls.push(item.call);
                 }
                 const tools = calls.map(call => <ToolCall key={call.callId} call={call} result={results.get(`${scope}:${call.callId}`)}
-                    runId={runId} origin={origin} events={events} active={active} actions={actions} />);
+                    sessionId={sessionId} runId={runId} origin={origin} events={events} active={active} actions={actions} />);
                 const failed = calls.filter(call => results.get(`${scope}:${call.callId}`)?.isError).length;
                 return calls.length > 1 ? <Disclosure key={index} className="ttia-tools" label={<>
                     <span>{tr('calls', { count: calls.length })}</span>{failed > 0 && <span className="ttia-danger">{tr('toolFailed', { count: failed })}</span>}
@@ -266,13 +266,74 @@ const AssistantMessage = memo(function AssistantMessage({ parts, hideReasoning =
             if (part.type === 'toolResult') return null;
             return <p className="ttia-muted" key={index}>{tr('unsupported')}</p>;
         })}
-        {finalReply && !active && text && <CopyButton text={text} copy={actions.copy} />}
+        {finalSeq !== undefined && !active && <div className="ttia-message-actions">
+            {text && <CopyButton text={text} copy={actions.copy} />}
+            <button type="button" className="ttia-icon-button" aria-label={tr('forkHere')} title={tr('forkHere')}
+                onClick={() => { void controller.forkSession(sessionId, finalSeq + 1).catch(() => { /* The controller reports the failure. */ }); }}><Icon name="code-branch" /></button>
+        </div>}
     </article>;
 });
 
+function MessageEditor({ entry, text, modelReady, controller, actions, onClose }: {
+    entry: TauriTavernAgentSessionMessage; text: string; modelReady: boolean; controller: AssistantController; actions: AssistantActions; onClose: () => void;
+}) {
+    const snapshot = useSyncExternalStore(listener => controller.subscribe(listener), controller.getSnapshot);
+    const [draft, setDraft] = useState(text);
+    const input = useRef<HTMLTextAreaElement>(null);
+    const canSend = isIdle(snapshot) && modelReady && Boolean(draft.trim());
+    useEffect(() => {
+        input.current?.focus({ preventScroll: true });
+        input.current?.setSelectionRange(text.length, text.length);
+    }, [text]);
+    useLayoutEffect(() => {
+        if (!input.current) return;
+        input.current.style.height = 'auto';
+        input.current.style.height = `${input.current.scrollHeight}px`;
+    }, [draft]);
+    function submit() {
+        // Once sent, a new Run takes this message's place; until then the edit stays open.
+        if (canSend) void controller.editMessage(entry.seq, draft).catch(() => { /* The controller reports the failure. */ });
+    }
+    return <form className="ttia-composer ttia-user-editor" data-message-seq={entry.seq} onSubmit={event => { event.preventDefault(); submit(); }}>
+        <textarea ref={input} rows={1} aria-label={tr('editMessage')} value={draft} readOnly={snapshot.startingSessionId !== undefined}
+            onChange={event => setDraft(event.target.value)} onKeyDown={event => {
+                if (event.key === 'Escape' && !event.nativeEvent.isComposing) { event.preventDefault(); onClose(); }
+                if (isSubmitKey(event) && actions.shouldSendOnEnter()) { event.preventDefault(); submit(); }
+            }} />
+        <div className="ttia-composer-footer">
+            <button type="button" className="ttia-icon-button" aria-label={tr('cancel')} title={tr('cancel')} onClick={onClose}><Icon name="xmark" /></button>
+            <button type="submit" className="ttia-send" aria-label={tr('resend')} title={tr('resend')} disabled={!canSend}><Icon name="arrow-up" /></button>
+        </div>
+    </form>;
+}
+function UserMessage({ entry, isNew, modelReady, controller, actions, editing, onEditingChange }: {
+    entry: TauriTavernAgentSessionMessage; isNew: boolean; modelReady: boolean; controller: AssistantController; actions: AssistantActions;
+    editing: boolean; onEditingChange: (editing: boolean) => void;
+}) {
+    const text = entry.message.parts.filter(part => part.type === 'text').map(part => part.text).join('\n');
+    const edit = useRef<HTMLButtonElement>(null);
+    const closed = useRef(false);
+    useEffect(() => {
+        if (editing || !closed.current) return;
+        closed.current = false;
+        edit.current?.focus({ preventScroll: true });
+    }, [editing]);
+    if (editing) return <MessageEditor entry={entry} text={text} modelReady={modelReady} controller={controller} actions={actions}
+        onClose={() => { closed.current = true; onEditingChange(false); }} />;
+    return <div className="ttia-user" data-message-seq={entry.seq} data-new={isNew}>
+        <div className="ttia-user-text">{text}</div>
+        <div className="ttia-message-actions">
+            <CopyButton text={text} copy={actions.copy} />
+            <button type="button" ref={edit} className="ttia-icon-button" aria-label={tr('editMessage')} title={tr('editMessage')} onClick={() => onEditingChange(true)}><Icon name="pen" /></button>
+        </div>
+    </div>;
+}
+
 // Only the current run receives `current`; any other run renders again only when its records or expansion change.
-const RunView = memo(function RunView({ run, current, expanded, onToggle, initialSeq, actions }: {
-    run: RunRecords; current: CurrentRun | undefined; expanded: boolean; onToggle: (runId: string, expanded: boolean) => void; initialSeq: number; actions: AssistantActions;
+const RunView = memo(function RunView({ run, current, expanded, onToggle, editing, onEdit, initialSeq, sessionId, modelReady, controller, actions }: {
+    run: RunRecords; current: CurrentRun | undefined; expanded: boolean; onToggle: (runId: string, expanded: boolean) => void;
+    editing: boolean; onEdit: (runId: string | null) => void; initialSeq: number;
+    sessionId: string; modelReady: boolean; controller: AssistantController; actions: AssistantActions;
 }) {
     const active = Boolean(current?.active);
     const responses = current?.responses ?? [];
@@ -289,28 +350,30 @@ const RunView = memo(function RunView({ run, current, expanded, onToggle, initia
                 </Disclosure>
             </div>;
         }
-        if (message.role === 'user') return <div className="ttia-user" key={entry.seq} data-message-seq={entry.seq} data-new={entry.seq > initialSeq}>
-            {message.parts.filter(part => part.type === 'text').map(part => part.text).join('\n')}</div>;
+        if (message.role === 'user') return <UserMessage key={entry.seq} entry={entry} isNew={entry.seq > initialSeq} modelReady={modelReady}
+            controller={controller} actions={actions} editing={editing} onEditingChange={editing => onEdit(editing ? run.runId : null)} />;
         if (message.role === 'tool') {
             const orphaned = message.parts.filter(part => part.type === 'toolResult' && !run.paired.has(part.result));
             return orphaned.length ? <div key={entry.seq} data-message-seq={entry.seq}>{orphaned.map((part, index) => part.type === 'toolResult'
-                ? <Disclosure key={index} label={tr('missingCall')}>{open => <ToolResult result={part.result} runId={entry.runId} actions={actions} expanded={open} />}</Disclosure> : null)}</div> : null;
+                ? <Disclosure key={index} label={tr('missingCall')}>{open => <ToolResult result={part.result} sessionId={sessionId} actions={actions} expanded={open} />}</Disclosure> : null)}</div> : null;
         }
         const key = messageKey(entry);
         return <div key={key} data-message-seq={entry.seq} data-new={entry.seq > initialSeq}><AssistantMessage parts={message.parts} hideReasoning={collapseContent} results={run.results}
-            finalReply={entry === run.finalEntry} runId={entry.runId} scope={key} origin={entry.origin} events={current?.events} active={active} actions={actions} /></div>;
+            finalSeq={entry === run.finalEntry ? entry.seq : undefined} sessionId={sessionId} runId={entry.runId} scope={key} origin={entry.origin} events={current?.events} active={active}
+            controller={controller} actions={actions} /></div>;
     };
     const renderResponse = (response: TauriTavernAgentRunLiveResponse, streaming: boolean, collapseContent = false) => <div key={responseKey(run.runId, response.invocationId, response.round)} data-new>
         <AssistantMessage parts={[...(response.reasoning ? [{ type: 'reasoning' as const, text: response.reasoning, provider_metadata: null }] : []),
             ...(response.text ? [{ type: 'text' as const, text: response.text }] : [])]}
-        hideReasoning={collapseContent} results={run.results} runId={run.runId} scope={responseKey(run.runId, response.invocationId, response.round)} origin={response} events={current?.events} active streaming={streaming} actions={actions} />
+        hideReasoning={collapseContent} results={run.results} sessionId={sessionId} runId={run.runId} scope={responseKey(run.runId, response.invocationId, response.round)} origin={response}
+        events={current?.events} active streaming={streaming} controller={controller} actions={actions} />
     </div>;
     const workResponses = responses.slice(0, -1);
     const finalResponse = responses.at(-1);
     const workContent = [...run.workEntries.map(entry => renderEntry(entry)), ...workResponses.map(response => renderResponse(response, false))];
     const hasReasoning = run.finalEntry?.message.parts.some(part => part.type === 'reasoning' && part.text) || Boolean(finalResponse?.reasoning);
     const showBar = workContent.length > 0 || hasReasoning || (active && run.userEntries.length > 0);
-    return <div className="ttia-run">
+    return <div className={`ttia-run${editing ? ' is-editing' : ''}`}>
         {run.userEntries.map(entry => renderEntry(entry))}
         {showBar && <RunBar active={active} startedAt={current?.startedAt ?? run.startedAt} endedAt={current?.endedAt ?? run.endedAt} toolCalls={run.toolCalls}
             expanded={expanded} onToggle={() => onToggle(run.runId, expanded)} />}
@@ -320,8 +383,8 @@ const RunView = memo(function RunView({ run, current, expanded, onToggle, initia
     </div>;
 });
 
-export function Transcript({ snapshot, controller, actions, visible }: {
-    snapshot: AssistantSnapshot; controller: AssistantController; actions: AssistantActions; visible: boolean;
+export function Transcript({ snapshot, modelReady, controller, actions, visible }: {
+    snapshot: AssistantSnapshot; modelReady: boolean; controller: AssistantController; actions: AssistantActions; visible: boolean;
 }) {
     const scroller = useRef<HTMLDivElement>(null);
     const following = useRef(true);
@@ -329,12 +392,14 @@ export function Transcript({ snapshot, controller, actions, visible }: {
     const [loadingOlder, setLoadingOlder] = useState(false);
     const [pageError, setPageError] = useState<unknown>(null);
     const [initialSeq] = useState(() => snapshot.messages.at(-1)?.seq ?? 0);
-    const lastMessageSeq = useRef(snapshot.messages.at(-1)?.seq ?? 0);
+    const lastRunId = useRef(snapshot.messages.at(-1)?.runId);
     const anchor = useRef<{ seq: string; offset: number; firstSeq: number } | null>(null);
     const [expandOverride, setExpandOverride] = useState<ReadonlyMap<string, boolean>>(new Map());
+    const [editingRunId, setEditingRunId] = useState<string | null>(null);
     const toggle = useCallback((runId: string, expanded: boolean) => setExpandOverride(prev => new Map(prev).set(runId, !expanded)), []);
     const derive = useMemo(() => createRunDerivation(), []);
     const held = useMemo(() => derive(snapshot.messages), [derive, snapshot.messages]);
+    const { sessionId } = snapshot;
     const current = currentRun(snapshot);
     const currentId = snapshot.run?.runId;
     // A run that has saved nothing yet shows while it has live responses.
@@ -353,9 +418,12 @@ export function Transcript({ snapshot, controller, actions, visible }: {
     useLayoutEffect(() => {
         const root = scroller.current;
         if (!root || !visible) return;
-        const userSeq = snapshot.messages.filter(entry => !entry.compaction && entry.message.role === 'user').at(-1)?.seq;
-        if (userSeq !== undefined && userSeq > lastMessageSeq.current) following.current = true;
-        lastMessageSeq.current = snapshot.messages.at(-1)?.seq ?? 0;
+        // A sent message opens the last Run; an edited one takes over an earlier seq.
+        const runId = snapshot.messages.at(-1)?.runId;
+        if (runId !== lastRunId.current && snapshot.messages.some(entry => entry.runId === runId && !entry.compaction && entry.message.role === 'user')) {
+            following.current = true; setAway(false); setEditingRunId(null);
+        }
+        lastRunId.current = runId;
         if (anchor.current && (snapshot.messages[0]?.seq ?? Infinity) < anchor.current.firstSeq) {
             const item = root.querySelector<HTMLElement>(`[data-message-seq="${anchor.current.seq}"]`);
             if (item) root.scrollTop += item.getBoundingClientRect().top - root.getBoundingClientRect().top - anchor.current.offset;
@@ -390,9 +458,11 @@ export function Transcript({ snapshot, controller, actions, visible }: {
                 {snapshot.nextBeforeSeq !== null && <button type="button" className="ttia-older" disabled={loadingOlder || snapshot.busy}
                     onClick={() => { void loadOlder(); }}>{loadingOlder ? tr('loading') : tr('older')}</button>}
                 {pageError != null && <ErrorNotice error={pageError} retry={() => { void loadOlder(); }} />}
-                {runs.map((run, index) => {
+                {sessionId !== null && runs.map((run, index) => {
                     const isCurrent = run.runId === currentId;
-                    return <RunView key={run.runId} run={run} current={isCurrent ? current : undefined} initialSeq={initialSeq} actions={actions} onToggle={toggle}
+                    return <RunView key={run.runId} run={run} current={isCurrent ? current : undefined} initialSeq={initialSeq}
+                        sessionId={sessionId} modelReady={modelReady} controller={controller} actions={actions} onToggle={toggle}
+                        editing={run.runId === editingRunId} onEdit={setEditingRunId}
                         expanded={expandOverride.get(run.runId) ?? ((isCurrent && Boolean(current?.active)) || index === runs.length - 1)} />;
                 })}
             </div>

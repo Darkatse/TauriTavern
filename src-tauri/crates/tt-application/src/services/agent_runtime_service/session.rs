@@ -9,7 +9,7 @@ use super::prompt_snapshot::admit_prompt_snapshot;
 use super::session_context::SessionInvocation;
 use super::{ActiveRunHandle, AgentRuntimeService};
 use crate::dto::agent_dto::{
-    AgentDeleteSessionDto, AgentListSessionsResultDto, AgentReadSessionDto,
+    AgentDeleteSessionDto, AgentForkSessionDto, AgentListSessionsResultDto, AgentReadSessionDto,
     AgentReadSessionResultDto, AgentRenameSessionDto, AgentSaveProfileDto,
     AgentSessionProfileResultDto, AgentSessionResultDto, AgentSessionRunHandleDto,
     AgentSessionRunInput, AgentStartSessionRunDto,
@@ -19,12 +19,15 @@ use crate::services::agent_workspace_lifecycle_service::AgentRunActivity;
 use crate::services::prompt_assembly_service::{attach_frozen_run_input_snapshot, sha256_value};
 use tt_domain::models::agent::session::{
     AgentSession, AgentSessionMessage, AgentSessionMessageOrigin, NewAgentSessionMessage,
+    fork_title,
 };
 use tt_domain::models::agent::{
     AgentModelContentPart, AgentModelMessage, AgentModelRole, AgentRun, AgentRunEventLevel,
     AgentRunStatus, AgentRunTarget,
 };
-use tt_ports::repositories::agent_session_repository::AgentSessionMessageReadQuery;
+use tt_ports::repositories::agent_session_repository::{
+    AgentSessionForkSource, AgentSessionMessageReadQuery,
+};
 
 impl AgentRuntimeService {
     pub async fn load_session_profile(
@@ -53,8 +56,44 @@ impl AgentRuntimeService {
             created_at: Utc::now(),
             title: None,
             last_used_at: None,
+            forked_from: None,
         };
-        self.session_repository.create_session(&session).await?;
+        self.session_repository
+            .create_session(&session, None)
+            .await?;
+        Ok(AgentSessionResultDto { session })
+    }
+
+    pub async fn fork_session(
+        &self,
+        dto: AgentForkSessionDto,
+    ) -> Result<AgentSessionResultDto, ApplicationError> {
+        let _admission = self.run_lifecycle_lock.lock().await;
+        let source = self
+            .session_repository
+            .load_session(&dto.session_id)
+            .await?;
+        let sessions = self.session_repository.list_sessions().await?;
+        let titles = sessions
+            .iter()
+            .filter_map(|session| session.title.as_deref())
+            .collect();
+        let session = AgentSession {
+            id: format!("session_{}", Uuid::new_v4().simple()),
+            created_at: Utc::now(),
+            title: source.title.map(|title| fork_title(&title, &titles)),
+            last_used_at: None,
+            forked_from: Some(source.forked_from.unwrap_or(source.id)),
+        };
+        self.session_repository
+            .create_session(
+                &session,
+                Some(&AgentSessionForkSource {
+                    session_id: dto.session_id,
+                    before_seq: dto.before_seq,
+                }),
+            )
+            .await?;
         Ok(AgentSessionResultDto { session })
     }
 
@@ -260,6 +299,7 @@ impl AgentRuntimeService {
         if let Some(message) = user_message {
             self.record_session_message(
                 &dto.session_id,
+                dto.input.before_seq(),
                 NewAgentSessionMessage {
                     run_id: run.id.clone(),
                     message,
@@ -329,6 +369,7 @@ impl AgentRuntimeService {
         };
         self.record_session_message(
             session_id,
+            None,
             NewAgentSessionMessage {
                 run_id: run_id.to_owned(),
                 message: message.clone(),
@@ -346,11 +387,12 @@ impl AgentRuntimeService {
     pub(super) async fn record_session_message(
         &self,
         session_id: &str,
+        before_seq: Option<u64>,
         entry: NewAgentSessionMessage,
     ) -> Result<AgentSessionMessage, ApplicationError> {
         let entry = self
             .session_repository
-            .append_session_message(session_id, entry)
+            .append_session_message(session_id, before_seq, entry)
             .await?;
         self.event(
             &entry.run_id,
@@ -365,10 +407,11 @@ impl AgentRuntimeService {
         Ok(entry)
     }
 
-    /// Reads the history back from its end until `enough` holds for the messages read, or the history begins.
+    /// Reads the history back until `enough` holds for the messages read, or the history begins.
     pub(super) async fn read_session_tail(
         &self,
         session_id: &str,
+        before_seq: Option<u64>,
         enough: impl Fn(&[AgentSessionMessage]) -> bool,
     ) -> Result<Vec<AgentSessionMessage>, ApplicationError> {
         let mut entries: Vec<AgentSessionMessage> = Vec::new();
@@ -379,7 +422,7 @@ impl AgentRuntimeService {
                 .read_session_messages(
                     session_id,
                     AgentSessionMessageReadQuery {
-                        before_seq: entries.first().map(|entry| entry.seq),
+                        before_seq: entries.first().map(|entry| entry.seq).or(before_seq),
                         limit,
                     },
                 )
@@ -418,12 +461,12 @@ pub(super) fn session_user_message(
     input: &AgentSessionRunInput,
 ) -> Result<Option<AgentModelMessage>, ApplicationError> {
     match input {
-        AgentSessionRunInput::Message { text } if text.trim().is_empty() => {
+        AgentSessionRunInput::Message { text, .. } if text.trim().is_empty() => {
             Err(ApplicationError::ValidationError(
                 "agent.session_text_required: text cannot be empty".into(),
             ))
         }
-        AgentSessionRunInput::Message { text } => Ok(Some(AgentModelMessage {
+        AgentSessionRunInput::Message { text, .. } => Ok(Some(AgentModelMessage {
             role: AgentModelRole::User,
             parts: vec![AgentModelContentPart::Text { text: text.clone() }],
             provider_metadata: Value::Null,

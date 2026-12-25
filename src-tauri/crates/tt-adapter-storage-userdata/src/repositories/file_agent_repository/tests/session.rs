@@ -2,13 +2,16 @@ use std::sync::Arc;
 
 use super::*;
 use serde_json::json;
-use tt_domain::models::agent::AgentModelMessage;
-use tt_domain::models::agent::session::AgentSession;
 use tt_domain::models::agent::session::{
-    AgentSessionCompaction, AgentSessionMessage, AgentSessionMessageOrigin, NewAgentSessionMessage,
+    AgentSession, AgentSessionCompaction, AgentSessionMessage, AgentSessionMessageOrigin,
+    NewAgentSessionMessage,
 };
+use tt_domain::models::agent::{
+    AgentModelContentPart, AgentModelMessage, AgentModelRole, AgentToolImage, AgentToolResult,
+};
+use tt_domain::models::tool::ToolId;
 use tt_ports::repositories::agent_session_repository::{
-    AgentSessionMessageReadQuery, AgentSessionRepository,
+    AgentSessionForkSource, AgentSessionMessageReadQuery, AgentSessionRepository,
 };
 use tt_ports::workspace_fs::WorkspaceFs;
 
@@ -25,14 +28,19 @@ fn new_message(run_id: &str, message: AgentModelMessage) -> NewAgentSessionMessa
     }
 }
 
+fn sample_session(id: &str) -> AgentSession {
+    AgentSession {
+        id: id.into(),
+        created_at: Utc::now(),
+        title: None,
+        last_used_at: None,
+        forked_from: None,
+    }
+}
+
 async fn create_session(repository: &FileAgentRepository, id: &str) {
     repository
-        .create_session(&AgentSession {
-            id: id.into(),
-            created_at: Utc::now(),
-            title: None,
-            last_used_at: None,
-        })
+        .create_session(&sample_session(id), None)
         .await
         .unwrap();
 }
@@ -207,6 +215,7 @@ async fn session_history_pages_and_appends_across_reopen() {
     repository
         .append_session_message(
             "session_a",
+            None,
             new_message("opaque_run", first_message.clone()),
         )
         .await
@@ -214,10 +223,12 @@ async fn session_history_pages_and_appends_across_reopen() {
     let (left, right) = tokio::join!(
         repository.append_session_message(
             "session_a",
+            None,
             new_message("opaque_run", second_message.clone())
         ),
         repository.append_session_message(
             "session_a",
+            None,
             new_message("opaque_run", third_message.clone())
         ),
     );
@@ -258,6 +269,7 @@ async fn session_history_pages_and_appends_across_reopen() {
         reopened
             .append_session_message(
                 "session_a",
+                None,
                 new_message("opaque_run", first_message.clone())
             )
             .await
@@ -276,6 +288,7 @@ async fn session_history_pages_and_appends_across_reopen() {
         reopened
             .append_session_message(
                 "session_a",
+                None,
                 new_message("opaque_run", first_message.clone())
             )
             .await
@@ -322,6 +335,7 @@ async fn session_metadata_and_deletion_preserve_other_sessions_and_shared_profil
     repository
         .append_session_message(
             "session_a",
+            None,
             NewAgentSessionMessage {
                 run_id: "run_a".into(),
                 message: serde_json::from_value(json!({
@@ -350,7 +364,7 @@ async fn session_metadata_and_deletion_preserve_other_sessions_and_shared_profil
     }))
     .unwrap();
     let first = repository
-        .append_session_message("session_a", new_message("run_a", user.clone()))
+        .append_session_message("session_a", None, new_message("run_a", user.clone()))
         .await
         .unwrap();
     let sessions = repository.list_sessions().await.unwrap();
@@ -363,7 +377,7 @@ async fn session_metadata_and_deletion_preserve_other_sessions_and_shared_profil
         .unwrap();
     assert_eq!(renamed.last_used_at, sessions[0].last_used_at);
     repository
-        .append_session_message("session_a", new_message("run_a", user.clone()))
+        .append_session_message("session_a", None, new_message("run_a", user.clone()))
         .await
         .unwrap();
     let used_at = repository
@@ -376,7 +390,7 @@ async fn session_metadata_and_deletion_preserve_other_sessions_and_shared_profil
     }))
     .unwrap();
     repository
-        .append_session_message("session_a", new_message("run_a", assistant.clone()))
+        .append_session_message("session_a", None, new_message("run_a", assistant.clone()))
         .await
         .unwrap();
     let reopened = FileAgentRepository::new(temp.path().to_path_buf());
@@ -433,6 +447,7 @@ async fn full_session_history_for_prompt_assembly_is_not_capped_at_ui_page_size(
                 message: message.clone(),
                 origin: None,
                 compaction: None,
+                forked: false,
             })
             .unwrap(),
         );
@@ -478,7 +493,7 @@ async fn session_history_pages_read_records_longer_than_a_read_block() {
         message("last".into()),
     ] {
         repository
-            .append_session_message("session_a", new_message("opaque_run", text))
+            .append_session_message("session_a", None, new_message("opaque_run", text))
             .await
             .unwrap();
     }
@@ -498,4 +513,76 @@ async fn session_history_pages_read_records_longer_than_a_read_block() {
         [1, 2]
     );
     assert_eq!(page[1].message, long);
+}
+
+#[tokio::test]
+async fn session_fork_copies_only_the_results_its_messages_name() {
+    let temp = tempfile::tempdir().expect("create temp dir");
+    let repository = FileAgentRepository::new(temp.path().to_path_buf());
+    create_session(&repository, "session_a").await;
+    let (_, files) = session_run(&repository, "session_a", "run_a").await;
+    let image = "tool-results/run_a/inv/capture-1.png";
+    let long = "long-results/run_a/inv/report.txt";
+    let unnamed = "tool-results/run_a/inv/write.json";
+    for result in [image, long, unnamed] {
+        files
+            .write_text(&path(result), result, WorkspaceWriteGuard::Unchecked)
+            .await
+            .unwrap();
+    }
+    let mut result = AgentToolResult::new(
+        "call".into(),
+        ToolId::builtin("workspace.list_files").unwrap(),
+        "Listed.".into(),
+        json!({}),
+    );
+    result.images = vec![AgentToolImage {
+        path: image.into(),
+        mime_type: "image/png".into(),
+    }];
+    result.resource_refs = [long, "long-results/run_a", "long-results/run_a/gone.txt"]
+        .map(String::from)
+        .into();
+    let message = AgentModelMessage {
+        role: AgentModelRole::Tool,
+        parts: vec![AgentModelContentPart::ToolResult { result }],
+        provider_metadata: json!({}),
+    };
+    repository
+        .append_session_message("session_a", None, new_message("run_a", message.clone()))
+        .await
+        .unwrap();
+
+    let source = AgentSessionForkSource {
+        session_id: "session_a".into(),
+        before_seq: None,
+    };
+    repository
+        .create_session(&sample_session("session_b"), Some(&source))
+        .await
+        .unwrap();
+    repository.delete_session("session_a").await.unwrap();
+    let fork = repository
+        .open_session_filesystem("session_b")
+        .await
+        .unwrap();
+    for result in [image, long] {
+        assert_eq!(fork.read_text(&path(result)).await.unwrap().text, result);
+    }
+    assert!(matches!(
+        fork.read_text(&path(unnamed)).await,
+        Err(DomainError::NotFound(_))
+    ));
+
+    session_run(&repository, "session_b", "run_b").await;
+    repository
+        .append_session_message("session_b", Some(1), new_message("run_b", message))
+        .await
+        .unwrap();
+    for result in [image, long] {
+        assert!(matches!(
+            fork.read_text(&path(result)).await,
+            Err(DomainError::NotFound(_))
+        ));
+    }
 }

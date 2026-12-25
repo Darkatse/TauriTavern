@@ -184,9 +184,9 @@ export async function createAssistantActions(api: TauriTavernHostApi, context: A
                 skills: [...new Map([...builtinSkills, ...profileSkills].map(item => [item.name, item])).values()],
             };
         },
-        readResult: (runId: string, path: string) => agent.readWorkspaceFile({ runId, path }),
-        async readImage(runId: string, image: { path: string; mimeType: string }) {
-            const bytes = await agent.readWorkspaceBytes({ runId, path: image.path });
+        readResult: (sessionId: string, path: string) => agent.readWorkspaceFile({ sessionId, path }),
+        async readImage(sessionId: string, image: { path: string; mimeType: string }) {
+            const bytes = await agent.readWorkspaceBytes({ sessionId, path: image.path });
             return new Blob([bytes], { type: image.mimeType });
         },
         openConnections() {

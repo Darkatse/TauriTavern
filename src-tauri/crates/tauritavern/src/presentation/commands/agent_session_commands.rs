@@ -5,10 +5,11 @@ use crate::app::AppState;
 use crate::presentation::commands::helpers::{log_command, map_command_error};
 use crate::presentation::errors::CommandError;
 use tt_application::dto::agent_dto::{
-    AgentDeleteSessionDto, AgentListSessionsResultDto, AgentPrepareSessionRunDto,
-    AgentPrepareSessionRunResultDto, AgentReadSessionDto, AgentReadSessionResultDto,
-    AgentRenameSessionDto, AgentSaveProfileDto, AgentSessionProfileResultDto,
-    AgentSessionResultDto, AgentSessionRunHandleDto, AgentStartSessionRunDto,
+    AgentDeleteSessionDto, AgentForkSessionDto, AgentListSessionsResultDto,
+    AgentPrepareSessionRunDto, AgentPrepareSessionRunResultDto, AgentReadSessionDto,
+    AgentReadSessionResultDto, AgentRenameSessionDto, AgentSaveProfileDto,
+    AgentSessionProfileResultDto, AgentSessionResultDto, AgentSessionRunHandleDto,
+    AgentStartSessionRunDto,
 };
 
 #[tauri::command]
@@ -49,6 +50,20 @@ pub async fn create_agent_session(
         .create_session()
         .await
         .map_err(map_command_error("Failed to create Agent Session"))
+}
+
+#[tauri::command]
+pub async fn fork_agent_session(
+    dto: AgentForkSessionDto,
+    app_state: State<'_, Arc<AppState>>,
+) -> Result<AgentSessionResultDto, CommandError> {
+    log_command("fork_agent_session");
+    app_state
+        .services
+        .agent_runtime_service
+        .fork_session(dto)
+        .await
+        .map_err(map_command_error("Failed to fork Agent Session"))
 }
 
 #[tauri::command]

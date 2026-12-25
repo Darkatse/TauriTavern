@@ -1,3 +1,4 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::SeekFrom;
 use std::path::Path;
 
@@ -7,19 +8,26 @@ use tokio::fs::{self, File, OpenOptions};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
 use tt_domain::errors::DomainError;
-use tt_domain::models::agent::AgentModelRole;
 use tt_domain::models::agent::profile::{AgentProfileDefinition, deserialize_profile_definition};
 use tt_domain::models::agent::session::{
     AgentSession, AgentSessionMessage, NewAgentSessionMessage,
 };
+use tt_domain::models::agent::{
+    AgentModelContentPart, AgentModelMessage, AgentModelRole, WorkspacePath,
+};
 use tt_ports::repositories::agent_run_repository::AgentRunRepository;
 use tt_ports::repositories::agent_session_repository::{
-    AgentSessionMessageReadQuery, AgentSessionRepository,
+    AgentSessionForkSource, AgentSessionMessageReadQuery, AgentSessionRepository,
 };
 
 use super::FileAgentRepository;
+use super::fs_tree::copy_directory_contents;
+use super::paths::validate_segment;
 use super::run_prune_store::remove_index_file_if_exists;
-use super::workspace_fs::SESSION_WORKSPACE_DIRECTORIES;
+use super::workspace_fs::{
+    FileWorkspaceFs, SESSION_RESULT_DIRECTORIES, SESSION_WORK_DIRECTORIES,
+    session_workspace_directories,
+};
 
 #[async_trait]
 impl AgentSessionRepository for FileAgentRepository {
@@ -47,24 +55,35 @@ impl AgentSessionRepository for FileAgentRepository {
             .await
     }
 
-    async fn create_session(&self, session: &AgentSession) -> Result<(), DomainError> {
+    async fn create_session(
+        &self,
+        session: &AgentSession,
+        source: Option<&AgentSessionForkSource>,
+    ) -> Result<(), DomainError> {
         let directory = self.session_dir(&session.id)?;
-        fs::create_dir_all(self.root.join("sessions"))
+        // One incomplete Session fails every listing, so a new one is moved into place whole.
+        let staging = self.root.join("session-staging");
+        let lock = self.workspace_lock("session-staging").await;
+        let _guard = lock.write().await;
+        let create_error = |error| DomainError::file_io("create session", &session.id, error);
+        remove_directory_if_exists(&staging)
             .await
-            .map_err(|error| DomainError::file_io("create sessions", &session.id, error))?;
-        fs::create_dir(&directory)
-            .await
-            .map_err(|error| DomainError::file_io("create session", &session.id, error))?;
-        for root in SESSION_WORKSPACE_DIRECTORIES {
-            fs::create_dir_all(directory.join("workspace").join(root))
+            .map_err(create_error)?;
+        for root in session_workspace_directories() {
+            fs::create_dir_all(staging.join("workspace").join(root))
                 .await
-                .map_err(|error| {
-                    DomainError::file_io("create session workspace", &session.id, error)
-                })?;
+                .map_err(create_error)?;
+        }
+        if let Some(source) = source {
+            self.copy_session(source, &staging).await?;
         }
         self.records
-            .persist(&directory.join("session.json"), session)
+            .persist(&staging.join("session.json"), session)
+            .await?;
+        fs::create_dir_all(self.root.join("sessions"))
             .await
+            .map_err(create_error)?;
+        fs::rename(&staging, &directory).await.map_err(create_error)
     }
 
     async fn load_session(&self, session_id: &str) -> Result<AgentSession, DomainError> {
@@ -166,30 +185,17 @@ impl AgentSessionRepository for FileAgentRepository {
         // Keep the run directory names available until all external indexes are removed,
         // so a failed deletion can be retried without scanning other Sessions.
         for run_id in &run_ids {
-            remove_index_file_if_exists(&self.index_session_run_path(run_id)?, "Session run index")
-                .await?;
-            remove_index_file_if_exists(
-                &self.index_run_summary_path(run_id)?,
-                "Session run summary",
-            )
-            .await?;
+            self.remove_session_run_indexes(run_id).await?;
         }
-        {
-            let mut sequences = self.event_sequences.lock().await;
-            for run_id in &run_ids {
-                sequences.remove(run_id);
-            }
-        }
-        match fs::remove_dir_all(&directory).await {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(DomainError::file_io("delete session", session_id, error)),
-        }
+        remove_directory_if_exists(&directory)
+            .await
+            .map_err(|error| DomainError::file_io("delete session", session_id, error))
     }
 
     async fn append_session_message(
         &self,
         session_id: &str,
+        before_seq: Option<u64>,
         entry: NewAgentSessionMessage,
     ) -> Result<AgentSessionMessage, DomainError> {
         let NewAgentSessionMessage {
@@ -209,6 +215,10 @@ impl AgentSessionRepository for FileAgentRepository {
             .await;
         let _guard = lock.write().await;
         let mut session = self.load_session(session_id).await?;
+        let dropped = match before_seq {
+            Some(before_seq) => self.cut_history_locked(session_id, before_seq).await?,
+            None => BTreeMap::new(),
+        };
         let seq = self
             .last_session_seq_locked(session_id)
             .await?
@@ -221,11 +231,9 @@ impl AgentSessionRepository for FileAgentRepository {
             message,
             origin,
             compaction,
+            forked: false,
         };
-        let mut line = serde_json::to_vec(&entry).map_err(|error| {
-            DomainError::InvalidData(format!("Invalid session message: {error}"))
-        })?;
-        line.push(b'\n');
+        let line = history_line(&entry)?;
         let path = self.session_dir(session_id)?.join("history.jsonl");
         let result = async {
             let mut file = OpenOptions::new()
@@ -253,6 +261,7 @@ impl AgentSessionRepository for FileAgentRepository {
                 )
                 .await?;
         }
+        self.delete_dropped_runs(session_id, &dropped).await?;
         Ok(entry)
     }
 
@@ -280,6 +289,120 @@ impl AgentSessionRepository for FileAgentRepository {
 }
 
 impl FileAgentRepository {
+    async fn copy_session(
+        &self,
+        source: &AgentSessionForkSource,
+        target: &Path,
+    ) -> Result<(), DomainError> {
+        let mut messages = self
+            .read_session_messages(
+                &source.session_id,
+                AgentSessionMessageReadQuery {
+                    before_seq: source.before_seq,
+                    limit: usize::MAX,
+                },
+            )
+            .await?;
+        let mut history = Vec::new();
+        for entry in &mut messages {
+            entry.forked = true;
+            history.extend(history_line(entry)?);
+        }
+        fs::write(target.join("history.jsonl"), history)
+            .await
+            .map_err(|error| DomainError::file_io("copy session", &source.session_id, error))?;
+
+        // Read after the messages: a running Session stores a result before the message that uses it.
+        let files = self.open_session_files(&source.session_id).await?;
+        let _guard = files.lock.read().await;
+        let workspace = target.join("workspace");
+        for root in SESSION_WORK_DIRECTORIES {
+            copy_directory_contents(&files.root.join(root), &workspace.join(root)).await?;
+        }
+        let results: BTreeSet<&str> = messages
+            .iter()
+            .flat_map(|entry| stored_results(&entry.message))
+            .collect();
+        for path in results {
+            copy_result(&files, path, &workspace).await?;
+        }
+        Ok(())
+    }
+
+    /// Returns the Runs left without a message, and whether each was forked.
+    async fn cut_history_locked(
+        &self,
+        session_id: &str,
+        before_seq: u64,
+    ) -> Result<BTreeMap<String, bool>, DomainError> {
+        let path = self.session_dir(session_id)?.join("history.jsonl");
+        let cut_error = |error| DomainError::file_io("cut session history", session_id, error);
+        let mut dropped = BTreeMap::new();
+        let Some(mut history) = HistoryFromEnd::open(&path).await? else {
+            return Ok(dropped);
+        };
+        let length = loop {
+            let length = history.unread_bytes();
+            let Some(record) = history.previous().await.map_err(cut_error)? else {
+                break length;
+            };
+            let entry = parse_record(&path, &record)?;
+            if entry.seq < before_seq {
+                dropped.remove(&entry.run_id);
+                break length;
+            }
+            dropped.insert(entry.run_id, entry.forked);
+        };
+        drop(history);
+        let file = OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .await
+            .map_err(cut_error)?;
+        file.set_len(length).await.map_err(cut_error)?;
+        Ok(dropped)
+    }
+
+    async fn delete_dropped_runs(
+        &self,
+        session_id: &str,
+        dropped: &BTreeMap<String, bool>,
+    ) -> Result<(), DomainError> {
+        if dropped.is_empty() {
+            return Ok(());
+        }
+        let delete_error =
+            |error| DomainError::file_io("delete replaced session runs", session_id, error);
+        let runs = self.session_dir(session_id)?.join("runs");
+        let files = self.open_session_files(session_id).await?;
+        let _guard = files.lock.write().await;
+        for (run_id, forked) in dropped {
+            validate_segment(run_id, "run_id")?;
+            for root in SESSION_RESULT_DIRECTORIES {
+                remove_directory_if_exists(&files.root.join(root).join(run_id))
+                    .await
+                    .map_err(delete_error)?;
+            }
+            // A forked Run and its index belong to another Session.
+            if !forked {
+                self.remove_session_run_indexes(run_id).await?;
+                remove_directory_if_exists(&runs.join(run_id))
+                    .await
+                    .map_err(delete_error)?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn remove_session_run_indexes(&self, run_id: &str) -> Result<(), DomainError> {
+        remove_index_file_if_exists(&self.index_session_run_path(run_id)?, "Session run index")
+            .await?;
+        remove_index_file_if_exists(&self.index_run_summary_path(run_id)?, "Session run summary")
+            .await?;
+        self.event_sequences.lock().await.remove(run_id);
+        Ok(())
+    }
+
     async fn last_session_seq_locked(&self, session_id: &str) -> Result<u64, DomainError> {
         let page = self
             .read_session_message_page(
@@ -305,15 +428,9 @@ impl FileAgentRepository {
         }
         let path = self.session_dir(session_id)?.join("history.jsonl");
         let read_error = |error| DomainError::file_io("read session history", session_id, error);
-        let Some(mut history) = HistoryFromEnd::open(&path).await.map_err(read_error)? else {
+        let Some(mut history) = HistoryFromEnd::open(&path).await? else {
             return Ok(Vec::new());
         };
-        if history.pending.last().is_some_and(|byte| *byte != b'\n') {
-            return Err(DomainError::InvalidData(format!(
-                "Incomplete session history record: {}",
-                path.display()
-            )));
-        }
         let out_of_sequence = |expected: u64, found: &dyn std::fmt::Display| {
             DomainError::InvalidData(format!(
                 "Invalid session history sequence in {}: expected {expected}, found {found}",
@@ -341,12 +458,7 @@ impl FileAgentRepository {
                 next_seq = Some(seq - 1);
                 continue;
             }
-            let entry: AgentSessionMessage = serde_json::from_slice(&record).map_err(|error| {
-                DomainError::InvalidData(format!(
-                    "Invalid session history in {}: {error}",
-                    path.display()
-                ))
-            })?;
+            let entry = parse_record(&path, &record)?;
             if entry.seq == 0 || next_seq.is_some_and(|seq| seq != entry.seq) {
                 return Err(out_of_sequence(next_seq.unwrap_or(1), &entry.seq));
             }
@@ -357,6 +469,70 @@ impl FileAgentRepository {
         }
         page.reverse();
         Ok(page)
+    }
+}
+
+fn stored_results(message: &AgentModelMessage) -> impl Iterator<Item = &str> {
+    message
+        .parts
+        .iter()
+        .filter_map(|part| match part {
+            AgentModelContentPart::ToolResult { result } => Some(result),
+            _ => None,
+        })
+        .flat_map(|result| {
+            let images = result.images.iter().map(|image| image.path.as_str());
+            images.chain(result.resource_refs.iter().map(String::as_str))
+        })
+        .filter(|path| {
+            path.split_once('/')
+                .is_some_and(|(root, _)| SESSION_RESULT_DIRECTORIES.contains(&root))
+        })
+}
+
+/// A message can also name a directory, or a file that is gone.
+async fn copy_result(
+    files: &FileWorkspaceFs,
+    path: &str,
+    workspace: &Path,
+) -> Result<(), DomainError> {
+    let copy_error = |error| DomainError::file_io("copy session result", path, error);
+    let stored = files.resolve(&WorkspacePath::parse(path)?).await?;
+    let is_file = match fs::symlink_metadata(&stored).await {
+        Ok(metadata) => metadata.is_file(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => return Err(copy_error(error)),
+    };
+    if is_file {
+        let copy = workspace.join(path);
+        fs::create_dir_all(copy.parent().expect("a result has a directory"))
+            .await
+            .map_err(copy_error)?;
+        fs::copy(&stored, &copy).await.map_err(copy_error)?;
+    }
+    Ok(())
+}
+
+fn history_line(entry: &AgentSessionMessage) -> Result<Vec<u8>, DomainError> {
+    let mut line = serde_json::to_vec(entry)
+        .map_err(|error| DomainError::InvalidData(format!("Invalid session message: {error}")))?;
+    line.push(b'\n');
+    Ok(line)
+}
+
+fn parse_record(path: &Path, record: &[u8]) -> Result<AgentSessionMessage, DomainError> {
+    serde_json::from_slice(record).map_err(|error| {
+        DomainError::InvalidData(format!(
+            "Invalid session history in {}: {error}",
+            path.display()
+        ))
+    })
+}
+
+async fn remove_directory_if_exists(path: &Path) -> std::io::Result<()> {
+    match fs::remove_dir_all(path).await {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
     }
 }
 
@@ -372,22 +548,34 @@ struct HistoryFromEnd {
 impl HistoryFromEnd {
     const BLOCK: u64 = 64 * 1024;
 
-    async fn open(path: &Path) -> std::io::Result<Option<Self>> {
+    async fn open(path: &Path) -> Result<Option<Self>, DomainError> {
+        let read_error =
+            |error| DomainError::file_io("read session history", path.display().to_string(), error);
         let file = match File::open(path).await {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error),
+            Err(error) => return Err(read_error(error)),
         };
-        let offset = file.metadata().await?.len();
+        let offset = file.metadata().await.map_err(read_error)?.len();
         let mut history = Self {
             file,
             offset,
             pending: Vec::new(),
         };
         if offset > 0 {
-            history.read_block().await?;
+            history.read_block().await.map_err(read_error)?;
+        }
+        if history.pending.last().is_some_and(|byte| *byte != b'\n') {
+            return Err(DomainError::InvalidData(format!(
+                "Incomplete session history record: {}",
+                path.display()
+            )));
         }
         Ok(Some(history))
+    }
+
+    fn unread_bytes(&self) -> u64 {
+        self.offset + self.pending.len() as u64
     }
 
     /// Prepends the block before `pending`; returns its length. A block is at least as long as `pending`, so the

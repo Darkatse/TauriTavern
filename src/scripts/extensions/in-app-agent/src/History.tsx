@@ -1,33 +1,46 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { AssistantSnapshot } from './controller';
 import type { AssistantActions, AssistantController } from './host';
-import { ErrorNotice, Icon, NewConversationIcon } from './components';
+import { ErrorNotice, Icon, NewConversationIcon, Title } from './components';
 import { tr, type MessageKey } from './i18n';
 
 export function sessionTitle(session: TauriTavernAgentSession): string {
     return session.title ?? tr('untitledConversation');
 }
 
-type SessionGroup = { label: MessageKey | null; sessions: TauriTavernAgentSession[] };
-function groupSessions(sessions: TauriTavernAgentSession[], now: number): SessionGroup[] {
+// Sessions come most recently used first, so the first of a family places it.
+type Family = TauriTavernAgentSession[];
+function groupFamilies(sessions: TauriTavernAgentSession[]): Family[] {
+    const families = new Map<string, Family>();
+    for (const session of sessions) {
+        const id = session.forkedFrom ?? session.id;
+        families.set(id, [...families.get(id) ?? [], session]);
+    }
+    return [...families.values()];
+}
+const lastUsed = (session: TauriTavernAgentSession) => Date.parse(session.lastUsedAt ?? session.createdAt);
+const byCreation = (a: TauriTavernAgentSession, b: TauriTavernAgentSession) => Date.parse(a.createdAt) - Date.parse(b.createdAt);
+
+type SessionGroup = { label: MessageKey | null; families: Family[] };
+function groupByDate(families: Family[], now: number): SessionGroup[] {
     const midnight = new Date(now);
     midnight.setHours(0, 0, 0, 0);
     const todayStart = midnight.getTime();
     const yesterdayStart = todayStart - 86_400_000;
     const weekStart = todayStart - 6 * 86_400_000;
-    const buckets: [MessageKey, number, TauriTavernAgentSession[]][] = [
+    const buckets: [MessageKey, number, Family[]][] = [
         ['groupToday', todayStart, []], ['groupYesterday', yesterdayStart, []], ['groupWeek', weekStart, []], ['groupOlder', -Infinity, []]];
-    for (const session of sessions) {
-        const time = new Date(session.lastUsedAt ?? session.createdAt).getTime();
+    for (const family of families) {
+        const time = lastUsed(family[0]!);
         const bucket = buckets.find(([, start]) => time >= start);
-        bucket?.[2].push(session);
+        bucket?.[2].push(family);
     }
-    return buckets.filter(([, , list]) => list.length > 0).map(([label, , list]) => ({ label, sessions: list }));
+    return buckets.filter(([, , list]) => list.length > 0).map(([label, , list]) => ({ label, families: list }));
 }
 
-export function History({ snapshot, controller, actions, onOpen, onNew }: {
+export function History({ snapshot, controller, actions, onOpen, onFork, onNew }: {
     snapshot: AssistantSnapshot; controller: AssistantController; actions: AssistantActions;
-    onOpen: (id: string) => void; onNew: () => void;
+    onOpen: (id: string) => void; onFork: (id: string) => void; onNew: () => void;
 }) {
     const [query, setQuery] = useState('');
     const [menu, setMenu] = useState<string | null>(null);
@@ -43,6 +56,7 @@ export function History({ snapshot, controller, actions, onOpen, onNew }: {
     }, []);
     const search = query.trim().toLocaleLowerCase();
     const sessions = snapshot.sessions.filter(session => sessionTitle(session).toLocaleLowerCase().includes(search));
+    const families = groupFamilies(sessions);
     const locale = document.documentElement.lang || undefined;
     const date = useMemo(() => new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }), [locale]);
     const relative = useMemo(() => new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }), [locale]);
@@ -89,15 +103,15 @@ export function History({ snapshot, controller, actions, onOpen, onNew }: {
             <p>{tr(search ? 'noMatchingConversations' : 'noConversations')}</p>
             {!search && <span>{tr('historyEmptyNote')}</span>}
         </div> : <div className="ttia-session-groups">
-            {(search ? [{ label: null, sessions }] : groupSessions(sessions, now)).map(group => <section key={group.label ?? 'results'} className="ttia-session-group">
+            {(search ? [{ label: null, families }] : groupByDate(families, now)).map(group => <section key={group.label ?? 'results'} className="ttia-session-group">
                 {group.label && <h3>{tr(group.label)}</h3>}
                 <ul className="ttia-session-list">
-                    {group.sessions.map(session => {
+                    {group.families.flatMap(family => [...family].sort(byCreation).map((session, index) => {
                         const running = snapshot.activeRun?.sessionId === session.id || snapshot.startingSessionId === session.id;
                         const current = snapshot.sessionId === session.id;
                         const timestamp = session.lastUsedAt ?? session.createdAt;
                         const at = new Date(timestamp);
-                        return <li key={session.id} className="ttia-session-row" data-current={current}>
+                        return <li key={session.id} className="ttia-session-row" data-current={current} data-fork={index > 0}>
                             {editing?.id === session.id ? <form className="ttia-session-rename" onSubmit={event => { event.preventDefault(); void rename(); }}>
                                 <input ref={input} aria-label={tr('conversationTitle')} value={editing.title} disabled={working !== null}
                                     onChange={event => setEditing({ id: session.id, title: event.target.value })} onKeyDown={event => {
@@ -107,7 +121,7 @@ export function History({ snapshot, controller, actions, onOpen, onNew }: {
                                 <button type="button" className="ttia-icon-button" aria-label={tr('cancel')} disabled={working !== null} onClick={() => setEditing(null)}><Icon name="xmark" /></button>
                             </form> : <>
                                 <button type="button" className="ttia-session-open" aria-current={current ? 'page' : undefined} onClick={() => onOpen(session.id)}>
-                                    <strong className="ttia-session-title" title={sessionTitle(session)}>{sessionTitle(session)}</strong>
+                                    <Title className="ttia-session-title" text={sessionTitle(session)} />
                                     {current && <span className="ttia-session-tag">{tr('currentConversation')}</span>}
                                     {running && <span className="ttia-session-tag is-running"><span className="ttia-pulse" />{tr('runningConversation')}</span>}
                                     <time className="ttia-session-time" dateTime={timestamp} title={date.format(at)}>{displayTime(at)}</time>
@@ -118,13 +132,14 @@ export function History({ snapshot, controller, actions, onOpen, onNew }: {
                                         onKeyDown={closeMenu} onClick={() => setMenu(menu === session.id ? null : session.id)}><Icon name="ellipsis" /></button>
                                     {menu === session.id && <div className="ttia-session-menu-items">
                                         <button type="button" onKeyDown={closeMenu} onClick={() => { setMenu(null); setEditing({ id: session.id, title: sessionTitle(session) }); }}><Icon name="pen" />{tr('renameConversation')}</button>
+                                        <button type="button" onKeyDown={closeMenu} onClick={() => { setMenu(null); onFork(session.id); }}><Icon name="code-branch" />{tr('forkConversation')}</button>
                                         <button type="button" className="ttia-danger" disabled={running} title={running ? tr('stopBeforeDelete') : undefined}
                                             onKeyDown={closeMenu} onClick={() => { void remove(session); }}><Icon name="trash-can" />{tr('deleteConversation')}</button>
                                     </div>}
                                 </div>
                             </>}
                         </li>;
-                    })}
+                    }))}
                 </ul>
             </section>)}
         </div>}

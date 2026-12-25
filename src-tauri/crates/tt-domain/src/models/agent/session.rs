@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -12,6 +14,9 @@ pub struct AgentSession {
     pub title: Option<String>,
     #[serde(default)]
     pub last_used_at: Option<DateTime<Utc>>,
+    /// The Session its fork family began with, also for a fork of a fork.
+    #[serde(default)]
+    pub forked_from: Option<String>,
 }
 
 impl AgentSession {
@@ -39,6 +44,31 @@ impl AgentSession {
     }
 }
 
+pub fn fork_title(source: &str, taken: &HashSet<&str>) -> String {
+    let base = without_fork_suffix(source);
+    std::iter::once(format!("{base} (fork)"))
+        .chain((2..).map(|number| format!("{base} (fork {number})")))
+        .find(|title| !taken.contains(title.as_str()))
+        .expect("fork numbers are unbounded")
+}
+
+fn without_fork_suffix(title: &str) -> &str {
+    let Some((base, number)) = title
+        .strip_suffix(')')
+        .and_then(|title| title.rsplit_once(" (fork"))
+    else {
+        return title;
+    };
+    let numbered = number
+        .strip_prefix(' ')
+        .is_some_and(|number| number.parse::<u32>().is_ok());
+    if number.is_empty() || numbered {
+        base
+    } else {
+        title
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentSessionMessage {
@@ -51,6 +81,9 @@ pub struct AgentSessionMessage {
     pub origin: Option<AgentSessionMessageOrigin>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compaction: Option<AgentSessionCompaction>,
+    /// Copied from another Session, which keeps the Run.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub forked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

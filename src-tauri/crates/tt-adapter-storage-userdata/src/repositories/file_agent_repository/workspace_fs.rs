@@ -16,8 +16,15 @@ use tt_ports::workspace_fs::{
 
 use super::fs_tree::hash_file;
 
-pub(super) const SESSION_WORKSPACE_DIRECTORIES: [&str; 4] =
-    ["work", "tmp", "tool-results", "long-results"];
+pub(super) const SESSION_WORK_DIRECTORIES: [&str; 2] = ["work", "tmp"];
+/// Hold one directory per Run.
+pub(super) const SESSION_RESULT_DIRECTORIES: [&str; 2] = ["tool-results", "long-results"];
+
+pub(super) fn session_workspace_directories() -> impl Iterator<Item = &'static str> {
+    SESSION_WORK_DIRECTORIES
+        .into_iter()
+        .chain(SESSION_RESULT_DIRECTORIES)
+}
 
 pub(super) struct FileWorkspaceFs {
     pub(super) root: PathBuf,
@@ -33,7 +40,7 @@ impl FileWorkspaceFs {
             .next()
             .expect("workspace path is nonempty");
         match &self.session_workspace {
-            Some(root) if SESSION_WORKSPACE_DIRECTORIES.contains(&first) => root,
+            Some(root) if session_workspace_directories().any(|name| name == first) => root,
             _ => &self.root,
         }
     }
@@ -430,20 +437,34 @@ impl super::FileAgentRepository {
         let root = fs::canonicalize(self.run_dir(&run)?)
             .await
             .map_err(|error| DomainError::file_io("open workspace", run_id, error))?;
-        let (session_workspace, lock_key) = match run.target.session_id() {
-            Some(session_id) => {
-                let directory = self.session_dir(session_id)?.join("workspace");
-                let directory = fs::canonicalize(directory).await.map_err(|error| {
-                    DomainError::file_io("open session workspace", session_id, error)
-                })?;
-                (Some(directory), format!("session-workspace:{session_id}"))
-            }
-            None => (None, run_id.to_owned()),
+        let Some(session_id) = run.target.session_id() else {
+            return Ok(FileWorkspaceFs {
+                root,
+                session_workspace: None,
+                lock: self.workspace_lock(run_id).await,
+            });
         };
+        let session = self.open_session_files(session_id).await?;
         Ok(FileWorkspaceFs {
             root,
-            session_workspace,
-            lock: self.workspace_lock(&lock_key).await,
+            session_workspace: Some(session.root),
+            lock: session.lock,
+        })
+    }
+
+    pub(super) async fn open_session_files(
+        &self,
+        session_id: &str,
+    ) -> Result<FileWorkspaceFs, DomainError> {
+        let root = fs::canonicalize(self.session_dir(session_id)?.join("workspace"))
+            .await
+            .map_err(|error| DomainError::file_io("open session workspace", session_id, error))?;
+        Ok(FileWorkspaceFs {
+            root,
+            session_workspace: None,
+            lock: self
+                .workspace_lock(&format!("session-workspace:{session_id}"))
+                .await,
         })
     }
 }

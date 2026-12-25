@@ -22,12 +22,13 @@ function harness(selectionId?: string | null) {
         event: null as ((event: TauriTavernAgentRunEvent) => void) | null,
         live: null as ((update: TauriTavernAgentRunLiveUpdate) => void) | null,
     };
-    const session = { id: 'session', createdAt: '', title: null, lastUsedAt: null };
+    const session = { id: 'session', createdAt: '', title: null, lastUsedAt: null, forkedFrom: null };
     if (selectionId === 'session') state.sessions.push(session);
     const agent: Dependencies['agent'] = {
         sessions: {
             profile: { load: () => Promise.resolve({ profile }), save: () => Promise.resolve() },
             create: () => { state.creates++; state.sessions.push(session); return Promise.resolve({ session }); },
+            fork: () => Promise.reject(new Error('No fork expected')),
             list: () => Promise.resolve({ sessions: state.sessions, activeRuns: state.active ? [state.active] : [] }),
             rename: ({ sessionId, title }) => Promise.resolve({ session: { ...session, id: sessionId, title } }),
             delete: ({ sessionId }) => { state.sessions = state.sessions.filter(item => item.id !== sessionId); return Promise.resolve(); },
@@ -190,6 +191,43 @@ test('a reply saved between the history and event reads is caught up before init
     controller.dispose();
 });
 
+test('a fork opens on its copied messages without asking for the run that stays with its source', async () => {
+    const { controller, state, agent } = harness('session');
+    state.messages = [message(1, 'user'), message(2)];
+    await controller.initialize();
+    const fork: TauriTavernAgentSession = { id: 'fork', createdAt: '', title: 'Question (fork)', lastUsedAt: null, forkedFrom: 'session' };
+    const requests: unknown[] = [];
+    agent.sessions.fork = input => { requests.push(input); return Promise.resolve({ session: fork }); };
+    agent.sessions.read = () => Promise.resolve({
+        session: fork, messages: state.messages.map(entry => ({ ...entry, forked: true })), lastSeq: 2, nextBeforeSeq: null, activeRun: null,
+    });
+    agent.readEvents = () => Promise.reject(new Error('the source was deleted'));
+    await controller.forkSession('session', 3);
+    expect(requests).toEqual([{ sessionId: 'session', beforeSeq: 3 }]);
+    expect(controller.getSnapshot()).toMatchObject({ sessionId: 'fork', run: null, error: null });
+    expect(controller.getSnapshot().messages).toHaveLength(2);
+    controller.dispose();
+});
+
+test('an edited message replaces every record held from it on, even when its receipt is lost', async () => {
+    const { controller, state, agent } = harness('session');
+    state.messages = [message(1, 'user'), message(2), message(3, 'user'), message(4), message(5)];
+    await controller.initialize();
+    controller.setDraft('unrelated draft');
+    agent.sessions.send = ({ text, beforeSeq }) => {
+        const edited = message(3, 'user');
+        state.messages = [...state.messages.slice(0, 2), { ...edited, runId: 'edit', message: { ...edited.message, parts: [{ type: 'text', text }] } }];
+        expect(beforeSeq).toBe(3);
+        return Promise.reject(new Error('send receipt lost'));
+    };
+    await expect(controller.editMessage(3, 'better question')).rejects.toThrow('send receipt lost');
+    const { messages, draft } = controller.getSnapshot();
+    expect(messages.map(entry => [entry.seq, entry.runId])).toEqual([[1, 'run'], [2, 'run'], [3, 'edit']]);
+    expect(messages[2]?.message.parts).toEqual([{ type: 'text', text: 'better question' }]);
+    expect(draft).toBe('unrelated draft');
+    controller.dispose();
+});
+
 function deferred<T>() {
     let resolve!: (value: T) => void;
     const promise = new Promise<T>(done => { resolve = done; });
@@ -197,7 +235,7 @@ function deferred<T>() {
 }
 
 function addOtherConversation(agent: Dependencies['agent'], state: ReturnType<typeof harness>['state']) {
-    const other = { id: 'other', createdAt: '', title: 'Other conversation', lastUsedAt: null };
+    const other = { id: 'other', createdAt: '', title: 'Other conversation', lastUsedAt: null, forkedFrom: null };
     state.sessions.push(other);
     const read = agent.sessions.read;
     agent.sessions.read = input => input.sessionId !== other.id ? read(input) : Promise.resolve({

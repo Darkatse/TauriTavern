@@ -231,11 +231,15 @@ type TauriTavernAgentPromptSnapshot = {
     worldInfoActivation?: Record<string, unknown>;
 };
 
+type TauriTavernAgentWorkspacePath = ({ runId: string } | { sessionId: string }) & { path: string };
+
 type TauriTavernAgentSession = {
     id: string;
     createdAt: string;
     title: string | null;
     lastUsedAt: string | null;
+    /** The Session its fork family began with; null when it is not a fork. */
+    forkedFrom: string | null;
 };
 
 type TauriTavernAgentSessionRunHandle = {
@@ -252,6 +256,8 @@ type TauriTavernAgentSessionMessage = {
     message: TauriTavernAgentModelMessage;
     origin?: { invocationId: string; round: number };
     compaction?: { keptFromSeq: number | null; tokensBefore: number; tokensAfter: number };
+    /** Copied from another Session, which keeps the Run. */
+    forked?: true;
 };
 
 type TauriTavernAgentSessionsApi = {
@@ -260,6 +266,7 @@ type TauriTavernAgentSessionsApi = {
         save: (profile: TauriTavernAgentProfileDefinition) => Promise<void>;
     };
     create: () => Promise<{ session: TauriTavernAgentSession }>;
+    fork: (input: { sessionId: string; beforeSeq?: number }) => Promise<{ session: TauriTavernAgentSession }>;
     list: () => Promise<{ sessions: TauriTavernAgentSession[]; activeRuns: TauriTavernAgentSessionRunHandle[] }>;
     rename: (input: { sessionId: string; title: string }) => Promise<{ session: TauriTavernAgentSession }>;
     delete: (input: { sessionId: string }) => Promise<void>;
@@ -270,7 +277,7 @@ type TauriTavernAgentSessionsApi = {
         nextBeforeSeq: number | null;
         activeRun: TauriTavernAgentSessionRunHandle | null;
     }>;
-    send: (input: { sessionId: string; text: string; variables?: { local?: Record<string, unknown> } }) => Promise<TauriTavernAgentSessionRunHandle>;
+    send: (input: { sessionId: string; text: string; variables?: { local?: Record<string, unknown> }; beforeSeq?: number }) => Promise<TauriTavernAgentSessionRunHandle>;
     compact: (input: { sessionId: string }) => Promise<TauriTavernAgentSessionRunHandle>;
 };
 
@@ -799,11 +806,8 @@ type TauriTavernAgentApi = {
         events: TauriTavernAgentRunEvent[];
         timelineProjection?: TauriTavernAgentRunTimelineProjection;
     }>;
-    readWorkspaceBytes: (input: { runId: string; path: string }) => Promise<Uint8Array<ArrayBuffer>>;
-    readWorkspaceFile: (input: {
-        runId: string;
-        path: string;
-    }) => Promise<{ path: string; text: string; chars: number; words: number; sha256: string }>;
+    readWorkspaceBytes: (input: TauriTavernAgentWorkspacePath) => Promise<Uint8Array<ArrayBuffer>>;
+    readWorkspaceFile: (input: TauriTavernAgentWorkspacePath) => Promise<{ path: string; text: string; chars: number; words: number; sha256: string }>;
     readModelTurn: (input: {
         runId: string;
         invocationId?: string;

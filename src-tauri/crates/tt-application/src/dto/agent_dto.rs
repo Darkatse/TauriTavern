@@ -26,10 +26,27 @@ pub struct AgentPrepareSessionRunDto {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum AgentSessionRunInput {
-    Message { text: String },
+    Message {
+        text: String,
+        #[serde(default)]
+        before_seq: Option<u64>,
+    },
     Compaction,
+}
+
+impl AgentSessionRunInput {
+    pub fn before_seq(&self) -> Option<u64> {
+        match self {
+            Self::Message { before_seq, .. } => *before_seq,
+            Self::Compaction => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -97,6 +114,14 @@ pub struct AgentSessionResultDto {
 pub struct AgentListSessionsResultDto {
     pub sessions: Vec<tt_domain::models::agent::session::AgentSession>,
     pub active_runs: Vec<AgentSessionRunHandleDto>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentForkSessionDto {
+    pub session_id: String,
+    #[serde(default)]
+    pub before_seq: Option<u64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -887,8 +912,16 @@ pub struct AgentRunTimelineDelegationEdgeDto {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentReadWorkspaceFileDto {
-    pub run_id: String,
+    #[serde(flatten)]
+    pub owner: AgentWorkspaceOwner,
     pub path: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentWorkspaceOwner {
+    RunId(String),
+    SessionId(String),
 }
 
 #[derive(Debug, Clone, Deserialize)]

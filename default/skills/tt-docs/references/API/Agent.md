@@ -41,12 +41,13 @@ Session 独立于角色聊天和写作 Agent Mode。使用前通过 `sessions.pr
 | --- | --- |
 | `sessions.profile.load()` | `{ profile }`；尚未配置时为 `{ profile: null }` |
 | `sessions.profile.save(profile)` | 保存共享的 `AgentProfileDefinition` |
-| `sessions.create()` | `{ session }`；元数据为 `{ id, createdAt, title, lastUsedAt }` |
+| `sessions.create()` | `{ session }`；元数据为 `{ id, createdAt, title, lastUsedAt, forkedFrom }` |
+| `sessions.fork({ sessionId, beforeSeq? })` | `{ session }`；新会话从 `beforeSeq` 之前的消息开始，省略时复制全部 |
 | `sessions.list()` | `{ sessions, activeRuns }`；仅会话元数据目录与活动 Run handles |
 | `sessions.rename({ sessionId, title })` | `{ session }`；标题 trim 后为 1–120 字符 |
 | `sessions.delete({ sessionId })` | 删除会话数据；活动会话拒绝删除，目标已不存在时成功 |
 | `sessions.read({ sessionId, beforeSeq?, limit? })` | `{ session, messages, lastSeq, nextBeforeSeq, activeRun }` |
-| `sessions.send({ sessionId, text, variables? })` | `{ sessionId, runId, status, createdAt }`；执行在原生端继续 |
+| `sessions.send({ sessionId, text, variables?, beforeSeq? })` | `{ sessionId, runId, status, createdAt }`；执行在原生端继续 |
 | `sessions.compact({ sessionId })` | 同上；这次 Run 只压缩上下文，不回复 |
 
 ```js
@@ -59,11 +60,15 @@ const run = await agent.sessions.send({ sessionId: session.id, text: '查看 wor
 
 保存 `session.id` 供后续读取和发送。`send` 返回后执行仍在继续，通过 `subscribe(run.runId, ...)` 观察终态，再发送下一条。忙碌或准备输入过期时 reject，不自动重试。
 
+`beforeSeq` 在各方法中都指该序号之前的消息。`send` 带上它时，新消息取代从该序号开始的全部内容，被取代的消息连同所属 Run 与工具结果一并删除，不能恢复；受理之前历史不变。
+
+分支与原会话互相独立，删除任一方不影响另一方；复制的范围见 [Workspace](../Agent/Workspace.md#session-的持续工作区)。标题在原标题后加 `(fork)`、`(fork 2)`，取未被占用的最小编号。`forkedFrom` 是整组分支最初的会话 ID，分支的分支也指向它，该会话可能已删除；不是分支时为 null。
+
 `title`、`lastUsedAt` 未设置或旧数据缺字段时为 null。用户消息落盘时更新 `lastUsedAt`，未命名时生成短标题。目录按 `lastUsedAt ?? createdAt` 降序排列；改名不改变排序。
 
-历史由后端保存；收到 `session_message_appended` 后可调用 `sessions.read()` 更新界面，实时进度沿用 `subscribeLiveProjection()`。历史页按 seq 升序返回，每项为 `{ seq, runId, createdAt, message, origin?, compaction? }`；`nextBeforeSeq` 用于向前翻页，`activeRun` 为活动 handle 或 null。
+历史由后端保存；收到 `session_message_appended` 后可调用 `sessions.read()` 更新界面，实时进度沿用 `subscribeLiveProjection()`。历史页按 seq 升序返回，每项为 `{ seq, runId, createdAt, message, origin?, compaction?, forked? }`；`nextBeforeSeq` 用于向前翻页，`activeRun` 为活动 handle 或 null。
 
-`origin: { invocationId, round }` 关联 assistant/tool 消息及压缩记录所属的回合，不进入模型消息；用户自己的消息没有 origin，旧历史也可缺少它。Session seq 标识持久消息。压缩记录为 user 角色，两个 Text part 分别保存说明和摘要，并带 `compaction: { keptFromSeq: number | null, tokensBefore: number, tokensAfter: number }`；它不是用户发言，不更新标题或 `lastUsedAt`，也不替代同 origin 的模型回复。`keptFromSeq` 指向保留的完整组起点，null 表示没有保留组。
+`origin: { invocationId, round }` 关联 assistant/tool 消息及压缩记录所属的回合，不进入模型消息；用户自己的消息没有 origin，旧历史也可缺少它。Session seq 与 runId 一起标识持久消息：消息被取代后，同一 seq 属于新的 Run。`forked: true` 的消息复制自其他会话，其 Run 不属于当前会话，可能已不存在。压缩记录为 user 角色，两个 Text part 分别保存说明和摘要，并带 `compaction: { keptFromSeq: number | null, tokensBefore: number, tokensAfter: number }`；它不是用户发言，不更新标题或 `lastUsedAt`，也不替代同 origin 的模型回复。`keptFromSeq` 指向保留的完整组起点，null 表示没有保留组。
 
 Session 的 snapshot 另带 `contextLimits: { context, response, tokenizerModel }`，由组装时的有效模型设置提供。压缩的规则见[运行循环](../Agent/Runtime.md#session-上下文压缩)，状态与事件见[运行日志](../Agent/RunEventJournal.md#一条事件)。常见失败码：
 
@@ -132,12 +137,12 @@ const { events, timelineProjection } = await agent.readEvents({
 | --- | --- |
 | `listRuns({ chatRef?, stableChatId?, statuses?, before?, limit? })` | `{ runs, nextCursor? }`，按创建时间倒序；`before` 为 `{ createdAt, runId }`，最多 200 条 |
 | `readEvents({ runId, afterSeq?, beforeSeq?, limit?, invocationId?, includeTimelineProjection? })` | `{ events, timelineProjection? }`，事件按序号升序，单页最多 500 条 |
-| `readWorkspaceFile({ runId, path })` | `{ path, text, chars, words, sha256 }` |
-| `readWorkspaceBytes({ runId, path })` | `Uint8Array`；上限 1,000,000 字节，用于读取工具结果图片 |
+| `readWorkspaceFile({ runId, path })` 或 `({ sessionId, path })` | `{ path, text, chars, words, sha256 }` |
+| `readWorkspaceBytes({ runId, path })` 或 `({ sessionId, path })` | `Uint8Array`；上限 1,000,000 字节，用于读取工具结果图片 |
 | `readModelTurn({ runId, invocationId?, round, maxChars? })` | assistant 文本、可见 reasoning、工具调用与 provider 摘要 |
 | `readTaskDetail({ runId, taskId, includeResult? })` | 任务说明、当前状态及按需读取的结果 |
 
-`listRuns` 保持 Chat 历史范围；Session 对话使用 `sessions.read`，按 runId 的事件、模型回合及工作区详情读取可用于两种 Run。`beforeSeq` 读取该序号之前最近的一页，`afterSeq` 用于向前追新。`invocationId` 先筛选归属再分页，适合子 Agent 的局部 Timeline。`timelineProjection` 包含整个 Run 的 Invocation 和委派关系，独立于当前事件页。
+`listRuns` 保持 Chat 历史范围；Session 对话使用 `sessions.read`，按 runId 的事件、模型回合及工作区详情读取可用于两种 Run；会话共用的文件（含消息引用的工具结果）按 sessionId 读取，不依赖 Run 是否存在。`beforeSeq` 读取该序号之前最近的一页，`afterSeq` 用于向前追新。`invocationId` 先筛选归属再分页，适合子 Agent 的局部 Timeline。`timelineProjection` 包含整个 Run 的 Invocation 和委派关系，独立于当前事件页。
 
 `readModelTurn` 的 `round` 从 1 开始，省略 `invocationId` 时读取根 Agent。`maxChars` 限制展示文本，字词总数仍对应完整内容。
 

@@ -121,9 +121,13 @@ agent-workspaces/sessions/
     runs/<run-id>/                  每次执行的记录
 ```
 
-`history.jsonl` 只追加，第 n 行是 seq 为 n 的消息；读取从文件末尾向前，只解析要返回的行。
+`history.jsonl` 第 n 行是 seq 为 n 的消息，已写入的行不改写；只在末尾追加，或在用户编辑旧消息时从末尾截断后再追加。读取从文件末尾向前，只解析要返回的行。
 
 `work/`、`tmp/`、只读的 `long-results/` 与工具结果记录 `tool-results/` 跨 Run、跨重启保留，临时材料由 Agent 自行清理。Shell 的 `/tmp` 指向工作区目录，不是宿主临时目录。历史与文件按 Session 隔离，只有 Profile 共用。
+
+分支是一个新 Session：复制保留的消息、消息中列出的工具图片与结果文件，以及 `work/`、`tmp/` 的当前内容。Run 记录和其余工具结果留在原会话。Session 文件没有历史版本，因此从较早的消息分支或编辑较早的消息，都不会把工作文件恢复到当时的样子。
+
+新 Session 在 `session-staging/` 中建好后整体移入 `sessions/`，列表不会读到不完整的目录。
 
 Session 文件直接修改，不发布 Chat persist 版本。数据仅保存在本机，不参与现有同步或 Chat retention；完整数据归档仍包含它们。
 

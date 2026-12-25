@@ -30,6 +30,10 @@ export type AssistantSnapshot = {
     responses: TauriTavernAgentRunLiveResponse[];
 };
 
+export function isIdle(snapshot: AssistantSnapshot): boolean {
+    return snapshot.initialized && !snapshot.activeRun && snapshot.startingSessionId === undefined && !snapshot.busy && !snapshot.loading;
+}
+
 // One owner for Session IO and its drafts. Navigation never owns the native task.
 export function createInAppAgentController({ agent, selection }: { agent: Agent; selection: AssistantSelection }) {
     let snapshot: AssistantSnapshot = {
@@ -154,13 +158,15 @@ export function createInAppAgentController({ agent, selection }: { agent: Agent;
             if (!current(epoch)) return;
             incoming = mergeMessages(incoming, page.messages); cursor = page.nextBeforeSeq;
         }
-        const wasEmpty = snapshot.messages.length === 0;
-        publish({ messages: mergeMessages(snapshot.messages, incoming), ...(wasEmpty ? { nextBeforeSeq: cursor } : {}) });
+        const reachesBack = (incoming[0]?.seq ?? Infinity) < (snapshot.messages[0]?.seq ?? Infinity);
+        publish({ messages: mergeMessages(snapshot.messages, incoming), ...(reachesBack ? { nextBeforeSeq: cursor } : {}) });
         const latest = snapshot.messages.at(-1);
         const observedAt = snapshot.run?.createdAt;
         // A run that saved no message, such as a compaction that failed, stays current until a newer message.
         const keepsObserved = observedAt !== undefined && (!latest || Date.parse(latest.createdAt) < Date.parse(observedAt));
-        const runId = tail.activeRun?.runId ?? (keepsObserved ? snapshot.run?.runId : latest?.runId);
+        // The Run of a forked message stays with the Session it was copied from.
+        const latestRunId = latest?.forked ? undefined : latest?.runId;
+        const runId = tail.activeRun?.runId ?? (keepsObserved ? snapshot.run?.runId : latestRunId);
         if (!runId) return;
         const read = await agent.readEvents({ runId, beforeSeq: Number.MAX_SAFE_INTEGER, limit: 100 });
         if (!current(epoch)) return;
@@ -202,8 +208,8 @@ export function createInAppAgentController({ agent, selection }: { agent: Agent;
         finally { if (current(epoch)) publish({ loading: false }); }
     }
     // Admission can succeed even when its receipt is lost. Never start again.
-    async function admit(sessionId: string, start: () => Promise<TauriTavernAgentSessionRunHandle>): Promise<TauriTavernAgentSessionRunHandle> {
-        try { return await start(); }
+    async function admit(sessionId: string, request: (sessionId: string) => Promise<TauriTavernAgentSessionRunHandle>): Promise<TauriTavernAgentSessionRunHandle> {
+        try { return await request(sessionId); }
         catch (error) {
             try {
                 await refreshSessions();
@@ -214,10 +220,33 @@ export function createInAppAgentController({ agent, selection }: { agent: Agent;
             throw error;
         }
     }
-    async function follow(sessionId: string, handle: TauriTavernAgentSessionRunHandle): Promise<void> {
-        await observe(handle);
-        await refreshSessions();
-        if (snapshot.sessionId === sessionId) await refresh();
+    async function createSession(): Promise<string> {
+        const originEpoch = selectionEpoch;
+        const { session } = await agent.sessions.create();
+        drafts.set(session.id, drafts.get(null) ?? ''); drafts.delete(null);
+        upsertSession(session);
+        publish({ startingSessionId: session.id });
+        if (current(originEpoch)) await selectSession(session.id);
+        return session.id;
+    }
+    async function start(request: (sessionId: string) => Promise<TauriTavernAgentSessionRunHandle>): Promise<TauriTavernAgentSessionRunHandle> {
+        publish({ startingSessionId: snapshot.sessionId, error: null });
+        try {
+            const sessionId = snapshot.sessionId ?? await createSession();
+            const handle = await admit(sessionId, request);
+            await observe(handle);
+            await refreshSessions();
+            if (snapshot.sessionId === sessionId) await refresh();
+            return handle;
+        } catch (error) { reportError(error); throw error; }
+        finally { publish({ startingSessionId: undefined }); }
+    }
+    function assertSendable(text: string): void {
+        assertOpen();
+        if (!snapshot.initialized) throw new Error('in-app-agent: initialize before sending');
+        if (!snapshot.profileSaved) throw new Error('in-app-agent: configure and save a model before sending');
+        if (!text.trim()) throw new Error('in-app-agent: message cannot be empty');
+        assertIdle();
     }
     function assertIdle(): void {
         if (snapshot.startingSessionId !== undefined || snapshot.activeRun || snapshot.busy) throw new Error('agent.session_busy: the assistant already has a task');
@@ -251,6 +280,12 @@ export function createInAppAgentController({ agent, selection }: { agent: Agent;
             drafts.set(snapshot.sessionId, text); publish({});
         },
         refreshSessions: () => action(refreshSessions),
+        forkSession: (sessionId: string, beforeSeq?: number) => action(async () => {
+            const originEpoch = selectionEpoch;
+            const { session } = await agent.sessions.fork({ sessionId, ...(beforeSeq === undefined ? {} : { beforeSeq }) });
+            upsertSession(session);
+            if (current(originEpoch)) await selectSession(session.id);
+        }),
         renameSession: (sessionId: string, title: string) => action(async () => {
             await agent.sessions.rename({ sessionId, title });
             await refreshSessions();
@@ -270,45 +305,24 @@ export function createInAppAgentController({ agent, selection }: { agent: Agent;
             publish({ profile: structuredClone(profile), profileSaved: true });
         }),
         async send(text = snapshot.draft) {
-            assertOpen();
-            if (!snapshot.initialized) throw new Error('in-app-agent: initialize before sending');
-            if (!snapshot.profileSaved) throw new Error('in-app-agent: configure and save a model before sending');
-            if (!text.trim()) throw new Error('in-app-agent: message cannot be empty');
-            assertIdle();
-            let sessionId = snapshot.sessionId;
-            drafts.set(sessionId, text);
-            publish({ startingSessionId: sessionId, error: null });
-            try {
-                if (sessionId === null) {
-                    const originEpoch = selectionEpoch;
-                    const { session } = await agent.sessions.create();
-                    sessionId = session.id;
-                    drafts.set(sessionId, text); drafts.delete(null);
-                    upsertSession(session);
-                    publish({ startingSessionId: sessionId });
-                    if (current(originEpoch)) await selectSession(sessionId);
-                }
-                const target = sessionId;
-                const handle = await admit(target, () => agent.sessions.send({ sessionId: target, text }));
-                drafts.delete(target);
-                publish({});
-                await follow(target, handle);
+            assertSendable(text);
+            drafts.set(snapshot.sessionId, text);
+            return start(async sessionId => {
+                const handle = await agent.sessions.send({ sessionId, text });
+                drafts.delete(sessionId); publish({});
                 return handle;
-            } catch (error) { reportError(error); throw error; }
-            finally { publish({ startingSessionId: undefined }); }
+            });
+        },
+        async editMessage(seq: number, text: string) {
+            assertSendable(text);
+            if (snapshot.sessionId === null) throw new Error('in-app-agent: there is no message to edit');
+            return start(sessionId => agent.sessions.send({ sessionId, text, beforeSeq: seq }));
         },
         async compact() {
             assertOpen();
-            const sessionId = snapshot.sessionId;
-            if (sessionId === null) throw new Error('in-app-agent: there is no conversation to compact');
+            if (snapshot.sessionId === null) throw new Error('in-app-agent: there is no conversation to compact');
             assertIdle();
-            publish({ startingSessionId: sessionId, error: null });
-            try {
-                const handle = await admit(sessionId, () => agent.sessions.compact({ sessionId }));
-                await follow(sessionId, handle);
-                return handle;
-            } catch (error) { reportError(error); throw error; }
-            finally { publish({ startingSessionId: undefined }); }
+            return start(sessionId => agent.sessions.compact({ sessionId }));
         },
         async cancel() {
             assertOpen();

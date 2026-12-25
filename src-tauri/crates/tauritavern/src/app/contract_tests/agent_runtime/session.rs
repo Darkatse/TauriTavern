@@ -1,13 +1,14 @@
 use super::*;
 use tt_application::dto::agent_dto::{
-    AgentCancelRunDto, AgentCancelRunResultDto, AgentDeleteSessionDto, AgentPrepareSessionRunDto,
-    AgentPromptAssemblyBrokerRequestDto, AgentReadSessionDto, AgentSaveProfileDto,
-    AgentSessionRunInput, AgentStartSessionRunDto,
+    AgentCancelRunDto, AgentCancelRunResultDto, AgentDeleteSessionDto, AgentForkSessionDto,
+    AgentPrepareSessionRunDto, AgentPromptAssemblyBrokerRequestDto, AgentReadSessionDto,
+    AgentSaveProfileDto, AgentSessionRunInput, AgentStartSessionRunDto,
 };
 use tt_domain::models::agent::AgentModelMessage;
 use tt_domain::models::agent::profile::{
     AgentModelBindingMode, AgentPresetBindingMode, AgentPresetRef, AgentProfileDefinition,
 };
+use tt_domain::models::agent::session::{AgentSession, AgentSessionMessage};
 use tt_domain::models::llm_connection::LlmConnectionDefinition;
 use tt_ports::repositories::llm_connection_repository::LlmConnectionRepository;
 
@@ -217,6 +218,253 @@ async fn session_keeps_files_and_canonical_history_across_runs_and_restart() {
             .iter()
             .any(|file| file.path.as_str().starts_with(&old_result_path))
     );
+}
+
+#[tokio::test]
+async fn session_fork_keeps_its_messages_and_files_after_the_source_is_deleted() {
+    let temp = tempfile::tempdir().expect("create temp dir");
+    let fixture = agent_runtime_fixture_with_responses(
+        temp.path(),
+        vec![
+            write_note_response("first"),
+            text_response("Saved."),
+            write_note_response("second"),
+            text_response("Saved again."),
+            model_tool_response(vec![model_tool_call(
+                "read",
+                "workspace_read_file",
+                json!({"path":"work/note.md"}),
+            )]),
+            text_response("Read in the fork."),
+        ],
+    );
+    let profile = configure_session_profile(&fixture, temp.path()).await;
+    let source = fixture.service.create_session().await.unwrap().session;
+    send(&fixture, &source.id, &profile, user_input("Take a note.")).await;
+    let second = send(&fixture, &source.id, &profile, user_input("Update it.")).await;
+    let messages = read_messages(&fixture, &source.id).await;
+    let second_seq = messages
+        .iter()
+        .find(|entry| entry.run_id == second)
+        .unwrap()
+        .seq;
+
+    let fork = fork_session(&fixture, &source.id, Some(second_seq)).await;
+    let whole = fork_session(&fixture, &source.id, None).await;
+    let nested = fork_session(&fixture, &fork.id, None).await;
+    assert_eq!(
+        [&fork, &whole, &nested].map(|session| session.title.as_deref()),
+        [
+            Some("Take a note. (fork)"),
+            Some("Take a note. (fork 2)"),
+            Some("Take a note. (fork 3)"),
+        ]
+    );
+    assert!(
+        [&fork, &whole, &nested]
+            .iter()
+            .all(|session| session.forked_from.as_ref() == Some(&source.id))
+    );
+    assert_eq!(
+        read_messages(&fixture, &whole.id).await.len(),
+        messages.len()
+    );
+
+    fixture
+        .service
+        .delete_session(AgentDeleteSessionDto {
+            session_id: source.id.clone(),
+        })
+        .await
+        .unwrap();
+    let kept = read_messages(&fixture, &fork.id).await;
+    assert!(kept.iter().all(|entry| entry.forked));
+    assert_eq!(
+        kept.iter().map(|entry| &entry.message).collect::<Vec<_>>(),
+        messages[..second_seq as usize - 1]
+            .iter()
+            .map(|entry| &entry.message)
+            .collect::<Vec<_>>()
+    );
+
+    let run = send(&fixture, &fork.id, &profile, user_input("Read the note.")).await;
+    let continued = read_messages(&fixture, &fork.id).await;
+    assert!(
+        continued[kept.len()..]
+            .iter()
+            .all(|entry| entry.run_id == run && !entry.forked)
+    );
+    // Work files are copied as they are when the fork is made.
+    let requests = fixture.model_gateway.requests().await;
+    assert!(
+        requests
+            .last()
+            .unwrap()
+            .messages
+            .iter()
+            .flat_map(|message| &message.parts)
+            .any(
+                |part| matches!(part, AgentModelContentPart::ToolResult { result }
+                if result.call_id == "read" && result.content.contains("second"))
+            )
+    );
+}
+
+#[tokio::test]
+async fn editing_a_session_message_replaces_what_followed_without_touching_a_fork_source() {
+    let temp = tempfile::tempdir().expect("create temp dir");
+    let fixture = agent_runtime_fixture_with_responses(
+        temp.path(),
+        vec![
+            write_note_response("first"),
+            text_response("Saved."),
+            write_note_response("second"),
+            text_response("Old answer."),
+            text_response("New answer."),
+            text_response("Fork answer."),
+        ],
+    );
+    let profile = configure_session_profile(&fixture, temp.path()).await;
+    let session = fixture.service.create_session().await.unwrap().session;
+    let first = send(&fixture, &session.id, &profile, user_input("Take a note.")).await;
+    let old = send(&fixture, &session.id, &profile, user_input("Old question")).await;
+    let messages = read_messages(&fixture, &session.id).await;
+    let edited_seq = messages
+        .iter()
+        .find(|entry| entry.run_id == old)
+        .unwrap()
+        .seq;
+
+    let new = send(
+        &fixture,
+        &session.id,
+        &profile,
+        AgentSessionRunInput::Message {
+            text: "New question".into(),
+            before_seq: Some(edited_seq),
+        },
+    )
+    .await;
+    let edited = read_messages(&fixture, &session.id).await;
+    assert_eq!(
+        edited.iter().map(|entry| entry.seq).collect::<Vec<_>>(),
+        (1..=edited_seq + 1).collect::<Vec<_>>()
+    );
+    assert!(
+        edited[edited_seq as usize - 1..]
+            .iter()
+            .all(|entry| entry.run_id == new)
+    );
+    let request = fixture.model_gateway.requests().await.pop().unwrap();
+    let sent = serde_json::to_string(&request.messages).unwrap();
+    assert!(sent.contains("Take a note.") && sent.contains("New question"));
+    assert!(!sent.contains("Old question") && !sent.contains("Old answer."));
+    assert!(fixture.agent_repository.load_run(&old).await.is_err());
+    assert!(!has_results(&fixture, &session.id, &old).await);
+
+    let fork = fork_session(&fixture, &session.id, None).await;
+    send(
+        &fixture,
+        &fork.id,
+        &profile,
+        AgentSessionRunInput::Message {
+            text: "Start over".into(),
+            before_seq: Some(1),
+        },
+    )
+    .await;
+    assert_eq!(read_messages(&fixture, &fork.id).await.len(), 2);
+    assert_eq!(
+        read_messages(&fixture, &session.id).await.len(),
+        edited.len()
+    );
+    assert!(fixture.agent_repository.load_run(&first).await.is_ok());
+    assert!(has_results(&fixture, &session.id, &first).await);
+}
+
+fn write_note_response(content: &str) -> Value {
+    model_tool_response(vec![model_tool_call(
+        &format!("write-{content}"),
+        "workspace_shell",
+        json!({"command":format!("printf '{content}' > /work/note.md")}),
+    )])
+}
+
+fn text_response(content: &str) -> Value {
+    json!({"choices":[{"message":{"role":"assistant","content":content}}]})
+}
+
+async fn send(
+    fixture: &AgentRuntimeFixture,
+    session_id: &str,
+    profile: &AgentProfileDefinition,
+    input: AgentSessionRunInput,
+) -> String {
+    let input = prepare_input(fixture, session_id, profile, input).await;
+    let run_id = fixture
+        .service
+        .start_session_run(input)
+        .await
+        .unwrap()
+        .run_id;
+    wait_until_session_idle(fixture, &run_id).await;
+    assert_eq!(
+        fixture
+            .agent_repository
+            .load_run(&run_id)
+            .await
+            .unwrap()
+            .status,
+        AgentRunStatus::Completed
+    );
+    run_id
+}
+
+async fn fork_session(
+    fixture: &AgentRuntimeFixture,
+    session_id: &str,
+    before_seq: Option<u64>,
+) -> AgentSession {
+    fixture
+        .service
+        .fork_session(AgentForkSessionDto {
+            session_id: session_id.into(),
+            before_seq,
+        })
+        .await
+        .unwrap()
+        .session
+}
+
+async fn read_messages(
+    fixture: &AgentRuntimeFixture,
+    session_id: &str,
+) -> Vec<AgentSessionMessage> {
+    fixture
+        .service
+        .read_session(AgentReadSessionDto {
+            session_id: session_id.into(),
+            before_seq: None,
+            limit: Some(100),
+        })
+        .await
+        .unwrap()
+        .messages
+}
+
+async fn has_results(fixture: &AgentRuntimeFixture, session_id: &str, run_id: &str) -> bool {
+    let results = format!("tool-results/{run_id}/");
+    fixture
+        .agent_repository
+        .open_session_filesystem(session_id)
+        .await
+        .unwrap()
+        .list_files(None, 8, 100)
+        .await
+        .unwrap()
+        .entries
+        .iter()
+        .any(|file| file.path.as_str().starts_with(&results))
 }
 
 #[tokio::test]
@@ -928,7 +1176,10 @@ pub(super) async fn configure_session_profile(
 }
 
 pub(super) fn user_input(text: &str) -> AgentSessionRunInput {
-    AgentSessionRunInput::Message { text: text.into() }
+    AgentSessionRunInput::Message {
+        text: text.into(),
+        before_seq: None,
+    }
 }
 
 pub(super) async fn prepare_input(

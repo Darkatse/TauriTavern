@@ -103,6 +103,15 @@ impl WorkspaceRepository for FileAgentRepository {
         Ok(std::sync::Arc::new(self.open_run_files(run_id).await?))
     }
 
+    async fn open_session_filesystem(
+        &self,
+        session_id: &str,
+    ) -> Result<std::sync::Arc<dyn WorkspaceFs>, DomainError> {
+        Ok(std::sync::Arc::new(
+            self.open_session_files(session_id).await?,
+        ))
+    }
+
     async fn commit_persistent_changes(
         &self,
         run_id: &str,

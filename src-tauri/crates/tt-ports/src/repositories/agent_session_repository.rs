@@ -14,6 +14,12 @@ pub struct AgentSessionMessageReadQuery {
     pub limit: usize,
 }
 
+#[derive(Debug, Clone)]
+pub struct AgentSessionForkSource {
+    pub session_id: String,
+    pub before_seq: Option<u64>,
+}
+
 #[async_trait]
 pub trait AgentSessionRepository: Send + Sync {
     async fn load_session_profile(&self) -> Result<Option<AgentProfileDefinition>, DomainError>;
@@ -23,7 +29,11 @@ pub trait AgentSessionRepository: Send + Sync {
         profile: &AgentProfileDefinition,
     ) -> Result<(), DomainError>;
 
-    async fn create_session(&self, session: &AgentSession) -> Result<(), DomainError>;
+    async fn create_session(
+        &self,
+        session: &AgentSession,
+        source: Option<&AgentSessionForkSource>,
+    ) -> Result<(), DomainError>;
 
     async fn load_session(&self, session_id: &str) -> Result<AgentSession, DomainError>;
 
@@ -37,9 +47,11 @@ pub trait AgentSessionRepository: Send + Sync {
 
     async fn delete_session(&self, session_id: &str) -> Result<(), DomainError>;
 
+    /// With `before_seq`, the entry takes the place of the messages from there on; their Runs and results are deleted.
     async fn append_session_message(
         &self,
         session_id: &str,
+        before_seq: Option<u64>,
         entry: NewAgentSessionMessage,
     ) -> Result<AgentSessionMessage, DomainError>;
 

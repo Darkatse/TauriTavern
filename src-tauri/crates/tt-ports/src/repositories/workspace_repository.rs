@@ -28,6 +28,11 @@ pub trait WorkspaceRepository: Send + Sync {
 
     async fn open_filesystem(&self, run_id: &str) -> Result<Arc<dyn WorkspaceFs>, DomainError>;
 
+    async fn open_session_filesystem(
+        &self,
+        session_id: &str,
+    ) -> Result<Arc<dyn WorkspaceFs>, DomainError>;
+
     async fn commit_persistent_changes(
         &self,
         run_id: &str,

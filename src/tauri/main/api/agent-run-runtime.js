@@ -220,10 +220,11 @@ export function createAgentRunRuntimeApi({ safeInvoke }) {
 }
 
 function workspaceReadInput(input) {
-    const runId = requireRunId(input?.runId);
+    const sessionId = String(input?.sessionId || '').trim();
+    const owner = sessionId ? { sessionId } : { runId: requireRunId(input?.runId) };
     const path = String(input?.path || '').trim();
     if (!path) throw new Error('path is required');
-    return { runId, path };
+    return { ...owner, path };
 }
 
 function requireRunId(value) {

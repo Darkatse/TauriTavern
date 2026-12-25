@@ -2,9 +2,9 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import { modelBindingFromTarget } from '../../../tauritavern/agent/model-target-llm-connection.js';
 import type { AssistantActions, AssistantController, ModelTarget, SettingsOptions } from './host';
 import type { AssistantDrawer } from './drawer';
-import type { AssistantSnapshot } from './controller';
+import { isIdle, type AssistantSnapshot } from './controller';
 import { tr, type MessageKey } from './i18n';
-import { ErrorNotice, Icon, NewConversationIcon, formatTick, useNow } from './components';
+import { ErrorNotice, Icon, NewConversationIcon, Title, formatTick, isSubmitKey, useNow } from './components';
 import { ContextMeter } from './ContextMeter';
 import { EffortMenu, withReasoningEffort } from './EffortMenu';
 import { ModelMenu, modelChoice } from './ModelMenu';
@@ -195,6 +195,11 @@ export function AssistantApp({ controller, actions, drawer }: { controller: Assi
         try { await controller.cancel(); }
         catch (failure) { setError(failure); setCancellingRunId(null); }
     }
+    async function forkSession(id: string) {
+        setError(null);
+        try { await controller.forkSession(id); setView('chat'); }
+        catch { /* The history view displays the error. */ }
+    }
     function openSession(id: string | null) {
         setView('chat'); setError(null);
         void controller.selectSession(id).catch(() => { /* The selected view exposes read and storage errors. */ });
@@ -222,7 +227,7 @@ export function AssistantApp({ controller, actions, drawer }: { controller: Assi
     const cancelling = snapshot.activeRun?.runId === cancellingRunId;
     const taskSessionId = snapshot.activeRun?.sessionId ?? snapshot.startingSessionId;
     const showTaskBanner = taskSessionId !== undefined && (view !== 'chat' || taskSessionId !== snapshot.sessionId);
-    const idle = snapshot.initialized && !snapshot.activeRun && !preparing && !snapshot.busy && !snapshot.loading && !operation;
+    const idle = isIdle(snapshot) && !operation;
     const canSubmit = idle && Boolean(text.trim());
     const modelReady = snapshot.profileSaved && choice.state === 'ready';
     // Without a usable model, submitting opens the model menu instead of sending.
@@ -236,7 +241,7 @@ export function AssistantApp({ controller, actions, drawer }: { controller: Assi
             <header className="ttia-header"><div className="ttia-heading">
                 {view !== 'chat' ? <button type="button" className="ttia-icon-button" aria-label={tr('conversation')} onClick={() => setView('chat')}><Icon name="arrow-left" /></button>
                     : <span className="ttia-brand" aria-hidden="true">A<span /></span>}
-                <strong title={heading}>{heading}</strong>
+                <Title text={heading} />
             </div><div className="ttia-header-actions">
                 <button type="button" className="ttia-advanced" onClick={() => drawer.setMode('advanced')}>{tr('advanced')}</button>
                 {view === 'chat' && <>
@@ -271,7 +276,7 @@ export function AssistantApp({ controller, actions, drawer }: { controller: Assi
                                     <span className="ttia-tile" aria-hidden="true"><Icon name={icon} /></span><span>{tr(key)}</span><Icon name="arrow-up" /></button>)}</div>}
                             </div>}
                             <div className="ttia-history-area" hidden={snapshot.messages.length === 0 && !snapshot.run}>
-                                <Transcript key={snapshot.sessionId ?? 'new'} snapshot={snapshot} controller={controller} actions={actions} visible={visible && view === 'chat' && (snapshot.messages.length > 0 || snapshot.run !== null)} />
+                                <Transcript key={snapshot.sessionId ?? 'new'} snapshot={snapshot} modelReady={modelReady} controller={controller} actions={actions} visible={visible && view === 'chat' && (snapshot.messages.length > 0 || snapshot.run !== null)} />
                             </div>
                         </div>}
                 <div className="ttia-bottom">
@@ -285,10 +290,7 @@ export function AssistantApp({ controller, actions, drawer }: { controller: Assi
                         <StatusStrip snapshot={snapshot} preparing={preparingHere} cancelling={cancelling && snapshot.run?.active === true} />
                         <textarea ref={input} rows={1} aria-label={tr('composer')} placeholder={tr('placeholder')} value={text} readOnly={preparingHere}
                             onChange={event => controller.setDraft(event.target.value)} onKeyDown={event => {
-                                if (event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey
-                                    && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229 && actions.shouldSendOnEnter()) {
-                                    event.preventDefault(); submit();
-                                }
+                                if (isSubmitKey(event) && actions.shouldSendOnEnter()) { event.preventDefault(); submit(); }
                             }} />
                         <div className="ttia-composer-footer">
                             <div className="ttia-composer-tools">
@@ -309,7 +311,7 @@ export function AssistantApp({ controller, actions, drawer }: { controller: Assi
                         : actions.shouldSendOnEnter() ? 'sendHint' : 'newlineHint')}</div>
                 </div>
             </div>
-            {view === 'history' && <History snapshot={snapshot} controller={controller} actions={actions} onOpen={openSession} onNew={() => openSession(null)} />}
+            {view === 'history' && <History snapshot={snapshot} controller={controller} actions={actions} onOpen={openSession} onFork={id => { void forkSession(id); }} onNew={() => openSession(null)} />}
             <div className="ttia-settings-view" hidden={view !== 'settings'}>
                 {optionsError != null && <ErrorNotice error={optionsError} retry={() => { void refreshOptions(); }} />}
                 {options && <Settings key={settingsVersion} draft={draft} setDraft={setDraft} options={options} actions={actions} busy={snapshot.busy || operation === 'save'}

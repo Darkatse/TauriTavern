@@ -386,7 +386,11 @@ impl AgentSessionRepository for TestAgentProfileRepository {
         unreachable!("Profile tests do not save a shared Session profile")
     }
 
-    async fn create_session(&self, _session: &AgentSession) -> Result<(), DomainError> {
+    async fn create_session(
+        &self,
+        _session: &AgentSession,
+        _source: Option<&tt_ports::repositories::agent_session_repository::AgentSessionForkSource>,
+    ) -> Result<(), DomainError> {
         unreachable!("Profile tests do not create Sessions")
     }
 
@@ -413,6 +417,7 @@ impl AgentSessionRepository for TestAgentProfileRepository {
     async fn append_session_message(
         &self,
         _session_id: &str,
+        _before_seq: Option<u64>,
         _entry: tt_domain::models::agent::session::NewAgentSessionMessage,
     ) -> Result<AgentSessionMessage, DomainError> {
         unreachable!("Profile tests do not append Session history")

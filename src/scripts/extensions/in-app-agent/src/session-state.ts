@@ -58,13 +58,15 @@ export function contextUsage(events: TauriTavernAgentRunEvent[]): ContextUsage |
     return null;
 }
 
-// A seq names one immutable record within a Session, so a record already held keeps its object.
+// A seq and its Run name one immutable record. An edit gives the seq to a new Run and drops the records from there on.
 export function mergeMessages(
     held: TauriTavernAgentSessionMessage[],
     incoming: TauriTavernAgentSessionMessage[],
 ): TauriTavernAgentSessionMessage[] {
-    const bySeq = new Map(incoming.map(message => [message.seq, message]));
-    for (const message of held) bySeq.set(message.seq, message);
+    const heldRuns = new Map(held.map(message => [message.seq, message.runId]));
+    const replaced = incoming.find(message => heldRuns.has(message.seq) && heldRuns.get(message.seq) !== message.runId);
+    const kept = replaced ? held.filter(message => message.seq < replaced.seq) : held;
+    const bySeq = new Map([...incoming, ...kept].map(message => [message.seq, message]));
     return [...bySeq.values()].sort((a, b) => a.seq - b.seq);
 }
 

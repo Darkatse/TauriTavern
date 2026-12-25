@@ -5,7 +5,9 @@ use tt_ports::workspace_fs::WorkspaceFs;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{RwLock, oneshot, watch};
 
-use crate::dto::agent_dto::{AgentPromptAssemblyBrokerRequestDto, AgentToolCatalogDiagnosticDto};
+use crate::dto::agent_dto::{
+    AgentPromptAssemblyBrokerRequestDto, AgentToolCatalogDiagnosticDto, AgentWorkspaceOwner,
+};
 use crate::errors::ApplicationError;
 use crate::services::agent_model_gateway::AgentModelGateway;
 use crate::services::agent_profile_service::{
@@ -259,5 +261,18 @@ impl AgentRuntimeService {
             .open_filesystem(run_id)
             .await
             .map_err(Into::into)
+    }
+
+    async fn owned_files(
+        &self,
+        owner: &AgentWorkspaceOwner,
+    ) -> Result<Arc<dyn WorkspaceFs>, ApplicationError> {
+        match owner {
+            AgentWorkspaceOwner::RunId(run_id) => self.workspace_files(run_id).await,
+            AgentWorkspaceOwner::SessionId(session_id) => Ok(self
+                .workspace_repository
+                .open_session_filesystem(session_id)
+                .await?),
+        }
     }
 }

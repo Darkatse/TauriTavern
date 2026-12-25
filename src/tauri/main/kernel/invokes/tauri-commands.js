@@ -155,6 +155,7 @@ export {};
  *   | 'load_agent_session_profile'
  *   | 'save_agent_session_profile'
  *   | 'create_agent_session'
+ *   | 'fork_agent_session'
  *   | 'list_agent_sessions'
  *   | 'rename_agent_session'
  *   | 'delete_agent_session'

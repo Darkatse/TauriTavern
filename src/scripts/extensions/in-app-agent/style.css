@@ -60,7 +60,10 @@
 .ttia-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: 0 0 auto; padding: 13px 12px 11px 16px; border-bottom: 1px solid color-mix(in srgb, var(--ttia-ink) 9%, transparent); }
 .ttia-heading, .ttia-header-actions { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .ttia-heading { flex: 1; overflow: hidden; }
-.ttia-heading strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 1em; font-weight: 560; white-space: nowrap; letter-spacing: -.01em; }
+.ttia-heading strong { font-size: 1em; font-weight: 560; letter-spacing: -.01em; }
+.ttia-title { display: flex; min-width: 0; white-space: pre; }
+.ttia-title > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ttia-title > .ttia-fork-number { flex-shrink: 0; overflow: visible; }
 .ttia-header-actions { flex-shrink: 0; gap: 2px; }
 .ttia-root .ttia-icon-button { width: 30px; height: 30px; padding: 0; color: var(--ttia-muted); }
 .ttia-root .ttia-icon-button:hover:not(:disabled) { color: var(--ttia-ink); }
@@ -92,7 +95,7 @@
     border-color: color-mix(in srgb, var(--ttia-ink) 9%, transparent); border-radius: 13px; padding: 10px 13px; font-size: .88em;
     background: color-mix(in srgb, var(--ttia-ink) 2.5%, transparent);
     transition: border-color var(--ttia-d-fast), background-color var(--ttia-d-fast), box-shadow var(--ttia-d-med);
-    animation: ttia-rise 420ms var(--ttia-ease) both;
+    animation: ttia-rise 420ms var(--ttia-ease) backwards;
     animation-delay: calc(150ms + var(--ttia-stagger, 0) * 55ms);
 }
 .ttia-root .ttia-suggestions button:hover:not(:disabled) {
@@ -108,7 +111,7 @@
 .ttia-history-wrap { position: relative; flex: 1; min-height: 0; }
 .ttia-history { height: 100%; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-gutter: stable; }
 .ttia-messages { display: flex; flex-direction: column; gap: 22px; padding: 24px 20px 28px; min-height: 100%; }
-.ttia-messages [data-new="true"] { animation: ttia-rise 280ms var(--ttia-ease) both; }
+.ttia-messages [data-new="true"] { animation: ttia-rise 280ms var(--ttia-ease) backwards; }
 .ttia-run { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .ttia-run-work { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows var(--ttia-d-med) var(--ttia-ease), opacity var(--ttia-d-fast); }
 .ttia-run-work.is-open { grid-template-rows: 1fr; opacity: 1; }
@@ -131,8 +134,9 @@
 .ttia-root .ttia-older { align-self: center; color: var(--ttia-muted); font-size: .83em; }
 
 /* ---------- transcript ---------- */
-.ttia-user {
-    align-self: flex-end; max-width: 86%; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6;
+.ttia-user { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; min-width: 0; }
+.ttia-user-text {
+    max-width: 86%; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6;
     background: color-mix(in srgb, var(--ttia-ink) 6.5%, var(--ttia-surface));
     border: 1px solid color-mix(in srgb, var(--ttia-ink) 6%, transparent); border-radius: 16px 16px 5px 16px;
     padding: 9px 14px; box-shadow: var(--ttia-shadow);
@@ -157,7 +161,11 @@
 .ttia-markdown table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; font-size: .9em; }
 .ttia-markdown th, .ttia-markdown td { border: 1px solid var(--ttia-line); padding: 6px 10px; }
 .ttia-markdown a { color: var(--ttia-accent); text-decoration: underline; text-underline-offset: 3px; }
-.ttia-root .ttia-copy button { font-size: .78em; color: var(--ttia-muted); min-height: 28px; padding: 3px 6px; }
+.ttia-run.is-editing > :not(.ttia-user-editor), .ttia-run.is-editing ~ .ttia-run { opacity: .4; }
+.ttia-run { transition: opacity var(--ttia-d-fast); }
+/* Aligns the outer icon, not its button, with the edge of the message. */
+.ttia-message-actions { display: flex; align-items: flex-start; gap: 2px; margin-inline: -8px; }
+.ttia-message-actions button, .ttia-copy button { font-size: .78em; }
 .ttia-copy > span { display: block; color: var(--warning); font-size: .8em; }
 
 /* ---------- disclosure folds (reasoning, tools, settings sections) ---------- */
@@ -204,14 +212,14 @@
 .ttia-tool-detail { margin: 4px 0 12px 10px; padding-left: 15px; border-left: 1px solid var(--ttia-line); }
 .ttia-tool-image { display: block; max-width: 100%; max-height: 22rem; margin: 8px 0; border: 1px solid var(--ttia-line); border-radius: 9px; }
 .ttia-refs { font: .73em/1.6 var(--monoFontFamily); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ttia-muted); }
-.ttia-root .ttia-latest { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); border: 1px solid var(--ttia-line); border-radius: 99px; background: var(--ttia-surface); box-shadow: var(--ttia-shadow-lift); font-size: .8em; padding: 7px 12px; white-space: nowrap; animation: ttia-latest-in 260ms var(--ttia-spring) both; }
+.ttia-root .ttia-latest { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); border: 1px solid var(--ttia-line); border-radius: 99px; background: var(--ttia-surface); box-shadow: var(--ttia-shadow-lift); font-size: .8em; padding: 7px 12px; white-space: nowrap; animation: ttia-latest-in 260ms var(--ttia-spring) backwards; }
 .ttia-root .ttia-latest:active { transform: translateX(-50%) scale(.97); }
 
 /* ---------- bottom: status strip + composer ---------- */
 .ttia-bottom { flex: 0 0 auto; padding: 0 12px 8px; position: relative; }
-.ttia-status-strip { display: flex; align-items: center; gap: 9px; margin: 0 -12px 7px; padding: 9px 13px 8px; font-size: .8em; color: var(--ttia-muted); border-bottom: 1px solid color-mix(in srgb, var(--ttia-ink) 8%, transparent); animation: ttia-rise 260ms var(--ttia-ease) both; }
+.ttia-status-strip { display: flex; align-items: center; gap: 9px; margin: 0 -12px 7px; padding: 9px 13px 8px; font-size: .8em; color: var(--ttia-muted); border-bottom: 1px solid color-mix(in srgb, var(--ttia-ink) 8%, transparent); animation: ttia-rise 260ms var(--ttia-ease) backwards; }
 .ttia-status-text { display: inline-grid; min-width: 0; }
-.ttia-status-text > span { grid-area: 1/1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; animation: ttia-status-in 240ms var(--ttia-ease) both; }
+.ttia-status-text > span { grid-area: 1/1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; animation: ttia-status-in 240ms var(--ttia-ease) backwards; }
 .ttia-status-elapsed { margin-left: auto; font-variant-numeric: tabular-nums; opacity: .85; }
 .ttia-pulse { flex-shrink: 0; width: 7px; height: 7px; border-radius: 50%; background: var(--ttia-ink); box-shadow: 0 0 0 4px var(--ttia-hover); animation: ttia-breathe 1.7s ease-in-out infinite; }
 .ttia-status-strip .ttia-pulse { width: 6px; height: 6px; background: var(--ttia-live); box-shadow: 0 0 0 3.5px color-mix(in srgb, var(--ttia-live) 14%, transparent); }
@@ -237,7 +245,7 @@
     transition: background-color var(--ttia-d-fast), color var(--ttia-d-fast), opacity var(--ttia-d-fast) 200ms, transform var(--ttia-d-fast) var(--ttia-ease);
 }
 .ttia-root .ttia-chip:where(:hover:not(:disabled), [aria-expanded="true"]) { background: var(--ttia-hover); color: var(--ttia-ink); }
-.ttia-chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; animation: ttia-status-in 240ms var(--ttia-ease) both; }
+.ttia-chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; animation: ttia-status-in 240ms var(--ttia-ease) backwards; }
 .ttia-root .ttia-model[data-state="unset"] > .ttia-chip { color: var(--ttia-ink); }
 .ttia-model .ttia-chip > i { flex-shrink: 0; font-size: .68em; color: var(--ttia-muted); transition: transform var(--ttia-d-med) var(--ttia-ease); }
 .ttia-model .ttia-chip[aria-expanded="true"] > i { transform: rotate(180deg); }
@@ -315,7 +323,7 @@
     mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
 }
 .ttia-input-hint { color: var(--ttia-muted); font-size: .68em; text-align: center; padding-top: 6px; min-height: 22px; opacity: .75; }
-.ttia-error, .ttia-run-end { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; margin-bottom: 9px; font-size: .85em; border-radius: 10px; background: var(--ttia-field); max-height: 10rem; overflow: auto; animation: ttia-rise 260ms var(--ttia-ease) both; }
+.ttia-error, .ttia-run-end { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; margin-bottom: 9px; font-size: .85em; border-radius: 10px; background: var(--ttia-field); max-height: 10rem; overflow: auto; animation: ttia-rise 260ms var(--ttia-ease) backwards; }
 .ttia-error { border: 1px solid color-mix(in srgb, var(--warning) 22%, transparent); }
 .ttia-error > i, .ttia-run-end > i { margin-top: 4px; }
 .ttia-error p { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -357,7 +365,7 @@
 .ttia-task-banner .ttia-actions > button { font-size: inherit; }
 
 /* ---------- conversation history ---------- */
-.ttia-session-history { flex: 1; min-height: 0; overflow-y: auto; padding: 22px 20px 32px; animation: ttia-rise 180ms var(--ttia-ease) both; }
+.ttia-session-history { flex: 1; min-height: 0; overflow-y: auto; padding: 22px 20px 32px; animation: ttia-rise 180ms var(--ttia-ease) backwards; }
 .ttia-history-toolbar { display: flex; gap: 12px; align-items: center; margin-bottom: 18px; }
 .ttia-history-search { position: relative; flex: 1; min-width: 0; }
 .ttia-history-search > i { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); font-size: .85em; color: var(--ttia-muted); }
@@ -368,11 +376,12 @@
 .ttia-session-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .ttia-session-group { min-width: 0; }
 .ttia-session-row { display: flex; align-items: center; min-width: 0; gap: 4px; border: 1px solid transparent; border-radius: 11px; transition: background-color var(--ttia-d-fast), border-color var(--ttia-d-fast); }
+.ttia-session-row[data-fork="true"] { margin-left: 22px; }
 .ttia-session-row:hover { background: var(--ttia-field); }
 .ttia-session-row[data-current="true"] { border-color: var(--ttia-line); background: var(--ttia-field); }
 .ttia-root .ttia-session-open { flex: 1; min-width: 0; justify-content: flex-start; text-align: left; gap: 10px; min-height: 42px; padding: 8px 12px; border-radius: 10px; }
 .ttia-root .ttia-session-open:hover { background: transparent; }
-.ttia-session-title { flex: 1; min-width: 0; font-size: .94em; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ttia-session-title { flex: 1; font-size: .94em; font-weight: 500; }
 .ttia-session-time { flex-shrink: 0; color: var(--ttia-muted); font-size: .7em; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ttia-session-tag { display: inline-flex; align-items: center; flex-shrink: 0; gap: 7px; color: var(--ttia-muted); font-size: .68em; white-space: nowrap; border: 1px solid color-mix(in srgb, var(--ttia-ink) 14%, transparent); border-radius: 99px; padding: 1px 7px; }
 .ttia-session-tag .ttia-pulse { width: 4px; height: 4px; box-shadow: none; }
@@ -381,7 +390,7 @@
 .ttia-session-menu { position: relative; margin-right: 8px; opacity: 0; transition: opacity var(--ttia-d-fast); }
 .ttia-session-row:hover .ttia-session-menu, .ttia-session-menu:focus-within { opacity: 1; }
 .ttia-root[data-mobile="true"] .ttia-session-menu { opacity: 1; }
-.ttia-session-menu-items { position: absolute; z-index: 2; top: calc(100% + 4px); right: 0; min-width: 150px; padding: 5px; display: flex; flex-direction: column; border: 1px solid var(--ttia-line); border-radius: 10px; background: var(--ttia-float); box-shadow: 0 5px 18px color-mix(in srgb, var(--SmartThemeShadowColor) 35%, transparent); animation: ttia-rise 120ms var(--ttia-ease) both; }
+.ttia-session-menu-items { position: absolute; z-index: 2; top: calc(100% + 4px); right: 0; min-width: 150px; padding: 5px; display: flex; flex-direction: column; border: 1px solid var(--ttia-line); border-radius: 10px; background: var(--ttia-float); box-shadow: 0 5px 18px color-mix(in srgb, var(--SmartThemeShadowColor) 35%, transparent); animation: ttia-rise 120ms var(--ttia-ease) backwards; }
 .ttia-session-menu-items > button { justify-content: flex-start; white-space: nowrap; font-size: .84em; }
 .ttia-session-rename { display: flex; align-items: center; gap: 4px; padding: 4px 10px; width: 100%; }
 .ttia-session-rename > input { min-width: 0; }
@@ -409,6 +418,7 @@
 
 /* ---------- motion ---------- */
 @keyframes ttia-breathe { 0%, 100% { opacity: .45; transform: scale(.85); } 50% { opacity: 1; transform: scale(1); } }
+/* Entrances fill backwards only: a held end state would override later styles. */
 @keyframes ttia-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes ttia-spin { to { transform: rotate(1turn); } }
 @keyframes ttia-caret { to { visibility: hidden; } }
@@ -416,9 +426,9 @@
 @keyframes ttia-status-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes ttia-sweep { 0% { opacity: 0; background-position: 100% 0; } 16%, 70% { opacity: 1; } 100% { opacity: 0; background-position: 0 0; } }
 @keyframes ttia-latest-in { from { opacity: 0; transform: translateX(-50%) translateY(8px) scale(.94); } to { opacity: 1; transform: translateX(-50%); } }
-.ttia-welcome > h2 { animation: ttia-rise 420ms var(--ttia-ease) 40ms both; }
-.ttia-welcome > p { animation: ttia-rise 420ms var(--ttia-ease) 90ms both; }
-.ttia-welcome > .ttia-emblem { animation: ttia-emblem-in 560ms var(--ttia-spring) both; }
+.ttia-welcome > h2 { animation: ttia-rise 420ms var(--ttia-ease) 40ms backwards; }
+.ttia-welcome > p { animation: ttia-rise 420ms var(--ttia-ease) 90ms backwards; }
+.ttia-welcome > .ttia-emblem { animation: ttia-emblem-in 560ms var(--ttia-spring) backwards; }
 @keyframes ttia-emblem-in { from { opacity: 0; transform: scale(.86); } to { opacity: 1; transform: none; } }
 
 @media (min-width: 1001px) {
@@ -429,6 +439,7 @@
     .ttia-desktop-width { display: none; }
     .ttia-header { padding: 8px 10px 8px 14px; }
     .ttia-root .ttia-icon-button, .ttia-root .ttia-send { min-width: 42px; min-height: 42px; }
+    .ttia-message-actions { margin-inline: -14px; }
     .ttia-root .ttia-send { border-radius: 12px; }
     .ttia-root .ttia-chip { min-height: 38px; }
     .ttia-root .ttia-menu-item { min-height: 40px; }

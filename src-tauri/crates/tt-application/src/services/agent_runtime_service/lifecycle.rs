@@ -344,7 +344,7 @@ impl AgentRuntimeService {
     ) -> Result<Vec<u8>, ApplicationError> {
         let path = WorkspacePath::parse(dto.path)?;
         Ok(self
-            .workspace_files(&dto.run_id)
+            .owned_files(&dto.owner)
             .await?
             .read_file(&path, MAX_TOOL_IMAGE_BYTES)
             .await?)
@@ -355,11 +355,7 @@ impl AgentRuntimeService {
         dto: AgentReadWorkspaceFileDto,
     ) -> Result<AgentWorkspaceFileDto, ApplicationError> {
         let path = WorkspacePath::parse(dto.path)?;
-        let file = self
-            .workspace_files(&dto.run_id)
-            .await?
-            .read_text(&path)
-            .await?;
+        let file = self.owned_files(&dto.owner).await?.read_text(&path).await?;
         let metrics = TextMetrics::from_text(&file.text);
         Ok(AgentWorkspaceFileDto {
             path: file.path.as_str().to_string(),
