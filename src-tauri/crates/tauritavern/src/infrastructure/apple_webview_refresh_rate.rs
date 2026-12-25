@@ -13,7 +13,7 @@ const NATIVE_REFRESH_RATE_FEATURE: &str = "PreferPageRenderingUpdatesNear60FPSEn
 ///
 /// `wkwebview` must be a live `WKWebView` on the main thread.
 pub(super) unsafe fn enable_native_refresh_rate(wkwebview: &AnyObject) {
-    match unsafe { set_native_refresh_rate_preference(wkwebview) } {
+    match unsafe { set_refresh_rate_preference(wkwebview, false) } {
         Ok(()) => tracing::info!("WKWebView native display refresh rate enabled"),
         Err(reason) => tracing::warn!(
             reason,
@@ -22,7 +22,26 @@ pub(super) unsafe fn enable_native_refresh_rate(wkwebview: &AnyObject) {
     }
 }
 
-unsafe fn set_native_refresh_rate_preference(wkwebview: &AnyObject) -> Result<(), &'static str> {
+/// Prefer rendering updates near 60 FPS when the iPhone display supports ProMotion.
+///
+/// # Safety
+///
+/// `wkwebview` must be a live `WKWebView` on the main thread.
+#[cfg(target_os = "ios")]
+pub(super) unsafe fn prefer_near_60_fps_refresh_rate(wkwebview: &AnyObject) {
+    match unsafe { set_refresh_rate_preference(wkwebview, true) } {
+        Ok(()) => tracing::info!("WKWebView refresh updates near 60 FPS requested"),
+        Err(reason) => tracing::warn!(
+            reason,
+            "WKWebView refresh-rate preference unavailable; using WebKit default"
+        ),
+    }
+}
+
+unsafe fn set_refresh_rate_preference(
+    wkwebview: &AnyObject,
+    prefer_60_fps: bool,
+) -> Result<(), &'static str> {
     let configuration: Retained<AnyObject> = unsafe { msg_send![wkwebview, configuration] };
     let preferences: Retained<AnyObject> = unsafe { msg_send![&*configuration, preferences] };
     let preferences_class = preferences.class();
@@ -46,14 +65,15 @@ unsafe fn set_native_refresh_rate_preference(wkwebview: &AnyObject) -> Result<()
             continue;
         }
 
+        let enabled = if prefer_60_fps { Bool::YES } else { Bool::NO };
         let _: () =
-            unsafe { msg_send![&*preferences, _setEnabled: Bool::NO, forFeature: &*feature] };
+            unsafe { msg_send![&*preferences, _setEnabled: enabled, forFeature: &*feature] };
         let still_capped: Bool =
             unsafe { msg_send![&*preferences, _isEnabledForFeature: &*feature] };
 
-        return (!still_capped.as_bool())
+        return (still_capped.as_bool() == prefer_60_fps)
             .then_some(())
-            .ok_or("WebKit rejected the native refresh-rate preference");
+            .ok_or("WebKit rejected the refresh-rate preference");
     }
 
     Err("WebKit native refresh-rate feature is unavailable")
