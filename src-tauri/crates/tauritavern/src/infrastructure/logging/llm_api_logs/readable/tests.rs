@@ -364,6 +364,11 @@ fn wire_log_payload_redacts_inline_media_including_input_audio() {
     });
 
     let sanitized = wire_log_payload(Cow::Borrowed(&payload));
+    assert_eq!(sanitized, wire_log_payload(Cow::Owned(payload.clone())));
+    assert_eq!(
+        payload.pointer("/messages/0/content/0/image_url/url"),
+        Some(&json!("data:image/png;base64,AAAA"))
+    );
     assert_eq!(
         sanitized.pointer("/messages/0/content/0/image_url/url"),
         Some(&json!(

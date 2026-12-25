@@ -359,38 +359,27 @@ impl Character {
 
         self.fav = self.fav || self.data.extensions.fav();
 
-        // Drop heavy card payload from shallow projection.
-        self.description.clear();
-        self.personality.clear();
-        self.scenario.clear();
-        self.first_mes.clear();
-        self.mes_example.clear();
+        // The index retains this projection. Clearing strings would keep the full card's buffers.
+        self.description = String::new();
+        self.personality = String::new();
+        self.scenario = String::new();
+        self.first_mes = String::new();
+        self.mes_example = String::new();
 
-        self.data.name = self.name.clone();
-        self.data.description.clear();
-        self.data.personality.clear();
-        self.data.scenario.clear();
-        self.data.first_mes.clear();
-        self.data.mes_example.clear();
-        self.data.creator = self.creator.clone();
-        self.data.creator_notes = self.creator_notes.clone();
-        self.data.character_version = self.character_version.clone();
-        self.data.tags = self.tags.clone();
-
-        self.data.system_prompt.clear();
-        self.data.post_history_instructions.clear();
-        self.data.alternate_greetings.clear();
-        self.data.group_only_greetings.clear();
-
-        let world = self.data.extensions.get("world").cloned();
-        self.data.extensions = CharacterExtensions::default();
+        let world = self.data.extensions.values.remove("world");
+        self.data = CharacterData {
+            name: self.name.clone(),
+            creator: self.creator.clone(),
+            creator_notes: self.creator_notes.clone(),
+            character_version: self.character_version.clone(),
+            tags: self.tags.clone(),
+            ..Default::default()
+        };
         self.data.extensions.set_talkativeness(self.talkativeness);
         self.data.extensions.set_fav(self.fav);
         if let Some(world) = world {
             self.data.extensions.insert("world", world);
         }
-
-        self.data.character_book = None;
 
         self
     }
@@ -411,6 +400,11 @@ mod tests {
             ..Default::default()
         };
 
+        character.data.description = "长篇设定".repeat(8192);
+        character
+            .data
+            .extensions
+            .insert("world", serde_json::json!("世界书"));
         character.data.system_prompt = "system prompt".to_string();
         character.data.post_history_instructions = "jailbreak".to_string();
         character.data.alternate_greetings = vec!["hi".to_string()];
@@ -426,7 +420,9 @@ mod tests {
         assert_eq!(shallow.name, "Alice");
         assert_eq!(shallow.data.name, "Alice");
 
-        assert!(shallow.description.is_empty());
+        assert_eq!(shallow.description.capacity(), 0);
+        assert_eq!(shallow.data.description.capacity(), 0);
+        assert_eq!(shallow.data.extensions.world(), "世界书");
         assert!(shallow.personality.is_empty());
         assert!(shallow.first_mes.is_empty());
         assert!(shallow.data.system_prompt.is_empty());

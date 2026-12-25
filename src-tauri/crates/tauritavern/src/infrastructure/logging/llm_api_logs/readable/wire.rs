@@ -47,9 +47,13 @@ pub fn wire_log_payload(payload: Cow<'_, Value>) -> Cow<'_, Value> {
         return payload;
     }
 
-    let mut sanitized = payload.into_owned();
-    redact_inline_media(&mut sanitized);
-    Cow::Owned(sanitized)
+    match payload {
+        Cow::Borrowed(value) => Cow::Owned(copy_for_log(value, None)),
+        Cow::Owned(mut value) => {
+            redact_inline_media(&mut value, None);
+            Cow::Owned(value)
+        }
+    }
 }
 
 pub(super) fn parse_media_marker(value: &str) -> Option<(&str, usize)> {
@@ -87,7 +91,38 @@ fn contains_inline_media(value: &Value) -> bool {
     }
 }
 
-fn redact_inline_media(value: &mut Value) {
+// Don't clone a borrowed base64 string only to replace it immediately. Carry
+// the parent's input_audio marker down so unrelated format/data pairs survive.
+fn copy_for_log(value: &Value, audio_marker: Option<String>) -> Value {
+    match value {
+        Value::String(text) => match data_url_media(text) {
+            Some((mime, len)) => Value::String(media_marker(mime, len)),
+            None => value.clone(),
+        },
+        Value::Array(values) => {
+            Value::Array(values.iter().map(|item| copy_for_log(item, None)).collect())
+        }
+        Value::Object(object) => {
+            let mut marker = data_marker(object, audio_marker);
+            let mut copy = Map::with_capacity(object.len());
+            for (key, item) in object {
+                let field = match key.as_str() {
+                    "data" => marker
+                        .take()
+                        .map(Value::String)
+                        .unwrap_or_else(|| copy_for_log(item, None)),
+                    "input_audio" => copy_for_log(item, input_audio_marker(object)),
+                    _ => copy_for_log(item, None),
+                };
+                copy.insert(key.clone(), field);
+            }
+            Value::Object(copy)
+        }
+        _ => value.clone(),
+    }
+}
+
+fn redact_inline_media(value: &mut Value, audio_marker: Option<String>) {
     match value {
         Value::String(text) => {
             if let Some((mime_type, data_len)) = data_url_media(text) {
@@ -96,26 +131,40 @@ fn redact_inline_media(value: &mut Value) {
         }
         Value::Array(values) => {
             for value in values {
-                redact_inline_media(value);
+                redact_inline_media(value, None);
             }
         }
         Value::Object(object) => {
-            if let Some((mime_type, data_len)) = inline_media(object) {
-                let marker = media_marker(mime_type, data_len);
+            if let Some(marker) = data_marker(object, audio_marker) {
                 object.insert("data".to_string(), Value::String(marker));
             }
-            if let Some((mime_type, data_len)) = input_audio_media(object)
-                && let Some(input_audio) =
-                    object.get_mut("input_audio").and_then(Value::as_object_mut)
-            {
-                let marker = media_marker(&mime_type, data_len);
-                input_audio.insert("data".to_string(), Value::String(marker));
-            }
-            for value in object.values_mut() {
-                redact_inline_media(value);
+            let mut audio = input_audio_marker(object);
+            for (key, value) in object {
+                let marker = if key == "input_audio" {
+                    audio.take()
+                } else {
+                    None
+                };
+                redact_inline_media(value, marker);
             }
         }
         _ => {}
+    }
+}
+
+fn input_audio_marker(object: &Map<String, Value>) -> Option<String> {
+    input_audio_media(object).map(|(mime, len)| media_marker(&mime, len))
+}
+
+fn data_marker(object: &Map<String, Value>, audio_marker: Option<String>) -> Option<String> {
+    // Preserve the order of redaction for mixed formats: input_audio first,
+    // then any explicit MIME type on the same object.
+    match inline_media(object) {
+        Some((mime, len)) => Some(media_marker(
+            mime,
+            audio_marker.as_ref().map_or(len, String::len),
+        )),
+        None => audio_marker,
     }
 }
 

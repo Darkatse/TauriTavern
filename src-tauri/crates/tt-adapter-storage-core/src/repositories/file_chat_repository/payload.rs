@@ -15,18 +15,18 @@ impl FileChatRepository {
         &self,
         fallback_character_name: &str,
         file_name: &str,
-        objects: &[Value],
+        objects: Vec<Value>,
     ) -> Result<Chat, DomainError> {
-        if objects.is_empty() {
+        let mut records = objects.into_iter();
+        let Some(mut metadata) = records.next() else {
             return Ok(Chat {
                 user_name: "User".into(),
                 character_name: fallback_character_name.into(),
                 file_name: Some(strip_jsonl_extension(file_name).to_owned()),
                 ..Default::default()
             });
-        }
+        };
 
-        let metadata = &objects[0];
         let user_name = metadata
             .get("user_name")
             .and_then(Value::as_str)
@@ -47,25 +47,25 @@ impl FileChatRepository {
             user_name,
             character_name,
             create_date,
+            messages: Vec::with_capacity(records.len()),
             file_name: Some(strip_jsonl_extension(file_name).to_string()),
             ..Default::default()
         };
 
-        if let Some(chat_metadata) = metadata.get("chat_metadata") {
-            chat.chat_metadata =
-                serde_json::from_value(chat_metadata.clone()).map_err(|error| {
-                    DomainError::InvalidData(format!(
-                        "Failed to parse chat metadata for {}: {}",
-                        file_name, error
-                    ))
-                })?;
+        if let Some(chat_metadata) = metadata.get_mut("chat_metadata") {
+            chat.chat_metadata = serde_json::from_value(chat_metadata.take()).map_err(|error| {
+                DomainError::InvalidData(format!(
+                    "Failed to parse chat metadata for {}: {}",
+                    file_name, error
+                ))
+            })?;
         }
 
-        for (index, obj) in objects.iter().enumerate().skip(1) {
-            let message = serde_json::from_value(obj.clone()).map_err(|error| {
+        for (index, obj) in records.enumerate() {
+            let message = serde_json::from_value(obj).map_err(|error| {
                 DomainError::InvalidData(format!(
                     "Failed to parse chat message at line {} for {}: {}",
-                    index + 1,
+                    index + 2,
                     file_name,
                     error
                 ))
@@ -117,8 +117,13 @@ impl FileChatRepository {
         let path = self
             .resolve_character_chat_path(character_name, &file_name)
             .await?;
-        let objects = read_payload(&path).await?;
-        self.parse_chat_from_payload(character_name, &file_name, &objects)
+        let objects = {
+            // On Windows replacing an open file can briefly hide its name.
+            #[cfg(windows)]
+            let _snapshot = self.acquire_payload_snapshot_lock(&path).await;
+            read_payload(&path).await?
+        };
+        self.parse_chat_from_payload(character_name, &file_name, objects)
     }
 
     /// Write a chat to a file
@@ -137,7 +142,6 @@ impl FileChatRepository {
         let path = self
             .resolve_character_chat_path(&chat.character_name, file_name)
             .await?;
-        let backup_key = self.get_cache_key(&chat.character_name, file_name)?;
 
         // Ensure the character directory exists
         let character_dir = self
@@ -161,10 +165,6 @@ impl FileChatRepository {
             }
             write_payload(&path, &objects).await?;
         }
-
-        // Update cache
-        let mut cache = self.memory_cache.lock().await;
-        cache.set(backup_key, chat.clone());
 
         Ok(())
     }

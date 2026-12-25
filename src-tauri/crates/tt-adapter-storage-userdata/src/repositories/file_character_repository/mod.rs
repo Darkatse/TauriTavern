@@ -24,7 +24,7 @@ pub struct FileCharacterRepository {
     default_avatar_path: PathBuf,
     avatar_images: Arc<dyn AvatarImageProcessor>,
     shallow_index_path: PathBuf,
-    shallow_index_cache: Arc<Mutex<Option<CharacterShallowIndexCache>>>,
+    shallow_index_cache: Mutex<Option<Arc<CharacterShallowIndexCache>>>,
     chat_aliases: SharedChatAliasStore,
     chat_repository: Arc<FileChatRepository>,
 }
@@ -40,8 +40,6 @@ impl FileCharacterRepository {
         chat_repository: Arc<FileChatRepository>,
     ) -> Self {
         let shallow_index_path = character_shallow_index_path_for_characters_dir(&characters_dir);
-        let shallow_index_cache = Arc::new(Mutex::new(None));
-
         Self {
             characters_dir,
             chats_dir,
@@ -49,9 +47,16 @@ impl FileCharacterRepository {
             default_avatar_path,
             avatar_images,
             shallow_index_path,
-            shallow_index_cache,
+            shallow_index_cache: Mutex::new(None),
             chat_aliases,
             chat_repository,
+        }
+    }
+
+    /// Release the idle projection without waiting for readers or invalidating the on-disk index.
+    pub fn release_memory_cache(&self) {
+        if let Ok(mut cache) = self.shallow_index_cache.try_lock() {
+            *cache = None;
         }
     }
 }

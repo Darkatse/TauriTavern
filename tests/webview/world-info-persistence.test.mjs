@@ -35,7 +35,8 @@ test('deleting characters keeps a shared lorebook until its last user is deleted
             case '/api/characters/all':
                 return window.Response.json(++listReads === 1 ? [] : characters);
             case '/api/groups/all': return window.Response.json([]);
-            case '/api/settings/get': return window.Response.json({ world_names: [...worlds] });
+            case '/api/worldinfo/list':
+                return window.Response.json([...worlds].map(file_id => ({ file_id, name: file_id, extensions: {} })));
             case '/api/settings/save': return window.Response.json({ tauritavern_settings_revision: { token: 'saved' } });
             case '/api/worldinfo/delete':
                 worlds.delete(body.name);
@@ -71,7 +72,9 @@ test('editing after a backend lorebook update preserves the new document', async
     const newDocument = { entries: { 0: entry(0, 'new content'), 1: entry(1, 'new entry') } };
     let saved;
     window.fetch = async (url, init) => {
-        if (url === '/api/settings/get') return new window.Response(JSON.stringify({ world_names: ['Book'] }));
+        if (url === '/api/worldinfo/list') {
+            return new window.Response(JSON.stringify([{ file_id: 'Book', name: 'Book', extensions: {} }]));
+        }
         if (url === '/api/worldinfo/get') return new window.Response(JSON.stringify(newDocument));
         if (url === '/api/worldinfo/edit') {
             saved = JSON.parse(init.body).data;
@@ -112,7 +115,9 @@ test('applying the current sorting gives every entry of a large lorebook its own
         [uid, { ...structuredClone(worldInfo.newWorldInfoEntryTemplate), uid }]));
     let saved;
     window.fetch = async (url, init) => {
-        if (url === '/api/settings/get') return window.Response.json({ world_names: ['Book'] });
+        if (url === '/api/worldinfo/list') {
+            return window.Response.json([{ file_id: 'Book', name: 'Book', extensions: {} }]);
+        }
         if (url === '/api/worldinfo/edit') {
             saved = JSON.parse(init.body).data;
             return window.Response.json({});

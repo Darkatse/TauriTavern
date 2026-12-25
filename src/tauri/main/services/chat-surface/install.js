@@ -22,6 +22,7 @@ export const CHAT_LAYOUT_CHANGED_EVENT = 'sillytavern:chat-layout-changed';
  *
  * @param {{
  *   root: HTMLElement;
+ *   managedRuntimeLimit?: number;
  *   getMessages: () => any[];
  *   prepareMaterializeOptions: (input: { messages: any[]; messageIds: number[] }) => Promise<Map<number, any>>;
  *   materializeMessage: (input: any) => any;
@@ -35,6 +36,7 @@ export const CHAT_LAYOUT_CHANGED_EVENT = 'sillytavern:chat-layout-changed';
  */
 export function installChatSurfaceRuntime({
     root,
+    managedRuntimeLimit,
     getMessages,
     prepareMaterializeOptions,
     materializeMessage,
@@ -173,7 +175,10 @@ export function installChatSurfaceRuntime({
     /** @param {boolean} managed */
     function prepareRuntimeAdmission(managed) {
         if (activeController.getMountedMessageIds().length === 0) {
-            activeController.configureRuntimeAdmission({ mode: managed ? 'managed' : 'eager' });
+            const mode = managed ? 'managed' : 'eager';
+            activeController.configureRuntimeAdmission(managed && managedRuntimeLimit !== undefined
+                ? { mode, maxActive: managedRuntimeLimit }
+                : { mode });
         }
     }
 

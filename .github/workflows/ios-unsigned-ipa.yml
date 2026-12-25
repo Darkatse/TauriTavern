@@ -1,0 +1,125 @@
+name: Build Unsigned iOS IPA (Device Test)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - ios-memory-dev
+
+concurrency:
+  group: ios-unsigned-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-ios-ipa:
+    name: Build unsigned iOS arm64 IPA
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: always
+      TAURITAVERN_IOS_POLICY_PROFILE: full
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select latest installed Xcode
+        shell: bash
+        run: |
+          set -euo pipefail
+          ls -d /Applications/Xcode*.app || true
+          LATEST_XCODE="$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -n 1)"
+          if [[ -n "$LATEST_XCODE" ]]; then
+            sudo xcode-select -s "$LATEST_XCODE"
+          fi
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Install stable Rust with iOS arm64 target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - name: Cache Rust build artifacts
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+
+      - name: Setup pnpm and Node.js
+        uses: pnpm/setup@v2
+        with:
+          runtime: node@22
+          cache: true
+          install: false
+
+      - name: Install JS dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build frontend production bundles
+        run: pnpm run web:build
+
+      - name: Enable HTTP access for standard mobile bundle
+        run: ./scripts/ci/configure-mobile-http.sh enable ios
+
+      - name: Ensure gen/apple/assets directory exists for Xcode
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p src-tauri/crates/tauritavern/gen/apple/assets
+
+      - name: Archive unsigned iOS app via xcodebuild
+        shell: bash
+        env:
+          TAURITAVERN_SKIP_WEB_BUILD: "1"
+        run: |
+          set -euo pipefail
+          export PATH="$GITHUB_WORKSPACE/scripts/macos:$PATH"
+          ARCHIVE_PATH="$RUNNER_TEMP/TauriTavern.xcarchive"
+          xcodebuild archive \
+            -project src-tauri/crates/tauritavern/gen/apple/tauritavern.xcodeproj \
+            -scheme tauritavern_iOS \
+            -configuration release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -archivePath "$ARCHIVE_PATH" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE_SPECIFIER=""
+
+      - name: Package unsigned IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP_PATH="$RUNNER_TEMP/TauriTavern.xcarchive/Products/Applications/TauriTavern.app"
+          test -d "$APP_PATH"
+          test -f "$APP_PATH/TauriTavern"
+          if [[ ! -d "$APP_PATH/default" ]]; then
+            echo "Copying bundled default/ resources into TauriTavern.app"
+            cp -R default "$APP_PATH/default"
+          fi
+          if [[ ! -d "$APP_PATH/frontend-templates" ]]; then
+            echo "Copying bundled frontend-templates/ resources into TauriTavern.app"
+            cp -R src/scripts/templates "$APP_PATH/frontend-templates"
+          fi
+          ls -la "$APP_PATH"
+          STAGE_DIR="$RUNNER_TEMP/ipa-stage"
+          rm -rf "$STAGE_DIR"
+          mkdir -p "$STAGE_DIR/Payload"
+          cp -R "$APP_PATH" "$STAGE_DIR/Payload/TauriTavern.app"
+          mkdir -p dist-ios
+          SHORT_SHA="${GITHUB_SHA::7}"
+          IPA_NAME="TauriTavern-ios-memory-dev-${SHORT_SHA}-unsigned.ipa"
+          (cd "$STAGE_DIR" && zip -qry "$GITHUB_WORKSPACE/dist-ios/$IPA_NAME" Payload)
+          ls -lh "dist-ios/$IPA_NAME"
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TauriTavern-ios-memory-dev-unsigned-ipa
+          path: dist-ios/*.ipa
+          if-no-files-found: error
+          retention-days: 7

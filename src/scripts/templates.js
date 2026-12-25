@@ -8,6 +8,27 @@ import { invoke } from '../tauri-bridge.js';
  * @description Cache for Handlebars templates.
  */
 const TEMPLATE_CACHE = new Map();
+const IOS_TEMPLATE_LIMIT = 48;
+
+export function clearTemplateCache() {
+    TEMPLATE_CACHE.clear();
+}
+
+function getCachedTemplate(key) {
+    const template = TEMPLATE_CACHE.get(key);
+    if (template && hostPlatform() === 'ios') {
+        TEMPLATE_CACHE.delete(key);
+        TEMPLATE_CACHE.set(key, template);
+    }
+    return template;
+}
+
+function cacheTemplate(key, template) {
+    TEMPLATE_CACHE.set(key, template);
+    if (TEMPLATE_CACHE.size > IOS_TEMPLATE_LIMIT && hostPlatform() === 'ios') {
+        TEMPLATE_CACHE.delete(TEMPLATE_CACHE.keys().next().value);
+    }
+}
 
 /**
  * Loads a URL content using XMLHttpRequest synchronously.
@@ -109,11 +130,11 @@ async function getTemplateContent(templateId, fullPath) {
 export async function renderTemplateAsync(templateId, templateData = {}, sanitize = true, localize = true, fullPath = false) {
     async function fetchTemplateAsync(pathOrId) {
         const cacheKey = fullPath ? pathOrId : `tauri:${pathOrId}`;
-        let template = TEMPLATE_CACHE.get(cacheKey);
+        let template = getCachedTemplate(cacheKey);
         if (!template) {
             const templateContent = await getTemplateContent(pathOrId, fullPath);
             template = Handlebars.compile(templateContent);
-            TEMPLATE_CACHE.set(cacheKey, template);
+            cacheTemplate(cacheKey, template);
         }
         return template;
     }
@@ -150,11 +171,11 @@ export async function renderTemplateAsync(templateId, templateData = {}, sanitiz
  */
 export function renderTemplate(templateId, templateData = {}, sanitize = true, localize = true, fullPath = false) {
     function fetchTemplateSync(pathToTemplate) {
-        let template = TEMPLATE_CACHE.get(pathToTemplate);
+        let template = getCachedTemplate(pathToTemplate);
         if (!template) {
             const templateContent = getUrlSync(pathToTemplate);
             template = Handlebars.compile(templateContent);
-            TEMPLATE_CACHE.set(pathToTemplate, template);
+            cacheTemplate(pathToTemplate, template);
         }
         return template;
     }

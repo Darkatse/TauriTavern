@@ -1,7 +1,7 @@
-use candle_core::{DType, Device, Result, Tensor};
+use candle_core::{DType, Device, Module, Result, Tensor};
 use candle_nn::attention::{AttnMask, flash_attn, flash_attn_varlen_cpu};
 use candle_nn::rotary_emb::rope_thd;
-use candle_nn::{Embedding, VarBuilder};
+use candle_nn::{Activation, Embedding, Linear, VarBuilder, linear_no_bias};
 
 use super::MAX_TOKENS;
 
@@ -20,23 +20,63 @@ pub(super) struct Rope {
 
 impl Rope {
     pub(super) fn new(theta: f64, head_dim: usize, device: &Device) -> Result<Self> {
+        Self::with_table(theta, head_dim, device, MAX_TOKENS, DType::F32)
+    }
+
+    pub(super) fn with_table(
+        theta: f64,
+        head_dim: usize,
+        device: &Device,
+        positions: usize,
+        dtype: DType,
+    ) -> Result<Self> {
         let inv_freq: Vec<f32> = (0..head_dim)
             .step_by(2)
             .map(|i| 1.0 / theta.powf(i as f64 / head_dim as f64) as f32)
             .collect();
         let inv_freq = Tensor::from_vec(inv_freq, (1, head_dim / 2), device)?;
-        let positions = Tensor::arange(0, MAX_TOKENS as u32, device)?
+        let positions = Tensor::arange(0, positions as u32, device)?
             .to_dtype(DType::F32)?
-            .reshape((MAX_TOKENS, 1))?;
+            .reshape((positions, 1))?;
         let freqs = positions.matmul(&inv_freq)?;
         Ok(Self {
-            cos: freqs.cos()?,
-            sin: freqs.sin()?,
+            cos: freqs.cos()?.to_dtype(dtype)?,
+            sin: freqs.sin()?.to_dtype(dtype)?,
         })
     }
 
     pub(super) fn apply(&self, x: &Tensor) -> Result<Tensor> {
         rope_thd(&x.contiguous()?, &self.cos, &self.sin)
+    }
+}
+
+pub(super) struct GatedMlp {
+    gate_proj: Linear,
+    up_proj: Linear,
+    down_proj: Linear,
+    act: Activation,
+}
+
+impl GatedMlp {
+    pub(super) fn new(
+        hidden: usize,
+        intermediate: usize,
+        act: Activation,
+        vb: VarBuilder,
+    ) -> Result<Self> {
+        Ok(Self {
+            gate_proj: linear_no_bias(hidden, intermediate, vb.pp("gate_proj"))?,
+            up_proj: linear_no_bias(hidden, intermediate, vb.pp("up_proj"))?,
+            down_proj: linear_no_bias(intermediate, hidden, vb.pp("down_proj"))?,
+            act,
+        })
+    }
+}
+
+impl Module for GatedMlp {
+    fn forward(&self, x: &Tensor) -> Result<Tensor> {
+        (x.apply(&self.gate_proj)?.apply(&self.act)? * x.apply(&self.up_proj)?)?
+            .apply(&self.down_proj)
     }
 }
 

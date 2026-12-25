@@ -65,19 +65,18 @@ export function addLocaleData(localeId, data) {
  */
 const observer = new MutationObserver(mutations => {
     mutations.forEach(mutation => {
+        if (mutation.type === 'attributes') {
+            if (mutation.target instanceof Element) translateElement(mutation.target);
+            return;
+        }
         mutation.addedNodes.forEach(node => {
             if (node.nodeType === Node.ELEMENT_NODE && node instanceof Element) {
                 if (node.hasAttribute('data-i18n')) {
                     translateElement(node);
                 }
-                node.querySelectorAll('[data-i18n]').forEach(element => {
-                    translateElement(element);
-                });
+                if (node.childElementCount) node.querySelectorAll('[data-i18n]').forEach(translateElement);
             }
         });
-        if (mutation.attributeName === 'data-i18n' && mutation.target instanceof Element && mutation.target.hasAttribute('data-i18n')) {
-            translateElement(mutation.target);
-        }
     });
 });
 
@@ -212,17 +211,20 @@ function splitDataI18nKeys(value) {
  * @param {Element} element The element to translate
  */
 function translateElement(element) {
-    const keys = splitDataI18nKeys(element.getAttribute('data-i18n')); // Multi-key entries are ; delimited
+    // A plugin may have removed the attribute before the observer runs.
+    const value = element.getAttribute('data-i18n');
+    if (!value) return;
+    const keys = splitDataI18nKeys(value);
     for (const key of keys) {
         const attributeMatch = key.match(/\[(\S+)\](.+)/); // [attribute]key
         if (attributeMatch) { // attribute-tagged key
             const localizedValue = localeData?.[attributeMatch[2]];
-            if (localizedValue || localizedValue === '') {
+            if ((localizedValue || localizedValue === '') && element.getAttribute(attributeMatch[1]) !== localizedValue) {
                 element.setAttribute(attributeMatch[1], localizedValue);
             }
         } else { // No attribute tag, treat as 'text'
             const localizedValue = localeData?.[key];
-            if (localizedValue || localizedValue === '') {
+            if ((localizedValue || localizedValue === '') && (element.childElementCount || element.textContent !== localizedValue)) {
                 element.textContent = localizedValue;
             }
         }

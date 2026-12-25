@@ -1,5 +1,5 @@
-import { doExtrasFetch, getApiUrl, modules } from '../../extensions.js';
-import { saveTtsProviderSettings } from './index.js';
+import { doExtrasFetch } from '../../extensions.js';
+import { bindExtrasTtsEndpoint, saveTtsProviderSettings } from './index.js';
 
 export { XTTSTtsProvider };
 
@@ -163,16 +163,11 @@ class XTTSTtsProvider {
             }
         }
 
-        const apiCheckInterval = setInterval(() => {
-            // Use Extras API if TTS support is enabled
-            if (modules.includes('tts') || modules.includes('xtts-tts')) {
-                const baseUrl = new URL(getApiUrl());
-                baseUrl.pathname = '/api/tts';
-                this.settings.provider_endpoint = baseUrl.toString();
-                $('#xtts_tts_endpoint').val(this.settings.provider_endpoint);
-                clearInterval(apiCheckInterval);
-            }
-        }, 2000);
+        this.unbindExtras?.();
+        this.unbindExtras = bindExtrasTtsEndpoint('xtts-tts', endpoint => {
+            this.settings.provider_endpoint = endpoint;
+            $('#xtts_tts_endpoint').val(endpoint);
+        });
 
         // Set initial values from the settings
         $('#xtts_tts_endpoint').val(this.settings.provider_endpoint);
@@ -212,6 +207,10 @@ class XTTSTtsProvider {
         await this.checkReady();
 
         console.debug('XTTS: Settings loaded');
+    }
+
+    dispose() {
+        this.unbindExtras?.();
     }
 
     // Perform a simple readiness check by trying to fetch voiceIds

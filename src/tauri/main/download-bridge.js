@@ -28,6 +28,7 @@ export function createDownloadBridge({
 
         const nextState = {
             currentDocument: null,
+            blobUrls: null,
             documentListener: null,
             contextMenuListener: null,
             patchedCreateObjectURL: null,
@@ -94,7 +95,7 @@ export function createDownloadBridge({
     }
 
     function readDownloadBlob(targetWindow, href) {
-        const trackedBlob = href.startsWith('blob:') ? trackedBlobUrls.get(href) : null;
+        const trackedBlob = href.startsWith('blob:') ? trackedBlobUrls.get(href)?.blob : null;
         return trackedBlob ? Promise.resolve(trackedBlob) : readHrefAsBlob(targetWindow, href);
     }
 
@@ -249,8 +250,10 @@ export function createDownloadBridge({
             const delegateCreateObjectURL = currentCreateObjectURL.bind(urlApi);
             const patchedCreateObjectURL = function patchedCreateObjectURL(value) {
                 const objectUrl = delegateCreateObjectURL(value);
-                if (typeof objectUrl === 'string' && objectUrl.startsWith('blob:') && isBlobLike(value)) {
-                    trackedBlobUrls.set(objectUrl, value);
+                const owner = state.blobUrls;
+                if (owner && typeof objectUrl === 'string' && objectUrl.startsWith('blob:') && isBlobLike(value)) {
+                    owner.add(objectUrl);
+                    trackedBlobUrls.set(objectUrl, { blob: value, owner });
                 }
                 return objectUrl;
             };
@@ -266,7 +269,9 @@ export function createDownloadBridge({
         if (typeof currentRevokeObjectURL === 'function' && state.patchedRevokeObjectURL !== currentRevokeObjectURL) {
             const delegateRevokeObjectURL = currentRevokeObjectURL.bind(urlApi);
             const patchedRevokeObjectURL = function patchedRevokeObjectURL(objectUrl) {
-                trackedBlobUrls.delete(String(objectUrl || ''));
+                const href = String(objectUrl || '');
+                trackedBlobUrls.get(href)?.owner.delete(href);
+                trackedBlobUrls.delete(href);
                 return delegateRevokeObjectURL(objectUrl);
             };
 
@@ -312,6 +317,17 @@ export function createDownloadBridge({
                 // Ignore detached documents.
             }
         }
+
+        // Same-origin frames can download or revoke each other's URLs. When a frame goes
+        // away the browser releases its URLs without calling the patched revokeObjectURL.
+        const blobUrls = new Set();
+        state.blobUrls = blobUrls;
+        targetWindow.addEventListener('pagehide', event => {
+            if (event.persisted) return;
+            for (const href of blobUrls) trackedBlobUrls.delete(href);
+            blobUrls.clear();
+            if (state.blobUrls === blobUrls) state.blobUrls = null;
+        });
 
         const documentListener = (event) => {
             const anchorElement = resolveDownloadAnchor(targetWindow, event.target);

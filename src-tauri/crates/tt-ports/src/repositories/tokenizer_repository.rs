@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use async_trait::async_trait;
 use serde_json::Value;
 
@@ -12,35 +14,38 @@ pub struct Estimated<T> {
     pub fallback: bool,
 }
 
-/// Tokenizers by model name. Counts are estimates; `encode` and `decode` are exact.
-///
-/// The other methods use the tokenizer that `ensure_model_ready` prepared for the name.
+/// Resolves a tokenizer once for a request.
 #[async_trait]
 pub trait TokenizerRepository: Send + Sync {
     /// Prepares the tokenizer of the model the name resolves to. A name no tokenizer is known for
     /// uses the o200k tokenizer.
-    async fn ensure_model_ready(&self, model: &str) -> Result<(), DomainError>;
+    async fn prepare_model(
+        self: Arc<Self>,
+        model: &str,
+    ) -> Result<Arc<dyn PreparedTokenizer>, DomainError>;
+}
 
-    fn encode(&self, model: &str, text: &str) -> Result<Vec<u32>, DomainError>;
+/// A request keeps its tokenizer (and fallback status) even when another model
+/// replaces it in the repository's cache before the blocking work starts.
+pub trait PreparedTokenizer: Send + Sync {
+    fn encode(&self, text: &str) -> Result<Vec<u32>, DomainError>;
 
-    fn decode(&self, model: &str, token_ids: &[u32]) -> Result<String, DomainError>;
+    fn decode(&self, token_ids: &[u32]) -> Result<String, DomainError>;
 
     /// Estimates each request, a list of OpenAI-style messages, with the tokens that frame each
     /// message and the reply.
     fn estimate_messages(
         &self,
-        model: &str,
         requests: &[&[Value]],
     ) -> Result<Estimated<Vec<usize>>, DomainError>;
 
     /// Estimates plain text, without message framing.
-    fn estimate_text(&self, model: &str, text: &str) -> Result<Estimated<usize>, DomainError>;
+    fn estimate_text(&self, text: &str) -> Result<Estimated<usize>, DomainError>;
 
     /// Estimates `base` followed by each prefix of `suffixes`, as a message of only that content.
     /// Empty text is zero. Once an estimate reaches `stop_at`, the remaining entries repeat it.
     fn estimate_text_prefixes(
         &self,
-        model: &str,
         base: &str,
         suffixes: &[String],
         stop_at: Option<usize>,

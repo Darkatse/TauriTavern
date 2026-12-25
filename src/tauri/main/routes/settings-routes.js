@@ -1,5 +1,5 @@
 import { commitBytes } from '../services/files/byte-commit.js';
-import { textFragmentsToByteChunks } from '../kernel/utf8.js';
+import { consumeTextFragments } from '../kernel/utf8.js';
 
 const PROVIDER_METADATA_SECRET_KEYS = new Set([
     'api_key_openrouter',
@@ -45,7 +45,7 @@ export function registerSettingsRoutes(router, context, { jsonResponse }) {
         }
         const result = await commitBytes({
             begin: () => context.invokeTransport('begin_settings_commit', { expectedRevision }),
-            frames: maxBytes => textFragmentsToByteChunks([text], maxBytes),
+            frames: maxBytes => consumeTextFragments([text], maxBytes),
             append: (data, options) => context.invokeTransport('append_settings_commit_chunk', data, options),
             finish: (sessionId, expectedSize) => context.invokeTransport('finish_settings_commit', {
                 sessionId,

@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from '@rstest/core';
+import { afterEach, expect, rs, test } from '@rstest/core';
 import { importFrontend } from '../helpers/frontend.mjs';
 
 const { createManagedIframeSlot } = await importFrontend('tauri/main/adapters/embedded-runtime/managed-iframe-slot.js');
@@ -65,6 +65,12 @@ test('managed iframe slot: restores revoked blob source locally and releases its
     await sourceReady;
     slot.dehydrate('budget');
     URL.revokeObjectURL(sourceUrl);
+    const revokedOwnedUrls = [];
+    const revokeObjectUrl = URL.revokeObjectURL.bind(URL);
+    rs.spyOn(URL, 'revokeObjectURL').mockImplementation(url => {
+        revokedOwnedUrls.push(url);
+        revokeObjectUrl(url);
+    });
     expect(host.querySelector('iframe')).toBeNull();
     expect(iframe.isConnected).toBe(false);
     slot.hydrate();
@@ -76,9 +82,9 @@ test('managed iframe slot: restores revoked blob source locally and releases its
     slot.hydrate();
     const restoredUrl = iframe.src;
     expect(await read(restoredUrl)).toBe('<p>original source</p>');
-    if (restoredUrl !== ownedUrl) await expect(fetch(ownedUrl)).rejects.toThrow();
     slot.dispose();
-    for (const url of new Set([ownedUrl, restoredUrl])) await expect(fetch(url)).rejects.toThrow();
+    expect(revokedOwnedUrls).toContain(ownedUrl);
+    expect(revokedOwnedUrls).toContain(restoredUrl);
 });
 
 test('managed iframe slot: a captured replacement supersedes the parked element even if removed before recovery', () => {

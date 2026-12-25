@@ -10,6 +10,9 @@ use crate::dto::generation_stream_dto::{
 use crate::errors::ApplicationError;
 
 const READ_BATCH_SIZE: usize = 64;
+// Large inline media can otherwise duplicate the whole replay buffer for one IPC call.
+// A single event always goes through intact, even if it exceeds this target.
+const READ_BATCH_BYTES: usize = 256 * 1024;
 const MAX_REPLAY_BYTES: usize = 16 * 1024 * 1024;
 const PROVIDER_DONE_SENTINEL: &str = "[DONE]";
 
@@ -243,12 +246,15 @@ impl StreamSession {
             }
             state.acknowledged_seq = after_seq;
 
-            let events = state
-                .events
-                .iter()
-                .take(READ_BATCH_SIZE)
-                .cloned()
-                .collect::<Vec<_>>();
+            let mut bytes = 0;
+            let mut events = Vec::with_capacity(state.events.len().min(READ_BATCH_SIZE));
+            for event in state.events.iter().take(READ_BATCH_SIZE) {
+                bytes += event.buffered_bytes();
+                if !events.is_empty() && bytes > READ_BATCH_BYTES {
+                    break;
+                }
+                events.push(event.clone());
+            }
             if let Some(event) = events.last() {
                 state.delivered_seq = state.delivered_seq.max(event.seq());
             }
@@ -328,6 +334,33 @@ mod tests {
         let acknowledged = session.read(3).await.unwrap();
         assert!(acknowledged.events.is_empty());
         assert_eq!(acknowledged.status, GenerationStreamStatusDto::Done);
+    }
+
+    #[tokio::test]
+    async fn large_frames_remain_whole_and_replayable_across_read_boundaries() {
+        let (session, _) = StreamSession::new();
+        let frames = [
+            "中".repeat(50_000),
+            "文".repeat(50_000),
+            "x".repeat(300_000),
+        ];
+        for frame in &frames {
+            session.append(frame.clone()).await.unwrap();
+        }
+        session.finish().await;
+        for (cursor, expected) in frames.iter().enumerate() {
+            let cursor = cursor as u64;
+            let read = session.read(cursor).await.unwrap();
+            assert_eq!(read, session.read(cursor).await.unwrap());
+            assert!(
+                matches!(read.events.as_slice(), [GenerationStreamEventDto::Chunk { seq, data }]
+                if *seq == cursor + 1 && data == expected)
+            );
+        }
+        assert!(matches!(
+            session.read(3).await.unwrap().events.as_slice(),
+            [GenerationStreamEventDto::Done { seq: 4 }]
+        ));
     }
 
     #[tokio::test]

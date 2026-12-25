@@ -3,8 +3,8 @@ import { extractJsonFromData, extractMessageFromData, getGenerateUrl, getRequest
 import { getTextGenServer, createTextGenGenerationData, setting_names, textgenerationwebui_settings } from './textgen-settings.js';
 import { extractReasoningFromData } from './reasoning.js';
 import { formatInstructModeChat, formatInstructModePrompt, getInstructStoppingSequences } from './instruct-mode.js';
-import { getStreamingReply, tryParseStreamingError, createGenerationParameters, settingsToUpdate, oai_settings } from './openai.js';
-import EventSourceStream from './sse-stream.js';
+import { getStreamingReply, checkStreamingError, tryParseStreamingError, createGenerationParameters, settingsToUpdate, oai_settings } from './openai.js';
+import EventSourceStream, { readGenerationEvents } from './sse-stream.js';
 import { getChatCompletionRequestContext } from './tauritavern/provider-replay.js';
 
 // #region Type Definitions
@@ -160,21 +160,13 @@ export class TextCompletionService {
             throw new Error(`Got response status ${response.status}`);
         }
 
-        const eventStream = new EventSourceStream();
-        response.body.pipeThrough(eventStream);
-        const reader = eventStream.readable.getReader();
+        const events = response.body.pipeThrough(new EventSourceStream());
         return async function* streamData() {
             let text = '';
             const swipes = [];
             const state = { reasoning: '' };
-            while (true) {
-                const { done, value } = await reader.read();
-                if (done) return;
-                if (value.data === '[DONE]') return;
-
-                tryParseStreamingError(response, value.data, { quiet: true });
-
-                let data = JSON.parse(value.data);
+            yield* readGenerationEvents(events, signal, data => {
+                checkStreamingError(response, data, { quiet: true });
 
                 if (data?.choices?.[0]?.index > 0) {
                     const swipeIndex = data.choices[0].index - 1;
@@ -188,8 +180,8 @@ export class TextCompletionService {
                     state.reasoning += data?.choices?.[0]?.reasoning ?? data?.choices?.[0]?.thinking ?? '';
                 }
 
-                yield { text, swipes, state };
-            }
+                return { text, swipes, state };
+            });
         };
     }
 
@@ -513,20 +505,13 @@ export class ChatCompletionService {
             throw new Error(`Got response status ${response.status}`);
         }
 
-        const eventStream = new EventSourceStream();
-        response.body.pipeThrough(eventStream);
-        const reader = eventStream.readable.getReader();
+        const events = response.body.pipeThrough(new EventSourceStream());
         return async function* streamData() {
             let text = '';
             const swipes = [];
             const state = { reasoning: '', images: [], signature: '', toolSignatures: {} };
-            while (true) {
-                const { done, value } = await reader.read();
-                if (done) return;
-                const rawData = value.data;
-                if (rawData === '[DONE]') return;
-                tryParseStreamingError(response, rawData, { quiet: true });
-                const parsed = JSON.parse(rawData);
+            yield* readGenerationEvents(events, signal, parsed => {
+                checkStreamingError(response, parsed, { quiet: true });
 
                 const reply = getStreamingReply(parsed, state, {
                     ...requestContext,
@@ -539,8 +524,8 @@ export class ChatCompletionService {
                     text += reply;
                 }
 
-                yield { text, swipes: swipes, state };
-            }
+                return { text, swipes: swipes, state };
+            });
         };
     }
 

@@ -9,9 +9,6 @@ import { renderTemplateAsync } from './templates.js';
 import { getFriendlyTokenizerName, getTokenCountAsync } from './tokenizers.js';
 import { copyText, uuidv4 } from './utils.js';
 
-let PromptArrayItemForRawPromptDisplay;
-let priorPromptArrayItemForRawPromptDisplay;
-
 // Keep the upstream storage namespace so legacy SillyTavern itemized prompts can be migrated in-place.
 const promptStorage = localforage.createInstance({ name: 'SillyTavern_Prompts' });
 
@@ -32,24 +29,44 @@ export let itemizedPrompts = /** @type {ItemizedPromptIndexEntry[]} */ ([]);
 /** @type {string|null} */
 let activeChatId = null;
 /** @type {Map<number, string>} */
-let recordIdByMesId = new Map();
+const recordIdByMesId = new Map();
 /** @type {Promise<unknown>} */
 // Serialize index writes to keep localforage updates ordered when multiple upserts happen rapidly.
 let indexWriteChain = Promise.resolve();
 
-/** @type {Map<string, any>} */
+/** @type {Map<string, { chatId: string, record: any }>} */
 const pendingRecordWrites = new Map();
 
-/** @type {Map<string, { chatId: string, entriesSnapshot: ItemizedPromptIndexEntry[] }>} */
+// Only outstanding text edits need a token. A newer generation can reuse the
+// record ID and finish saving before a stale storage read returns.
+/** @type {Map<string, symbol>} */
+const pendingEditReads = new Map();
+
+/** @type {Map<string, ItemizedPromptIndexEntry[]>} */
 const pendingIndexWrites = new Map();
 
+// The idle writer can finish before the corresponding chat save gets its turn.
+// Keep that save cancellable without retaining its old index or prompt records.
+/** @type {Set<{ sourceChatId: string, targetChatId: string }>} */
+const stagedSaves = new Set();
+
+// Retire only keys, never the large records. Publish the shortened index first,
+// so an interrupted save cannot leave the previous index pointing to deleted data.
+/** @type {Map<string, string[]>} */
+const pendingRecordRemovals = new Map();
+const REMOVAL_BATCH_SIZE = 8;
+
+function hasPendingWrites() {
+    return pendingRecordWrites.size || pendingIndexWrites.size || pendingRecordRemovals.size;
+}
+
 let flushScheduled = false;
-let flushRunning = false;
 /** @type {Promise<void> | null} */
 let activeFlushPromise = null;
 
 function scheduleFlush() {
-    if (flushScheduled) {
+    // An active writer schedules its own continuation when the budget runs out.
+    if (flushScheduled || activeFlushPromise) {
         return;
     }
 
@@ -67,26 +84,25 @@ function scheduleFlush() {
  * @param {IdleDeadline | null} deadline
  */
 function flushPendingWrites(deadline) {
-    if (flushRunning) {
-        scheduleFlush();
+    flushScheduled = false;
+    if (activeFlushPromise || !hasPendingWrites()) {
         return;
     }
 
-    flushScheduled = false;
     void runPendingWritesFlush(deadline)
         .catch(error => console.warn('Failed to flush Prompt Inspector data:', error));
 }
 
 /**
  * @param {IdleDeadline | null} deadline
- * @param {{ drainAll?: boolean }} [options]
+ * @param {{ drainAll?: boolean, clone?: () => Promise<void> }} [options]
  */
-function runPendingWritesFlush(deadline, { drainAll = false } = {}) {
-    flushRunning = true;
-    activeFlushPromise = flushPendingWritesImpl(deadline, { drainAll }).finally(() => {
-        flushRunning = false;
+function runPendingWritesFlush(deadline, { drainAll = false, clone } = {}) {
+    const writing = flushPendingWritesImpl(deadline, { drainAll });
+    // A deletion must wait for a branch that has already started writing records.
+    activeFlushPromise = (clone ? writing.then(clone) : writing).finally(() => {
         activeFlushPromise = null;
-        if (pendingRecordWrites.size > 0 || pendingIndexWrites.size > 0) {
+        if (hasPendingWrites()) {
             scheduleFlush();
         }
     });
@@ -95,15 +111,17 @@ function runPendingWritesFlush(deadline, { drainAll = false } = {}) {
 }
 
 async function waitForActiveFlush() {
-    while (flushRunning && activeFlushPromise) {
+    while (activeFlushPromise) {
         await activeFlushPromise;
     }
 }
 
-async function flushPendingWritesDurable() {
-    await waitForActiveFlush();
-    flushScheduled = false;
-    await runPendingWritesFlush(null, { drainAll: true });
+async function flushPendingWritesDurable(clone) {
+    // Check and claim the writer in the same turn when several saves are waiting.
+    while (activeFlushPromise) {
+        await activeFlushPromise;
+    }
+    await runPendingWritesFlush(null, { drainAll: true, clone });
 }
 
 /**
@@ -114,10 +132,15 @@ async function flushPendingWritesImpl(deadline, { drainAll = false } = {}) {
     const start = performance.now();
     const budgetMs = 8;
 
-    while (pendingRecordWrites.size > 0) {
-        const [recordKey, record] = pendingRecordWrites.entries().next().value;
-        pendingRecordWrites.delete(recordKey);
-        await promptStorage.setItem(recordKey, record);
+    while (hasPendingWrites()) {
+        if (pendingRecordWrites.size || pendingIndexWrites.size) {
+            await flushNextWrite();
+        } else {
+            const [chatId, keys] = pendingRecordRemovals.entries().next().value;
+            const batch = keys.splice(-REMOVAL_BATCH_SIZE);
+            if (!keys.length) pendingRecordRemovals.delete(chatId);
+            await removePromptBatch(batch);
+        }
 
         if (!drainAll && deadline && typeof deadline.timeRemaining === 'function' && deadline.timeRemaining() < 1) {
             break;
@@ -127,39 +150,90 @@ async function flushPendingWritesImpl(deadline, { drainAll = false } = {}) {
             break;
         }
     }
+}
 
-    while (pendingIndexWrites.size > 0 && pendingRecordWrites.size === 0) {
-        const [chatId, next] = pendingIndexWrites.entries().next().value;
-        pendingIndexWrites.delete(chatId);
-        await enqueueIndexWrite(next.chatId, next.entriesSnapshot);
-
-        if (!drainAll && deadline && typeof deadline.timeRemaining === 'function' && deadline.timeRemaining() < 1) {
-            break;
-        }
-
-        if (!drainAll && performance.now() - start > budgetMs) {
-            break;
+async function flushNextWrite() {
+    const recordsFirst = pendingRecordWrites.size > 0;
+    const pending = recordsFirst ? pendingRecordWrites : pendingIndexWrites;
+    const [key, entry] = pending.entries().next().value;
+    // A replacement or deletion supersedes the in-flight entry, even on error.
+    for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+            if (recordsFirst) await promptStorage.setItem(key, entry.record);
+            else await enqueueIndexWrite(key, entry);
+            if (pending.get(key) === entry) pending.delete(key);
+            return;
+        } catch (error) {
+            if (pending.get(key) !== entry) return;
+            if (attempt === 0) {
+                console.warn('Retrying Prompt Inspector write:', error);
+                continue;
+            }
+            // Keep the last committed index intact. Release only this chat's
+            // derived data until it is loaded again, even if a save is queued.
+            const chatId = recordsFirst ? entry.chatId : key;
+            cancelPendingWritesForChat(chatId);
+            if (activeChatId === chatId) clearActiveIndex();
+            throw error;
         }
     }
+}
+
+async function removePromptBatch(keys) {
+    // Wait for every transaction before allowing a later save or branch to run.
+    const results = await Promise.allSettled(keys.map(key => promptStorage.removeItem(key)));
+    const failure = results.find(result => result.status === 'rejected');
+    if (failure) throw failure.reason;
+}
+
+function copyIndex(entries) {
+    return entries.map(({ mesId, recordId }) => ({ mesId, recordId }));
+}
+
+export function captureItemizedPromptsSaveSnapshot(chatId) {
+    return chatId && chatId === activeChatId ? copyIndex(itemizedPrompts) : null;
 }
 
 function requestIndexWrite(chatId, entries) {
-    const snapshot = entries.map((entry) => ({ mesId: entry.mesId, recordId: entry.recordId }));
-    pendingIndexWrites.set(chatId, { chatId, entriesSnapshot: snapshot });
+    const snapshot = copyIndex(entries);
+    pendingIndexWrites.set(chatId, snapshot);
+    scheduleFlush();
+    return snapshot;
+}
+
+function requestRecordWrite(chatId, recordId, record) {
+    const key = getRecordKey(chatId, recordId);
+    pendingEditReads.delete(key);
+    pendingRecordWrites.set(key, { chatId, record });
     scheduleFlush();
 }
 
-function requestRecordWrite(recordKey, record) {
-    pendingRecordWrites.set(recordKey, record);
-    scheduleFlush();
+function readPromptRecord(key) {
+    return pendingRecordWrites.get(key)?.record ?? promptStorage.getItem(key);
+}
+
+function retirePromptRecord(chatId, recordId) {
+    const key = getRecordKey(chatId, recordId);
+    pendingEditReads.delete(key);
+    pendingRecordWrites.delete(key);
+    let keys = pendingRecordRemovals.get(chatId);
+    if (!keys) {
+        keys = [];
+        pendingRecordRemovals.set(chatId, keys);
+    }
+    keys.push(key);
 }
 
 function cancelPendingWritesForChat(chatId) {
+    if (activeChatId === chatId) pendingEditReads.clear();
+    for (const save of stagedSaves) {
+        if (save.sourceChatId === chatId || save.targetChatId === chatId) stagedSaves.delete(save);
+    }
     pendingIndexWrites.delete(chatId);
+    pendingRecordRemovals.delete(chatId);
 
-    const recordPrefix = getRecordKeyPrefix(chatId);
-    for (const pendingKey of pendingRecordWrites.keys()) {
-        if (pendingKey.startsWith(recordPrefix)) {
+    for (const [pendingKey, entry] of pendingRecordWrites) {
+        if (entry.chatId === chatId) {
             pendingRecordWrites.delete(pendingKey);
         }
     }
@@ -178,10 +252,12 @@ function getRecordKeyPrefix(chatId) {
 }
 
 function rebuildRecordIdMap(entries) {
-    recordIdByMesId = new Map(entries.map((entry) => [Number(entry.mesId), entry.recordId]));
+    recordIdByMesId.clear();
+    for (const entry of entries) recordIdByMesId.set(Number(entry.mesId), entry.recordId);
 }
 
 function setActiveIndex(chatId, entries) {
+    pendingEditReads.clear();
     activeChatId = chatId;
     itemizedPrompts = entries;
     itemizedPrompts.sort((a, b) => a.mesId - b.mesId);
@@ -189,20 +265,25 @@ function setActiveIndex(chatId, entries) {
 }
 
 function clearActiveIndex() {
+    pendingEditReads.clear();
     activeChatId = null;
     itemizedPrompts = [];
-    recordIdByMesId = new Map();
+    recordIdByMesId.clear();
 }
 
 function enqueueIndexWrite(chatId, entriesSnapshot) {
-    const snapshot = entriesSnapshot.map((entry) => ({ mesId: entry.mesId, recordId: entry.recordId }));
     const key = getIndexKey(chatId);
-    const write = indexWriteChain.then(() => promptStorage.setItem(key, snapshot));
+    const write = indexWriteChain.then(async () => {
+        // localforage resolves to the value it stored. Don't pin the last index in this chain.
+        await promptStorage.setItem(key, entriesSnapshot);
+    });
     indexWriteChain = write.catch(() => undefined);
     return write;
 }
 
 async function loadPromptIndex(chatId) {
+    const pending = pendingIndexWrites.get(chatId);
+    if (pending) return copyIndex(pending);
     const value = await promptStorage.getItem(getIndexKey(chatId));
     if (!value) {
         return null;
@@ -250,38 +331,38 @@ async function migrateLegacyPrompts(chatId) {
     return entries;
 }
 
-async function clonePromptStore(sourceChatId, targetChatId) {
-    // Used by upstream flows that "save" prompts under a different chatId (e.g. clones/branches).
-    // We keep recordIds stable and copy records so the target chat can lazily load them later.
-    const targetRecordPrefix = getRecordKeyPrefix(targetChatId);
-    const keys = await promptStorage.keys();
-    await Promise.all(
-        keys
-            .filter((key) => key === targetChatId || key === getIndexKey(targetChatId) || key.startsWith(targetRecordPrefix))
-            .map((key) => promptStorage.removeItem(key)),
-    );
+async function removePromptStore(chatId) {
+    const recordPrefix = getRecordKeyPrefix(chatId);
+    const indexKey = getIndexKey(chatId);
+    const batch = [];
+    for (const key of await promptStorage.keys()) {
+        // The final component is a UUID. A longer chat name may share the prefix.
+        const ownedRecord = key.startsWith(recordPrefix) && key.lastIndexOf(':') === recordPrefix.length - 1;
+        if (key !== chatId && key !== indexKey && !ownedRecord) continue;
+        batch.push(key);
+        if (batch.length === REMOVAL_BATCH_SIZE) {
+            await removePromptBatch(batch);
+            batch.length = 0;
+        }
+    }
+    if (batch.length) await removePromptBatch(batch);
+}
 
-    const entriesSnapshot = itemizedPrompts.map((entry) => ({ mesId: entry.mesId, recordId: entry.recordId }));
+async function clonePromptStore(sourceChatId, targetChatId, entriesSnapshot) {
+    // Keep recordIds stable and copy records so the target chat can lazily load them later.
+    await removePromptStore(targetChatId);
 
+    const copied = [];
     for (const entry of entriesSnapshot) {
         const sourceKey = getRecordKey(sourceChatId, entry.recordId);
-        const record = pendingRecordWrites.has(sourceKey)
-            ? pendingRecordWrites.get(sourceKey)
-            : await promptStorage.getItem(sourceKey);
+        const record = await readPromptRecord(sourceKey);
         if (record) {
             await promptStorage.setItem(getRecordKey(targetChatId, entry.recordId), record);
+            copied.push(entry);
         }
     }
 
-    await promptStorage.setItem(getIndexKey(targetChatId), entriesSnapshot);
-}
-
-export function captureItemizedPromptsSaveSnapshot(chatId) {
-    if (!chatId || chatId !== activeChatId) {
-        return null;
-    }
-
-    return itemizedPrompts.map((entry) => ({ mesId: entry.mesId, recordId: entry.recordId }));
+    await promptStorage.setItem(getIndexKey(targetChatId), copied);
 }
 
 /**
@@ -318,39 +399,44 @@ export async function loadItemizedPrompts(chatId) {
  * Saves the itemized prompts for a chat.
  * Prompt Inspector data is derived, so storage failures do not block chat persistence or navigation.
  * @param {string} chatId Chat ID to save itemized prompts for
- * @param {{ entriesSnapshot?: ItemizedPromptIndexEntry[] | null, cloneFromActive?: boolean }} [options]
+ * @param {{ entriesSnapshot?: ItemizedPromptIndexEntry[] | null, cloneFromActive?: boolean, maxMesId?: number, enqueue?: (task: () => Promise<void>) => Promise<void> }} [options]
  */
-export async function saveItemizedPrompts(chatId, { entriesSnapshot = null, cloneFromActive = true } = {}) {
+export async function saveItemizedPrompts(chatId, { entriesSnapshot = null, cloneFromActive = true, maxMesId = Infinity, enqueue } = {}) {
     try {
         if (!chatId) {
             return;
         }
 
-        if (Array.isArray(entriesSnapshot)) {
-            requestIndexWrite(chatId, entriesSnapshot);
-            await flushPendingWritesDurable();
-            await eventSource.emit(event_types.ITEMIZED_PROMPTS_SAVED, { chatId: chatId });
+        const explicit = Array.isArray(entriesSnapshot);
+        const sourceChatId = explicit ? chatId : activeChatId;
+        if (!sourceChatId) {
             return;
         }
-
-        if (!activeChatId) {
-            return;
-        }
-
-        requestIndexWrite(activeChatId, itemizedPrompts);
-        await flushPendingWritesDurable();
-
-        if (chatId === activeChatId) {
-            await eventSource.emit(event_types.ITEMIZED_PROMPTS_SAVED, { chatId: chatId });
-            return;
-        }
-
-        if (!cloneFromActive) {
+        if (sourceChatId !== chatId && !cloneFromActive) {
             throw new Error(`Cannot save itemized prompts for inactive chatId: ${chatId}`);
         }
 
-        await clonePromptStore(activeChatId, chatId);
-        await eventSource.emit(event_types.ITEMIZED_PROMPTS_SAVED, { chatId: chatId });
+        // Stage before queueing. Newer edits replace the pending index, and a slow
+        // chat save never pins or replays an older copy. Only branches need a copy.
+        const snapshot = requestIndexWrite(sourceChatId, explicit ? entriesSnapshot : itemizedPrompts);
+        // Only the fork ends at the selected message. The source keeps its entire index.
+        const branchEntries = sourceChatId === chatId ? null : snapshot.filter(entry => entry.mesId <= maxMesId);
+        const save = { sourceChatId, targetChatId: chatId };
+        const clone = branchEntries ? async () => {
+            if (stagedSaves.has(save)) await clonePromptStore(sourceChatId, chatId, branchEntries);
+        } : undefined;
+        const persist = async () => {
+            if (!stagedSaves.has(save)) return;
+            await flushPendingWritesDurable(clone);
+            if (!stagedSaves.has(save)) return;
+            await eventSource.emit(event_types.ITEMIZED_PROMPTS_SAVED, { chatId });
+        };
+        stagedSaves.add(save);
+        try {
+            await (enqueue ? enqueue(persist) : persist());
+        } finally {
+            stagedSaves.delete(save);
+        }
     } catch (error) {
         console.warn(`Failed to save Prompt Inspector data for chat '${chatId}':`, error);
     }
@@ -372,16 +458,25 @@ export async function replaceItemizedPromptText(mesId, promptText) {
         return;
     }
 
-    const recordKey = getRecordKey(activeChatId, recordId);
-    const record = pendingRecordWrites.has(recordKey)
-        ? pendingRecordWrites.get(recordKey)
-        : await promptStorage.getItem(recordKey);
+    const chatId = activeChatId;
+    const key = getRecordKey(chatId, recordId);
+    let record = pendingRecordWrites.get(key)?.record;
     if (!record) {
+        const token = Symbol();
+        pendingEditReads.set(key, token);
+        try {
+            record = await promptStorage.getItem(key);
+            if (pendingEditReads.get(key) !== token) return;
+        } finally {
+            if (pendingEditReads.get(key) === token) pendingEditReads.delete(key);
+        }
+    }
+    if (!record || activeChatId !== chatId || recordIdByMesId.get(Number(mesId)) !== recordId) {
         return;
     }
 
     record.rawPrompt = promptText;
-    requestRecordWrite(recordKey, record);
+    requestRecordWrite(chatId, recordId, record);
 }
 
 /**
@@ -395,19 +490,10 @@ export async function deleteItemizedPrompts(chatId) {
         }
 
         cancelPendingWritesForChat(chatId);
+        if (activeChatId === chatId) clearActiveIndex();
         await waitForActiveFlush();
 
-        const recordPrefix = getRecordKeyPrefix(chatId);
-        const keys = await promptStorage.keys();
-        await Promise.all(
-            keys
-                .filter((key) => key === chatId || key === getIndexKey(chatId) || key.startsWith(recordPrefix))
-                .map((key) => promptStorage.removeItem(key)),
-        );
-
-        if (activeChatId === chatId) {
-            clearActiveIndex();
-        }
+        await removePromptStore(chatId);
 
         await eventSource.emit(event_types.ITEMIZED_PROMPTS_DELETED, { chatId: chatId, all: false });
     } catch (error) {
@@ -420,11 +506,13 @@ export async function deleteItemizedPrompts(chatId) {
  */
 export async function clearItemizedPrompts() {
     try {
+        clearActiveIndex();
         pendingRecordWrites.clear();
+        pendingRecordRemovals.clear();
+        stagedSaves.clear();
         pendingIndexWrites.clear();
         await waitForActiveFlush();
         await promptStorage.clear();
-        clearActiveIndex();
         await eventSource.emit(event_types.ITEMIZED_PROMPTS_DELETED, { all: true });
     } catch (error) {
         throw error;
@@ -455,12 +543,13 @@ export function upsertItemizedPromptRecord(record) {
     let recordId = recordIdByMesId.get(mesId);
     if (!recordId) {
         recordId = uuidv4();
+        const needsSort = itemizedPrompts.length && itemizedPrompts.at(-1).mesId > mesId;
         itemizedPrompts.push({ mesId, recordId });
-        itemizedPrompts.sort((a, b) => a.mesId - b.mesId);
-        rebuildRecordIdMap(itemizedPrompts);
+        if (needsSort) itemizedPrompts.sort((a, b) => a.mesId - b.mesId);
+        recordIdByMesId.set(mesId, recordId);
     }
 
-    requestRecordWrite(getRecordKey(chatId, recordId), record);
+    requestRecordWrite(chatId, recordId, record);
     requestIndexWrite(chatId, itemizedPrompts);
 }
 
@@ -584,37 +673,27 @@ export async function itemizedParams(itemizedPrompts, thisPromptSet, incomingMes
 }
 
 export function findItemizedPromptSet(itemizedPrompts, incomingMesId) {
-    let thisPromptSet = undefined;
-    priorPromptArrayItemForRawPromptDisplay = -1;
-
-    for (let i = 0; i < itemizedPrompts.length; i++) {
-        console.log(`looking for ${incomingMesId} vs ${itemizedPrompts[i].mesId}`);
-        if (itemizedPrompts[i].mesId === incomingMesId) {
-            console.log(`found matching mesID ${i}`);
-            thisPromptSet = i;
-            PromptArrayItemForRawPromptDisplay = i;
-            console.log(`wanting to raw display of ArrayItem: ${PromptArrayItemForRawPromptDisplay} which is mesID ${incomingMesId}`);
-            console.log(itemizedPrompts[thisPromptSet]);
-            break;
-        } else if (itemizedPrompts[i].rawPrompt) {
-            priorPromptArrayItemForRawPromptDisplay = i;
-        }
-    }
-    return thisPromptSet;
+    const index = itemizedPrompts.findIndex(record => record.mesId === incomingMesId);
+    return index < 0 ? undefined : index;
 }
 
-async function promptItemizeRecords(promptRecords, requestedMesId) {
-    console.log('PROMPT ITEMIZE ENTERED');
-    var incomingMesId = Number(requestedMesId);
-    console.debug(`looking for MesId ${incomingMesId}`);
-    var thisPromptSet = findItemizedPromptSet(promptRecords, incomingMesId);
+async function promptItemizeRecords(promptRecords, requestedMesId, isCurrent = () => true) {
+    const incomingMesId = Number(requestedMesId);
+    const thisPromptSet = findItemizedPromptSet(promptRecords, incomingMesId);
 
     if (thisPromptSet === undefined) {
-        console.log(`couldnt find the right mesId. looked for ${incomingMesId}`);
-        console.log(promptRecords);
         return null;
     }
 
+    // Keep the two prompts local to this dialog, even if another inspector opens.
+    const rawPrompt = promptRecords[thisPromptSet].rawPrompt;
+    let priorRawPrompt;
+    for (let i = thisPromptSet - 1; i >= 0; i--) {
+        if (promptRecords[i].rawPrompt) {
+            priorRawPrompt = promptRecords[i].rawPrompt;
+            break;
+        }
+    }
     const params = await itemizedParams(promptRecords, thisPromptSet, incomingMesId);
     const flatten = (rawPrompt) => Array.isArray(rawPrompt) ? rawPrompt.map(x => x.content).join('\n') : rawPrompt;
 
@@ -622,16 +701,17 @@ async function promptItemizeRecords(promptRecords, requestedMesId) {
         ? await renderTemplateAsync('itemizationChat', params)
         : await renderTemplateAsync('itemizationText', params);
 
+    if (!isCurrent()) return null;
     const popup = new Popup(template, POPUP_TYPE.TEXT, '', { label: t`Prompt Itemization` });
 
     /** @type {HTMLElement} */
     const diffPrevPrompt = popup.dlg.querySelector('#diffPrevPrompt');
-    if (priorPromptArrayItemForRawPromptDisplay >= 0) {
+    if (priorRawPrompt) {
         diffPrevPrompt.style.display = '';
         diffPrevPrompt.addEventListener('click', function () {
             const dmp = new DiffMatchPatch();
-            const text1 = flatten(promptRecords[priorPromptArrayItemForRawPromptDisplay].rawPrompt);
-            const text2 = flatten(promptRecords[PromptArrayItemForRawPromptDisplay].rawPrompt);
+            const text1 = flatten(priorRawPrompt);
+            const text2 = flatten(rawPrompt);
 
             dmp.Diff_Timeout = 2.0;
 
@@ -651,39 +731,26 @@ async function promptItemizeRecords(promptRecords, requestedMesId) {
         diffPrevPrompt.style.display = 'none';
     }
     popup.dlg.querySelector('#copyPromptToClipboard').addEventListener('click', async function () {
-        let rawPrompt = promptRecords[PromptArrayItemForRawPromptDisplay].rawPrompt;
-        let rawPromptValues = rawPrompt;
-
-        if (Array.isArray(rawPrompt)) {
-            rawPromptValues = rawPrompt.map(x => x.content).join('\n');
-        }
-
-        await copyText(rawPromptValues);
+        await copyText(flatten(rawPrompt));
         toastr.info(t`Copied!`);
     });
 
     popup.dlg.querySelector('#showRawPrompt').addEventListener('click', async function () {
-        //console.log(promptRecords[PromptArrayItemForRawPromptDisplay].rawPrompt);
-        console.log(PromptArrayItemForRawPromptDisplay);
-        console.log(promptRecords);
-        console.log(promptRecords[PromptArrayItemForRawPromptDisplay].rawPrompt);
-
-        const rawPrompt = flatten(promptRecords[PromptArrayItemForRawPromptDisplay].rawPrompt);
+        const text = flatten(rawPrompt);
 
         // Mobile needs special handholding. The side-view on the popup wouldn't work,
         // so we just show an additional popup for this.
         if (isMobile()) {
             const content = document.createElement('div');
             content.classList.add('tokenItemizingMaintext');
-            content.innerText = rawPrompt;
+            content.innerText = text;
             const popup = new Popup(content, POPUP_TYPE.TEXT, null, { label: t`Show Prompt Differences`, allowVerticalScrolling: true, leftAlign: true });
             await popup.show();
             return;
         }
 
-        //let DisplayStringifiedPrompt = JSON.stringify(itemizedPrompts[PromptArrayItemForRawPromptDisplay].rawPrompt).replace(/\n+/g, '<br>');
         const rawPromptWrapper = document.getElementById('rawPromptWrapper');
-        rawPromptWrapper.innerText = rawPrompt;
+        rawPromptWrapper.innerText = text;
         $('#rawPromptPopup').slideToggle();
     });
 
@@ -714,28 +781,22 @@ export async function promptItemize(itemizedPromptsOrRecords, requestedMesId) {
         return null;
     }
 
-    const recordKey = getRecordKey(activeChatId, recordId);
-    const record = pendingRecordWrites.has(recordKey)
-        ? pendingRecordWrites.get(recordKey)
-        : await promptStorage.getItem(recordKey);
-    if (!record) {
-        return null;
-    }
+    const chatId = activeChatId;
+    const { mesId: priorId, recordId: priorRecordId } = itemizedPrompts.findLast(entry => entry.mesId < incomingMesId) ?? {};
+    const isCurrent = () => activeChatId === chatId
+        && recordIdByMesId.get(incomingMesId) === recordId
+        && (!priorRecordId || recordIdByMesId.get(priorId) === priorRecordId);
+    const record = await readPromptRecord(getRecordKey(chatId, recordId));
+    if (!record || !isCurrent()) return null;
+    const prior = priorRecordId && await readPromptRecord(getRecordKey(chatId, priorRecordId));
+    if (!isCurrent()) return null;
 
-    let priorRecord = null;
-    for (let i = itemizedPrompts.length - 1; i >= 0; i -= 1) {
-        const entry = itemizedPrompts[i];
-        if (entry.mesId < incomingMesId) {
-            const priorKey = getRecordKey(activeChatId, entry.recordId);
-            priorRecord = pendingRecordWrites.has(priorKey)
-                ? pendingRecordWrites.get(priorKey)
-                : await promptStorage.getItem(priorKey);
-            break;
-        }
-    }
-
-    const recordsForInspector = priorRecord ? [priorRecord, record] : [record];
-    return await promptItemizeRecords(recordsForInspector, incomingMesId);
+    // A move or deletion changes only the index. Use its current positions for
+    // lookup and comparison without rewriting either large stored record.
+    const records = [];
+    if (prior) records.push({ ...prior, mesId: priorId });
+    records.push({ ...record, mesId: incomingMesId });
+    return await promptItemizeRecords(records, incomingMesId, isCurrent);
 }
 
 export function initItemizedPrompts() {
@@ -749,7 +810,6 @@ export function initItemizedPrompts() {
 
     $(document).on('click', '.mes_prompt', async function () {
         let mesIdForItemization = $(this).closest('.mes').attr('mesId');
-        console.log(`looking for mesID: ${mesIdForItemization}`);
         if (itemizedPrompts.length !== undefined && itemizedPrompts.length !== 0) {
             await promptItemize(itemizedPrompts, mesIdForItemization);
         }
@@ -807,13 +867,21 @@ export function deleteItemizedPromptForMessage(messageId) {
         }
     }
 
-    itemizedPrompts.sort((a, b) => a.mesId - b.mesId);
     rebuildRecordIdMap(itemizedPrompts);
-    requestIndexWrite(chatId, itemizedPrompts);
-
     if (deletedRecordId) {
-        const recordKey = getRecordKey(chatId, deletedRecordId);
-        pendingRecordWrites.delete(recordKey);
-        void promptStorage.removeItem(recordKey);
+        retirePromptRecord(chatId, deletedRecordId);
     }
+    requestIndexWrite(chatId, itemizedPrompts);
+}
+
+/** Remove the tail in one pass. Retained messages keep their original IDs. */
+export function truncateItemizedPrompts(firstDeletedId) {
+    if (!activeChatId || !itemizedPrompts.length || itemizedPrompts.at(-1).mesId < firstDeletedId) return;
+
+    while (itemizedPrompts.length && itemizedPrompts.at(-1).mesId >= firstDeletedId) {
+        const { mesId, recordId } = itemizedPrompts.pop();
+        recordIdByMesId.delete(mesId);
+        retirePromptRecord(activeChatId, recordId);
+    }
+    requestIndexWrite(activeChatId, itemizedPrompts);
 }

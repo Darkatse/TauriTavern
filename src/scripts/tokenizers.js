@@ -9,10 +9,13 @@ import { textgen_types, textgenerationwebui_settings as textgen_settings, getTex
 import { getCurrentDreamGenModelTokenizer, getCurrentOpenRouterModelTokenizer } from './textgen-models.js';
 import { getOpenAIConversationTokenCount } from './util/openai-token-count.js';
 import { createSingleFlight } from './util/single-flight.js';
+import { hostPlatform } from './util/host-identity.js';
 import { normalizeChatFileName } from './chat-payload-transport.js';
+import { utf8ByteLength } from '../tauri/main/kernel/utf8.js';
 import { registerLifecycleFlushHandler } from '../tauri/main/services/lifecycle/lifecycle-flush-service.js';
 
 export const BYTES_PER_TOKEN = 3.35;
+const IOS_TOKEN_BATCH_CHARS = 128 * 1024;
 export { BYTES_PER_TOKEN as CHARACTERS_PER_TOKEN_RATIO };
 export const TOKENIZER_WARNING_KEY = 'tokenizationWarningShown';
 export const TOKENIZER_SUPPORTED_KEY = 'tokenizationSupported';
@@ -159,7 +162,6 @@ const TOKENIZER_URLS = {
     },
 };
 
-const textEncoder = new TextEncoder();
 const objectStore = localforage.createInstance({ name: 'SillyTavern_ChatCompletions' });
 // Counts are kept per chat under this prefix. Raise its version whenever a key could count
 // differently, so that the obsolete buckets are removed.
@@ -172,6 +174,7 @@ const TOKEN_CACHE_PREFIX = 'tokenCache:v3:';
  * @property {string} chatId
  * @property {Record<string, number>} stored The bucket as it loaded.
  * @property {Record<string, number>} used The counts read or made since: the bucket to write.
+ * @property {Map<string, Promise<void>>} pending Active iOS message batches by model and message key.
  * @property {boolean} dirty Whether `used` holds counts the bucket lacks.
  * @property {Promise<void>} loaded
  */
@@ -229,6 +232,7 @@ function createTokenCacheState(chatId) {
         chatId,
         stored: {},
         used: {},
+        pending: new Map(),
         dirty: false,
         loaded: queueBucketTask(async () => {
             try {
@@ -337,7 +341,7 @@ function rememberCount(state, key, count) {
  * @returns {number} Token count.
  */
 export function guesstimate(str) {
-    return Math.ceil(textEncoder.encode(str).length / BYTES_PER_TOKEN);
+    return Math.ceil(utf8ByteLength(str) / BYTES_PER_TOKEN);
 }
 
 function scheduleObsoleteTokenCacheCleanup() {
@@ -808,6 +812,8 @@ export async function getTokenPrefixCountsAsync(base, suffixes, padding = undefi
 
     if (main_api === 'openai' && padding !== power_user.token_padding && globalThis.__TAURITAVERN__) {
         const model = getTokenizerModel();
+        const ios = hostPlatform() === 'ios';
+        if (ios) suffixes = suffixes.slice();
 
         try {
             const requestBody = JSON.stringify({ base, suffixes, stop_at: stopAt });
@@ -825,7 +831,12 @@ export async function getTokenPrefixCountsAsync(base, suffixes, padding = undefi
                 return data.token_counts;
             }
         } catch (error) {
-            console.warn('OpenAI token prefix count request failed, using exact batch fallback:', error);
+            console.warn('OpenAI token prefix count request failed, using exact batch fallback:',
+                error?.message ?? error?.statusText ?? String(error), error?.status);
+        }
+
+        if (ios) {
+            return countPrefixFallback(base, suffixes, stopAt, model);
         }
     }
 
@@ -836,6 +847,40 @@ export async function getTokenPrefixCountsAsync(base, suffixes, padding = undefi
         prefixes.push(prefix);
     }
     return getTokenCountsAsync(prefixes, padding);
+}
+
+// A failed prefix request can otherwise expand a large world book into dozens of
+// serialized copies. Count one window at a time and honor the native stop_at rule.
+async function countPrefixFallback(prefix, suffixes, stopAt, model) {
+    const limit = Number.isSafeInteger(stopAt) && stopAt >= 0 ? stopAt : Infinity;
+    const cacheState = getTokenCacheState(resolveTokenCacheChatId());
+    await cacheState.loaded;
+    const counts = new Array(suffixes.length);
+    let next = 0;
+    while (next < suffixes.length) {
+        const batch = newMessageTokenBatch(true);
+        const start = next;
+        for (; next < suffixes.length; next++) {
+            const content = prefix + suffixes[next];
+            if (!content) {
+                counts[next] = 0;
+            } else {
+                const miss = snapshotTokenMiss({ content }, next, model, cacheState, counts);
+                if (miss && !appendTokenMiss(batch, miss)) break;
+            }
+            prefix = content;
+            // A cached prefix can reach the limit before any request is needed.
+            if (counts[next] >= limit || batch.length >= IOS_TOKEN_BATCH_CHARS) {
+                next++;
+                break;
+            }
+        }
+        if (batch.misses.length) await countMessageTokenBatch(batch, model, cacheState, counts);
+        for (let i = start; i < next; i++) {
+            if (counts[i] >= limit) return counts.fill(counts[i], i + 1);
+        }
+    }
+    return counts;
 }
 
 /**
@@ -871,14 +916,14 @@ export async function warmTokenizerCache() {
     }
 }
 
-function guesstimateOpenAiMessageTokenCount(message) {
+function openAiMessageText(message) {
     if (!message || typeof message !== 'object' || Array.isArray(message)) {
-        return 0;
+        return '';
     }
 
     const content = message.content;
     if (typeof content === 'string') {
-        return guesstimate(content);
+        return content;
     }
 
     if (Array.isArray(content)) {
@@ -894,32 +939,32 @@ function guesstimateOpenAiMessageTokenCount(message) {
             }
         }
 
-        return text ? guesstimate(text) : 0;
+        return text;
     }
 
-    return 0;
+    return '';
 }
 
 /**
  * The counts of the messages the cache missed, from a count-batch response or, without a valid
  * response, guesstimated. Keeps the counts the model's own tokenizer made.
  * @param {TokenCacheState} cacheState
- * @param {object[]} misses Messages the cache missed.
+ * @param {string[]} texts Text snapshots of the messages the cache missed.
  * @param {string[]} missKeys Their cache keys.
  * @param {any} data The response, or null when the request failed.
- * @returns {number[]} Counts in the order of `misses`.
+ * @returns {number[]} Counts in input order.
  */
-function settleMessageTokenCounts(cacheState, misses, missKeys, data) {
+function settleMessageTokenCounts(cacheState, texts, missKeys, data) {
     const valid = Array.isArray(data?.token_counts)
-        && data.token_counts.length === misses.length
+        && data.token_counts.length === texts.length
         && data.token_counts.every(Number.isFinite);
     if (data && !valid) {
         console.warn('OpenAI token count batch returned an invalid response, using guesstimate fallback');
     }
 
-    return misses.map((message, index) => {
+    return texts.map((text, index) => {
         if (!valid) {
-            return guesstimateOpenAiMessageTokenCount(message);
+            return guesstimate(text);
         }
         if (data.fallback === false) {
             rememberCount(cacheState, missKeys[index], data.token_counts[index]);
@@ -979,7 +1024,7 @@ export function countTokensOpenAI(messages, full = false) {
             },
         });
 
-        counts.push(...settleMessageTokenCounts(cacheState, cacheMisses, cacheMissKeys, batchResult));
+        counts.push(...settleMessageTokenCounts(cacheState, cacheMisses.map(openAiMessageText), cacheMissKeys, batchResult));
     }
 
     return getOpenAIConversationTokenCount(counts, full);
@@ -1002,61 +1047,131 @@ export async function countTokensOpenAIAsync(messages, full = false, settings = 
 }
 
 /**
- * Counts OpenAI-style messages independently in one batch while preserving order.
+ * Counts OpenAI-style messages independently while preserving their order across batches.
  * @param {object[]} messages Messages to count independently.
  * @param {ChatCompletionSettings|null} settings Optional model settings.
  * @returns {Promise<number[]>} Per-message token counts.
  */
 export async function countOpenAIMessageTokensBatchAsync(messages, settings = null) {
     const model = getTokenizerModel(settings);
-    const tokenizerEndpoint = `/api/tokenizers/openai/count-batch?model=${model}`;
     const cacheState = getTokenCacheState(resolveTokenCacheChatId());
     await cacheState.loaded;
+    return countMessagesWithModel(messages, model, cacheState);
+}
+
+function newMessageTokenBatch(ios) {
+    return { ios, length: 2, misses: [] };
+}
+
+function snapshotTokenMiss(message, index, model, cacheState, counts) {
+    const json = JSON.stringify(message) ?? 'null';
+    const cacheKey = `${model}-${getStringHash(json)}`;
+    const cachedCount = readCachedCount(cacheState, cacheKey);
+    if (cachedCount !== undefined) {
+        counts[index] = cachedCount;
+        return null;
+    }
+
+    // Keep just the immutable text for estimates. Callers may edit the original
+    // message or its multimodal parts while an earlier batch is in flight.
+    return { message, json, cacheKey, index, text: openAiMessageText(message) };
+}
+
+// Measure the actual JSON array, including brackets, commas and escaped content.
+// A single oversized message stays intact. Cache hits occupy no transport space.
+function appendTokenMiss(batch, miss) {
+    const length = batch.length + miss.json.length + (batch.misses.length ? 1 : 0);
+    if (batch.ios && batch.misses.length && length > IOS_TOKEN_BATCH_CHARS) return false;
+    batch.length = length;
+    const { index, text, cacheKey } = miss;
+    batch.misses.push({ index, text, cacheKey, part: batch.ios ? miss.json : miss.message });
+    return true;
+}
+
+async function countMessageTokenBatch(batch, model, cacheState, counts, queued = false) {
+    if (!batch.ios) return sendMessageTokenBatch(batch, model, cacheState, counts);
+
+    // The prompt inspector and generation can count shifted, overlapping ranges.
+    // Wait only for matching keys. A different waiter may claim a retry first.
+    const { pending } = cacheState;
+    while (pending.size) {
+        const blockers = new Set();
+        for (const { cacheKey } of batch.misses) {
+            const task = pending.get(cacheKey);
+            if (task) blockers.add(task);
+        }
+        if (!blockers.size) break;
+        await Promise.all(blockers);
+        queued = true;
+    }
+    if (queued) {
+        // Only confirmed counts enter the cache. Keep our own snapshot for retries.
+        batch.misses = batch.misses.filter(({ cacheKey, index }) => {
+            const count = readCachedCount(cacheState, cacheKey);
+            if (count === undefined) return true;
+            counts[index] = count;
+            return false;
+        });
+        if (!batch.misses.length) return;
+    }
+
+    // Register the whole batch before invoking any AJAX hooks. No per-message promises.
+    const task = Promise.resolve().then(() => sendMessageTokenBatch(batch, model, cacheState, counts));
+    for (const { cacheKey } of batch.misses) pending.set(cacheKey, task);
+    try {
+        await task;
+    } finally {
+        for (const { cacheKey } of batch.misses) pending.delete(cacheKey);
+    }
+}
+
+async function sendMessageTokenBatch(batch, model, cacheState, counts) {
+    const { misses } = batch;
+    let data = null;
+    try {
+        const parts = misses.map(miss => miss.part);
+        const body = batch.ios ? '[' + parts.join(',') + ']' : JSON.stringify(parts);
+        for (const miss of misses) miss.part = null;
+        parts.length = 0;
+        data = await jQuery.ajax({
+            async: true,
+            type: 'POST',
+            url: '/api/tokenizers/openai/count-batch?model=' + model,
+            data: body,
+            dataType: 'json',
+            contentType: 'application/json',
+        });
+    } catch (error) {
+        // A rejected jqXHR can keep the entire serialized batch alive in the console.
+        console.warn('OpenAI token count batch request failed, using guesstimate fallback:',
+            error?.message ?? error?.statusText ?? String(error), error?.status);
+    }
+
+    const results = settleMessageTokenCounts(cacheState, misses.map(m => m.text), misses.map(m => m.cacheKey), data);
+    results.forEach((count, index) => {
+        counts[misses[index].index] = count;
+    });
+}
+
+async function countMessagesWithModel(messages, model, cacheState) {
     const counts = new Array(messages.length);
-
-    const cacheMisses = [];
-    const cacheMissKeys = [];
-    const cacheMissIndices = [];
-
+    const ios = hostPlatform() === 'ios';
+    // Snapshot all misses before the first request without changing when prompt macros run.
+    const batches = [];
+    let batch = newMessageTokenBatch(ios);
     for (let index = 0; index < messages.length; index++) {
-        const message = messages[index];
-        const hash = getStringHash(JSON.stringify(message));
-        const cacheKey = `${model}-${hash}`;
-        const cachedCount = readCachedCount(cacheState, cacheKey);
-
-        if (cachedCount !== undefined) {
-            counts[index] = cachedCount;
-        }
-
-        else {
-            cacheMisses.push(message);
-            cacheMissKeys.push(cacheKey);
-            cacheMissIndices.push(index);
+        const miss = snapshotTokenMiss(messages[index], index, model, cacheState, counts);
+        if (miss && !appendTokenMiss(batch, miss)) {
+            batches.push(batch);
+            batch = newMessageTokenBatch(ios);
+            appendTokenMiss(batch, miss);
         }
     }
-
-    if (cacheMisses.length) {
-        let data = null;
-
-        try {
-            data = await jQuery.ajax({
-                async: true,
-                type: 'POST',
-                url: tokenizerEndpoint,
-                data: JSON.stringify(cacheMisses),
-                dataType: 'json',
-                contentType: 'application/json',
-            });
-        } catch (error) {
-            console.warn('OpenAI token count batch request failed, using guesstimate fallback:', error);
-        }
-
-        settleMessageTokenCounts(cacheState, cacheMisses, cacheMissKeys, data)
-            .forEach((count, index) => {
-                counts[cacheMissIndices[index]] = count;
-            });
+    if (batch.misses.length) batches.push(batch);
+    for (let i = 0; i < batches.length; i++) {
+        await countMessageTokenBatch(batches[i], model, cacheState, counts, i > 0);
+        batches[i] = null;
     }
-
     return counts;
 }
 

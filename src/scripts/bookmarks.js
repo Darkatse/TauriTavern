@@ -323,7 +323,7 @@ export async function createNewBookmark(mesId, { forceName = null } = {}) {
     const mainChat = selected_group ? groups?.find(x => x.id == selected_group)?.chat_id : characters[this_chid].chat;
     const newMetadata = { main_chat: mainChat, integrity: uuidv4() };
     const persistentStateFork = resolveAgentPersistentStateFork(name, newMetadata.integrity);
-    await saveItemizedPrompts(name);
+    await saveItemizedPrompts(name, { maxMesId: mesId });
 
     if (selected_group) {
         await saveGroupBookmarkChat(selected_group, name, newMetadata, mesId);
@@ -497,7 +497,7 @@ export async function branchChat(mesId, { swipeId = null } = {}) {
         return null;
     }
 
-    await saveItemizedPrompts(fileName);
+    await saveItemizedPrompts(fileName, { maxMesId: mesId });
 
     if (selected_group) {
         await openGroupChat(selected_group, fileName);

@@ -1,5 +1,8 @@
 import { afterEach, expect, rs, test } from '@rstest/core';
 import { importFrontend } from '../helpers/frontend.mjs';
+import { HOSTS, installHostIdentity } from '../helpers/host-identity.mjs';
+
+const { resolveEmbeddedRuntimeProfile } = await importFrontend('tauri/main/services/embedded-runtime/embedded-runtime-profiles.js');
 
 const { createManagedIframeSlot } = await importFrontend('tauri/main/adapters/embedded-runtime/managed-iframe-slot.js');
 const { createEmbeddedRuntimeManager } = await importFrontend('tauri/main/services/embedded-runtime/embedded-runtime-manager.js');
@@ -115,15 +118,13 @@ test('EmbeddedRuntimeManager invalidate() forces a re-hydrate for active candida
     expect(() => manager.invalidate('missing')).toThrow(/slot not found/);
 });
 
-function setupManagedIframes() {
+function setupManagedIframes(profile = {
+    name: 'test', maxActiveWeight: 10, maxActiveIframes: 1, maxActiveSlots: 1,
+    maxSoftParkedIframes: 0, softParkTtlMs: 0,
+    parkWhenHiddenKinds: ['k'], rootMargin: '0px', threshold: 0,
+}) {
     rs.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
-    const manager = createEmbeddedRuntimeManager({
-        profile: {
-            name: 'test', maxActiveWeight: 10, maxActiveIframes: 1, maxActiveSlots: 1,
-            maxSoftParkedIframes: 0, softParkTtlMs: 0,
-            parkWhenHiddenKinds: ['k'], rootMargin: '0px', threshold: 0,
-        },
-    });
+    const manager = createEmbeddedRuntimeManager({ profile });
     const ids = [];
     cleanups.push(() => {
         for (const id of ids) manager.unregister(id);
@@ -135,14 +136,38 @@ function setupManagedIframes() {
         host.append(iframe);
         document.body.append(host);
         const slot = createManagedIframeSlot({
-            id, kind: 'k', host, maxSoftParkedIframes: 0, softParkTtlMs: 0,
+            id, kind: profile.parkWhenHiddenKinds[0], host,
+            maxSoftParkedIframes: profile.maxSoftParkedIframes, softParkTtlMs: profile.softParkTtlMs,
             onSourceSettled: () => manager.invalidate(id),
         });
         manager.register({ ...slot, visibilityMode: 'manual', initialVisible });
         ids.push(id);
-        return { host, iframe };
+        return { id, host, iframe };
     };
     return { manager, create };
+}
+
+for (const [identity, profile, active, connected] of [
+    [HOSTS.ios, 'auto', 4, 4],
+    [HOSTS.ios, 'mobile-safe', 4, 4],
+    [HOSTS.ios, 'compat', 18, 24],
+    [HOSTS.android, 'auto', 8, 24],
+]) {
+    test(`${identity.platform} ${profile}: live message pages include frames in the hidden lot`, () => {
+        cleanups.push(installHostIdentity(identity));
+        const { manager, create } = setupManagedIframes(resolveEmbeddedRuntimeProfile(profile));
+        const frames = Array.from({ length: 24 }, (_, i) => create(`slot-${i}`, { srcdoc: `<p>${i}</p>` }, true));
+        manager.reconcile();
+        expect(manager.getPerfSnapshot().activeIframes).toBe(active);
+        expect(frames.filter(({ iframe }) => iframe.isConnected)).toHaveLength(connected);
+        const next = frames.find(({ host }) => !host.querySelector('iframe'));
+        for (const { id } of frames) manager.setVisible(id, id === next.id);
+        manager.reconcile();
+        expect(next.host.querySelector('iframe')).toBe(next.iframe);
+        if (connected === active) {
+            expect(frames.filter(({ iframe }) => iframe.contentWindow !== null)).toHaveLength(1);
+        }
+    });
 }
 
 // Advance a task boundary to drain the explicitly released source promises.

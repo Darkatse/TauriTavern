@@ -279,6 +279,7 @@ ESM `/scripts/secrets.js` 的 `writeSecret`、`deleteSecret`、`readSecretState`
   - `/api/settings/save` 接收设置 JSON：Persona 注册表按 ID 增量提交，提及的 ID 替换整条记录，未提及的不删除；其余设置是完整快照。读取与保存确认返回 `tauritavern_settings_revision`；调用方将其作为不透明令牌，以 JSON 编码经 `X-TauriTavern-Settings-Revision` 回传。过期令牌返回 409，未携带时仍可覆盖保存。Persona 修改独立确认成败。
   - `/api/settings/get` 保持上游响应形状，`settings` 仍为 JSON 字符串；启动读取与应用顺序见 [StartupOptimization §4](CurrentState/StartupOptimization.md#4-设置与-bootstrap-元数据读取)。
 - 生成路由（`/api/backends/chat-completions/generate`、`/api/backends/text-completions/generate`、`/api/backends/koboldhorde/generate`）的流式响应由 Rust 进程内会话持有生成任务、移动端 best-effort 后台执行租约与未确认事件；前端通过单调递增的 `after_seq` 消费并确认，WebView 暂停后可在同一 Rust 进程内重放缺失事件。单次读取失败会使用相同 cursor 重试一次，第二次失败才关闭会话。后台租约失败或到期不拥有生成终止权；该保证不跨进程重启，也不伪装成上游 provider 的 HTTP 断点续传。非流式生成的请求 ID 在命令开始时登记，命令等待端点确认期间发出的 `cancel_generation` 同样生效；流式会话在开始命令返回后由页面关闭。
+  - 读取方主动取消响应流时，页面丢弃尚未送出的 SSE 帧，关闭对应的 Rust 会话并结束本次生成的生命周期。正常完成仍会送出队列里的帧，暂时挂起 WebView 也保留原有重放语义。
   - 失败时返回 `{ error: { message, code?, category? } }`，状态码按错误种类。流式请求在联系服务商之前就开始流，所以服务商的失败是最后一个事件，之后没有 `[DONE]`。文本补全的非流式请求沿用上游的 200 与 `{ error: true, status, response }`。
   - 聊天页面把失败写成一条回复，并标记 `message.extra.api_error = { message, code?, category? }`，`MESSAGE_RECEIVED` 发出时已经写好。它表示这条消息最近一次生成以 API 错误结束，正文里可能还有出错前收到的内容；再次生成成功后清除，每个 swipe 各有一份。`Generate` 仍以这个错误拒绝。quiet 与 impersonate 不写回复，只弹提示。
 - `/css/user.css`：用户自定义 CSS 覆盖文件（数据目录 `_css/user.css`）

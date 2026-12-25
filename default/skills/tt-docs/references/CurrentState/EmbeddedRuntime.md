@@ -11,7 +11,13 @@ Embedded Runtime（ER）按可见性和资源预算管理静态聊天中的 ifra
 | `off` | 关闭 ER，由扩展管理 iframe |
 | `auto` | 桌面宿主使用 `compat`，移动宿主使用 `mobile-safe` |
 | `compat` | 使用较宽松的驻留预算 |
-| `mobile-safe` | 使用较小的驻留预算，并扩大视口附近的预加载范围 |
+| `mobile-safe` | 使用较小的驻留预算；iOS 只在视口内分配名额，不将离屏页面挂到隐藏容器 |
+
+iOS 的 `auto` 和 `mobile-safe` 对可回收页面分配 4 个活跃 iframe 名额，软停车容量为 0。滚回时按原有冷恢复流程重新加载，页面内未保存的临时状态可能重置；需要较宽松预算时可选 `compat`。源码尚未就绪或读取失败的页面仍保留，名额不是进程内存硬上限。开启聊天 DOM 虚拟化时改由 ChatSurface 独立分配 4 个 runtime 名额，不启用 ER。
+
+iOS 没有保存过 `power_user.chat_truncation` 时，每页默认显示 25 条消息，已有设置（包括 0 表示全部）不变。只影响静态聊天的首次显示和默认翻页，不裁剪聊天数据、生成上下文或显式历史跳转。
+
+对于历史消息中由宿主创建的图片附件，iOS 在设置资源地址前请求懒加载、异步解码；历史视频不预加载，历史音频只预取元数据。最新消息沿用原策略。实际加载时机由 WebKit 决定，不改第三方页面内部的媒体。
 
 预算参数定义在 [embedded-runtime-profiles.js](../../src/tauri/main/services/embedded-runtime/embedded-runtime-profiles.js)，包括 slot 数量、iframe 数量、权重上限，以及软停车的容量和保留时间。
 

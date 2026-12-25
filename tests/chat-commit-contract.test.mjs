@@ -117,7 +117,7 @@ test('metadata saves capture nested values before asynchronous transport', async
 
 test('chat transport preserves UTF-8 across bounded native and Android frames', async () => {
     const payload = [{ chat_metadata: {} }, { mes: '你好 👋\nnext line'.repeat(20) }, {}];
-    for (const identity of [HOSTS.windows, HOSTS.android]) {
+    for (const identity of [HOSTS.windows, HOSTS.android, HOSTS.ios]) {
         const host = createCommitHost({ maxFrameBytes: 7 });
         const restore = installRuntime(identity, host.invoke);
         try {

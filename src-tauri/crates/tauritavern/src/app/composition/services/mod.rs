@@ -266,6 +266,19 @@ pub(super) async fn build(
         repositories.chat_backup_runtime.clone(),
         generation_runtime.clone(),
     ));
+
+    #[cfg(target_os = "ios")]
+    {
+        let runtime = tokio::runtime::Handle::current();
+        let settings = Arc::downgrade(&settings_service);
+        crate::platform::ios_memory::observe(move |_event| {
+            if let Some(settings) = settings.upgrade() {
+                runtime.spawn(async move {
+                    settings.clear_sillytavern_settings_cache().await;
+                });
+            }
+        });
+    }
     let data_change_reconciler = Arc::new(adapters::ServiceCacheReconciler {
         character_service: character_service.clone(),
         chat_service: chat_service.clone(),

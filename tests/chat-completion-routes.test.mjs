@@ -94,6 +94,62 @@ test('OpenCode generation carries the current stable chat id', async () => {
     assert.equal(generate.args.dto._tauritavern_stable_chat_id, 'stable-chat');
 });
 
+test('large streaming frames preserve order, line boundaries and one terminal marker across batches', async () => {
+    const frames = ['前言', '图'.repeat(140000), 'line 1\r\nline 2'];
+    const router = await createAiRouter(async (command, args) => {
+        if (command === 'start_chat_completion_stream' || command === 'close_generation_stream') return null;
+        if (command !== 'read_generation_stream') throw new Error('Unexpected command ' + command);
+        const index = args.afterSeq;
+        const event = index < frames.length
+            ? { type: 'chunk', seq: index + 1, data: frames[index] }
+            : { type: 'done', seq: index + 1 };
+        return { events: [event], status: 'done' };
+    });
+    const response = await router.handle({
+        method: 'POST', path: '/api/backends/chat-completions/generate', body: { stream: true, type: 'quiet' },
+    });
+    const chunks = [];
+    for await (const bytes of response.body) chunks.push(new TextDecoder().decode(bytes));
+    assert.ok(chunks.length > 1);
+    assert.equal(chunks.join(''), 'data: 前言\n\ndata: ' + frames[1] + '\n\ndata: line 1\ndata: line 2\n\ndata: [DONE]\n\n');
+});
+
+test('cancelling a reader with a buffered chunk closes the Rust session once', async () => {
+    const nextRead = Promise.withResolvers();
+    const pending = Promise.withResolvers();
+    const closed = [];
+    let streamId;
+    const router = await createAiRouter(async (command, args) => {
+        if (command === 'start_chat_completion_stream') {
+            streamId = args.streamId;
+            return null;
+        }
+        if (command === 'read_generation_stream') {
+            if (args.afterSeq === 0) {
+                return { events: [{ type: 'chunk', seq: 1, data: '{"choices":[]}' }], status: 'running' };
+            }
+            nextRead.resolve();
+            return pending.promise;
+        }
+        if (command === 'close_generation_stream') {
+            closed.push(args.streamId);
+            pending.resolve({ events: [], status: 'cancelled' });
+            return null;
+        }
+        throw new Error(`Unexpected command: ${command}`);
+    });
+
+    const response = await router.handle({
+        method: 'POST',
+        path: '/api/backends/chat-completions/generate',
+        body: { stream: true, type: 'quiet' },
+    });
+    // The next cursor read starts after buffering the chunk, before the flush timer runs.
+    await nextRead.promise;
+    await response.body.getReader().cancel();
+    assert.deepEqual(closed, [streamId]);
+});
+
 test('pre-stream cancellation and start failures are handled before returning SSE 200', async () => {
     const cancelledRouter = await createAiRouter(async (command) => {
         if (command === 'get_generation_notification_state') {

@@ -201,6 +201,58 @@ test('chat embedded-runtime adapter unregisters slots when an iframe is removed 
     }
 });
 
+for (const renderer of ['TH-render', 'xiaobaix-iframe-wrapper']) {
+    test(`chat adapter releases nested ${renderer} pages before reusing their slot`, async () => {
+        const chat = createChat();
+        const { message, wrapper } = createJsrMessage();
+        wrapper.className = renderer;
+        const container = document.createElement('blockquote');
+        container.append(wrapper);
+        message.append(container);
+        chat.append(message);
+        const manager = createEmbeddedRuntimeManager({ profile: {
+            name: 'test', maxActiveWeight: 10, maxActiveIframes: 1, maxActiveSlots: 1,
+            maxSoftParkedIframes: 0, softParkTtlMs: 0,
+            parkWhenHiddenKinds: [], rootMargin: '0px', threshold: 0,
+        } });
+        const adapter = installChatEmbeddedRuntimeAdapters({ manager });
+        const slotId = wrapper.dataset.ttRuntimeSlotId;
+        try {
+            expect(slotId).toBeTruthy();
+            manager.reconcile();
+            const next = createJsrMessage();
+            next.wrapper.className = renderer;
+            const replacement = document.createElement('blockquote');
+            replacement.append(next.wrapper);
+            container.replaceWith(replacement);
+            await Promise.resolve();
+
+            expect(wrapper.dataset.ttRuntimeSlotId).toBeUndefined();
+            expect(wrapper.querySelector('iframe')).toBeNull();
+            expect(next.wrapper.dataset.ttRuntimeSlotId).toBe(slotId);
+            expect(manager.getPerfSnapshot()).toMatchObject({ registered: 1, activeIframes: 1 });
+
+            // A renderer can also emit a message event in the same turn as the replacement.
+            const last = createJsrMessage();
+            last.wrapper.className = renderer;
+            const finalContainer = document.createElement('blockquote');
+            finalContainer.append(last.wrapper);
+            replacement.replaceWith(finalContainer);
+            eventSource.emitAndWait(event_types.MESSAGE_UPDATED, 1);
+            expect(last.wrapper.dataset.ttRuntimeSlotId).toBe(slotId);
+            expect(next.wrapper.querySelector('iframe')).toBeNull();
+
+            finalContainer.remove();
+            await Promise.resolve();
+            expect(manager.getPerfSnapshot().registered).toBe(0);
+        } finally {
+            adapter.dispose();
+            manager.unregister(slotId);
+            manager.reconcile();
+        }
+    });
+}
+
 for (const change of ['replacement', 'source attributes']) {
     test(`chat adapter captures the latest ${change} before external removal and ignores the old read`, async () => {
         const oldRead = Promise.withResolvers();

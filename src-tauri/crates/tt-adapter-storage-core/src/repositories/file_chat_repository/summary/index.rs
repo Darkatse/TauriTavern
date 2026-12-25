@@ -20,6 +20,12 @@ const LEGACY_INDEX_FILE_NAMES: &[&str] = &["chat_summary_index_v1.json"];
 pub(super) const SCHEMA_VERSION: u32 = 3;
 
 const MAX_SEARCH_ENTRIES: usize = 128;
+const MAX_SEARCH_PAYLOAD_BYTES: usize = 2 * 1024 * 1024;
+
+struct CachedSearch {
+    payload_bytes: usize,
+    results: Vec<ChatSearchResult>,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(in crate::repositories::file_chat_repository) struct SummaryCacheEntry {
@@ -38,7 +44,7 @@ pub(super) struct ChatStatsCacheEntry {
 pub(in crate::repositories::file_chat_repository) struct SummaryCache {
     entries: HashMap<String, SummaryCacheEntry>,
     stats_entries: HashMap<String, ChatStatsCacheEntry>,
-    search_cache: HashMap<String, Vec<ChatSearchResult>>,
+    search_cache: HashMap<String, CachedSearch>,
     user_dir: PathBuf,
     index_path: PathBuf,
     loaded: bool,
@@ -187,14 +193,46 @@ impl SummaryCache {
     }
 
     pub(super) fn get_search_results(&self, key: &str) -> Option<Vec<ChatSearchResult>> {
-        self.search_cache.get(key).cloned()
+        self.search_cache
+            .get(key)
+            .map(|entry| entry.results.clone())
     }
 
-    pub(super) fn set_search_results(&mut self, key: String, results: Vec<ChatSearchResult>) {
-        if self.search_cache.len() >= MAX_SEARCH_ENTRIES {
+    pub(super) fn set_search_results(&mut self, key: String, results: &[ChatSearchResult]) {
+        self.search_cache.remove(&key);
+        // The key moves into the cache, while the vector and its strings are copied.
+        // Check the payload before cloning even a single large directory search.
+        let mut payload_bytes = key.capacity() + std::mem::size_of_val(results);
+        for result in results {
+            payload_bytes += result.character_name.len()
+                + result.file_name.len()
+                + result.preview.len()
+                + result.chat_id.as_ref().map_or(0, String::len)
+                + result
+                    .chat_metadata
+                    .as_ref()
+                    .map_or(0, |raw| raw.get().len());
+        }
+        if payload_bytes > MAX_SEARCH_PAYLOAD_BYTES {
+            return;
+        }
+        let retained: usize = self
+            .search_cache
+            .values()
+            .map(|entry| entry.payload_bytes)
+            .sum();
+        if self.search_cache.len() >= MAX_SEARCH_ENTRIES
+            || retained + payload_bytes > MAX_SEARCH_PAYLOAD_BYTES
+        {
             self.search_cache.clear();
         }
-        self.search_cache.insert(key, results);
+        self.search_cache.insert(
+            key,
+            CachedSearch {
+                payload_bytes,
+                results: results.to_vec(),
+            },
+        );
     }
 }
 
@@ -235,7 +273,7 @@ impl FileChatRepository {
     pub(in crate::repositories::file_chat_repository) async fn cache_search_results(
         &self,
         key: String,
-        results: Vec<ChatSearchResult>,
+        results: &[ChatSearchResult],
     ) {
         let mut cache = self.summary_cache.lock().await;
         cache.ensure_loaded().await;
@@ -270,5 +308,45 @@ impl FileChatRepository {
         if let Err(error) = self.flush_summary_index_if_needed().await {
             tracing::warn!(%error, "Failed to persist chat summary index");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ChatSearchResult, MAX_SEARCH_PAYLOAD_BYTES, SummaryCache};
+
+    #[test]
+    fn search_cache_accounts_for_replacements_and_skips_oversized_results() {
+        let mut cache = SummaryCache::new(Default::default());
+        let row = ChatSearchResult {
+            character_name: "Alice".into(),
+            file_name: "story.jsonl".into(),
+            file_size: 1234,
+            message_count: 10,
+            preview: "文".repeat(400),
+            date: 0,
+            chat_id: None,
+            chat_metadata: None,
+        };
+        let count = MAX_SEARCH_PAYLOAD_BYTES / row.preview.len() + 1;
+        let rows = vec![row; count];
+        let medium = &rows[..count * 3 / 5];
+
+        cache.set_search_results("small".into(), &rows[..1]);
+        cache.set_search_results("first".into(), medium);
+        cache.set_search_results("first".into(), medium);
+        assert!(cache.get_search_results("small").is_some());
+
+        cache.set_search_results("second".into(), medium);
+        assert!(cache.get_search_results("first").is_none());
+        assert_eq!(
+            cache.get_search_results("second").unwrap().len(),
+            medium.len()
+        );
+
+        cache.set_search_results("small".into(), &rows[..1]);
+        cache.set_search_results("second".into(), &rows);
+        assert!(cache.get_search_results("second").is_none());
+        assert!(cache.get_search_results("small").is_some());
     }
 }

@@ -26,14 +26,61 @@ function activatePreview(participant, { message, content }, signal) {
     return candidates[0].activate({ source: candidates[0].source, mesid: 0, element: message, content, signal });
 }
 
-test('code preview source or target lease cleanup collapses relocation and repeated mounts plateau', () => {
-    const participant = createHtmlCodePreviewParticipant({
+function createParticipant() {
+    return createHtmlCodePreviewParticipant({
         decorateCodeBlocks() {},
         releaseCodeBlocks() {},
         isEnabled: () => true,
         isSuppressed: () => false,
         shouldReplaceLastMessageByDefault: () => false,
     });
+}
+
+test('code preview reports initial size and growth without repeated updates for fixed-height changes', async () => {
+    const participant = createParticipant();
+    const source = createMessageWithFrontendCode();
+    source.pre.querySelector('code').textContent = `<!doctype html><html><body style="margin:0;height:320px"><script>
+        const paint = () => new Promise(resolve => requestAnimationFrame(resolve));
+        addEventListener('load', async () => {
+            await paint();
+            document.body.style.color = 'red';
+            await Promise.resolve();
+            document.body.dataset.step = 'idle';
+            await paint();
+            await paint();
+            document.body.style.height = '480px';
+            await paint();
+            await paint();
+            parent.postMessage('preview-updated', '*');
+        });
+    </script></body></html>`;
+    document.body.append(source.message);
+    const signal = new AbortController().signal;
+    const releaseContent = participant.didCommitContent({ mesid: 0, element: source.message, content: source.content, signal });
+    const releasePreview = activatePreview(participant, source, signal);
+    const iframe = source.message.querySelector('iframe');
+    const heights = [];
+    const updated = Promise.withResolvers();
+    function onMessage({ source, data }) {
+        if (source !== iframe.contentWindow) return;
+        if (data.type === 'tauritavern_html_code_preview_height') heights.push(data.height);
+        if (data === 'preview-updated') updated.resolve();
+    }
+    window.addEventListener('message', onMessage);
+    try {
+        await updated.promise;
+        expect(heights).toEqual([320, 480]);
+        expect(iframe.style.height).toBe('480px');
+        expect(iframe.parentElement.style.height).toBe('480px');
+    } finally {
+        window.removeEventListener('message', onMessage);
+        releasePreview();
+        releaseContent();
+    }
+});
+
+test('code preview source or target lease cleanup collapses relocation and repeated mounts plateau', () => {
+    const participant = createParticipant();
 
     const source = createMessageWithFrontendCode();
     const target = createMessageWithFrontendCode();

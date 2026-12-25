@@ -1,17 +1,21 @@
 import { expect, onTestFinished, test } from '@rstest/core';
 import { computeAccessibleDescription, computeAccessibleName } from 'dom-accessibility-api';
 import { createFrontend, importFrontend } from '../helpers/frontend.mjs';
+import { HOSTS } from '../helpers/host-identity.mjs';
 
 const { applyV8RegexTasks } = await importFrontend('scripts/tauri/regex/v8-regex-worker.js');
 
-async function openFrontend() {
-    const frontend = await createFrontend();
+async function openFrontend(identity, onRegexBatch = () => {}) {
+    const frontend = await createFrontend({ identity });
     const { window, load, startHost, close } = frontend;
     onTestFinished(close);
     // Run the real regex evaluator; only the worker transport is replaced.
     window.Worker = class {
         postMessage({ tasks }) {
-            const result = applyV8RegexTasks(tasks, script => this.onmessage({ data: { type: 'script-start', ...script } }));
+            onRegexBatch(tasks.length);
+            const result = applyV8RegexTasks(tasks, (taskIndex, scriptIndex) => {
+                this.onmessage({ data: { type: 'script-start', taskIndex, scriptIndex } });
+            });
             queueMicrotask(() => this.onmessage({ data: { type: 'result', tasks: result } }));
         }
         terminate() {}
@@ -31,6 +35,133 @@ async function openFrontend() {
 const message = (mes, extra = {}) => ({
     name: 'Alice', mes, is_user: false, is_system: false,
     send_date: '2026-01-01T12:00:00Z', extra,
+});
+
+test('iOS paginates the initial DOM without truncating history or limiting explicit jumps', async () => {
+    const { window, script, power_user } = await openFrontend(HOSTS.ios);
+    const mounted = () => [...window.document.querySelectorAll('#chat > .mes')].map(el => Number(el.getAttribute('mesid')));
+    script.chat.push(...Array.from({ length: 60 }, (_, i) => message(`message ${i}`)));
+    await script.printMessages();
+    expect(script.chat).toHaveLength(60);
+    expect(mounted()).toEqual(Array.from({ length: 25 }, (_, i) => i + 35));
+    power_user.chat_truncation = 5;
+    await script.showMoreMessages();
+    expect(mounted()[0]).toBe(30);
+    await script.showMoreMessages(30);
+    expect(mounted()).toEqual(Array.from({ length: 60 }, (_, i) => i));
+    expect(window.document.getElementById('show_more_messages')).toBeNull();
+});
+
+test('iOS mounts deferred history attachments without waiting for playback or image decoding', async () => {
+    const { window, script } = await openFrontend(HOSTS.ios);
+    const image = { type: 'image', url: 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=' };
+    script.chat.push(
+        message('photo', { media: [image] }),
+        message('audio', { media: [{ type: 'audio', url: 'data:audio/wav;base64,' }] }),
+        message('video', { media: [{ type: 'video', url: 'data:video/mp4;base64,' }] }),
+        message('latest'),
+    );
+    await script.printMessages();
+    const photo = window.document.querySelector('#chat .mes_img');
+    expect(photo.getAttribute('src')).toBe(image.url);
+    expect(photo.getAttribute('loading')).toBe('lazy');
+    expect(window.document.querySelector('#chat .mes_audio').preload).toBe('metadata');
+    expect(window.document.querySelector('#chat .mes_video').preload).toBe('none');
+    photo.dispatchEvent(new window.Event('error'));
+    expect(photo.classList.contains('error')).toBe(true);
+    photo.dispatchEvent(new window.Event('load'));
+    expect(photo.classList.contains('error')).toBe(false);
+});
+
+test('iOS resumes an active history video after a message redraw and leaves other videos deferred', async () => {
+    const { window, script } = await openFrontend(HOSTS.ios);
+    const media = ['playing', 'idle'].map(id => ({ type: 'video', url: 'data:video/mp4;base64,#' + id }));
+    script.chat.push(message('videos', { media, media_display: 'list' }), message('latest'));
+    await script.printMessages();
+    const row = window.jQuery('#chat > .mes').first();
+    const original = row.find('.mes_video')[0];
+    Object.defineProperties(original, {
+        currentSrc: { value: original.src }, readyState: { value: window.HTMLMediaElement.HAVE_CURRENT_DATA },
+        currentTime: { value: 17 }, paused: { value: false },
+    });
+    script.appendMediaToMessage(script.chat[0], row);
+    await Promise.resolve();
+    const [playing, idle] = row.find('.mes_video').toArray();
+    expect(playing).not.toBe(original);
+    expect(playing.preload).toBe('metadata');
+    expect(idle.preload).toBe('none');
+    Object.defineProperties(playing, {
+        currentSrc: { value: playing.src }, currentTime: { value: 0, writable: true },
+    });
+    let resumedAt;
+    playing.play = async () => { resumedAt = playing.currentTime; };
+    playing.dispatchEvent(new window.Event('loadedmetadata'));
+    expect(resumedAt).toBe(17);
+});
+
+test('iOS reloads cold extension templates, retaining hot entries until backgrounding', async () => {
+    const { window, load } = await openFrontend(HOSTS.ios);
+    const { renderTemplateAsync, clearTemplateCache } = await load('scripts/templates.js');
+    const { flushLifecycleState } = await load('tauri/main/services/lifecycle/lifecycle-flush-service.js');
+    const prefix = '/scripts/extensions/third-party/test/';
+    const fetch = window.fetch.bind(window);
+    let reads = 0;
+    window.fetch = (url, ...options) => {
+        if (!String(url).startsWith(prefix)) return fetch(url, ...options);
+        return Promise.resolve(new window.Response(`${++reads}:{{value}}`));
+    };
+    const render = id => renderTemplateAsync(`${prefix}${id}.html`, { value: id }, false, false, true);
+    clearTemplateCache();
+    for (let i = 0; i < 48; i++) await render(i);
+    expect(await render(0)).toBe('1:0');
+    await render(48);
+    expect(await render(0)).toBe('1:0');
+    expect(await render(1)).toBe('50:1');
+    await flushLifecycleState('visibilitychange:hidden');
+    expect(await render(0)).toBe('51:0');
+});
+
+test('iOS transforms a long regex-enabled chat in bounded worker messages without truncating it', async () => {
+    const batchSizes = [];
+    const { window, script, power_user, extension_settings, load } = await openFrontend(HOSTS.ios, size => batchSizes.push(size));
+    const { regex_placement } = await load('scripts/extensions/regex/engine.js');
+    const messageCount = 33;
+    const messageLength = 8192;
+    power_user.chat_truncation = 0;
+    const rule = {
+        findRegex: '/x/g',
+        trimStrings: [], placement: [regex_placement.AI_OUTPUT], markdownOnly: true, substituteRegex: 0,
+    };
+    extension_settings.regex = [
+        { ...rule, id: 'history', scriptName: 'history', replaceString: 'y', minDepth: 1 },
+        { ...rule, id: 'latest', scriptName: 'latest', replaceString: 'z', maxDepth: 0 },
+    ];
+    script.chat.push(...Array.from({ length: messageCount }, (_, i) => message((i === 8 ? 'a' : 'x').repeat(messageLength))));
+
+    await script.printMessages();
+
+    expect(batchSizes).toEqual([32, 1]);
+    expect(script.chat).toHaveLength(messageCount);
+    const visible = [...window.document.querySelectorAll('#chat > .mes .mes_text')];
+    expect(visible).toHaveLength(messageCount);
+    expect(visible[0].textContent).toBe('y'.repeat(messageLength));
+    expect(visible[8].textContent).toBe('a'.repeat(messageLength));
+    expect(visible.at(-1).textContent).toBe('z'.repeat(messageLength));
+});
+
+test('iOS groups short regex tasks and keeps oversized messages intact between them', async () => {
+    const batches = [];
+    const { extension_settings, load } = await openFrontend(HOSTS.ios, size => batches.push(size));
+    const { regex_placement, getRegexedStringBatchAsync } = await load('scripts/extensions/regex/engine.js');
+    const placement = regex_placement.AI_OUTPUT;
+    extension_settings.regex = [{
+        id: 'whole', scriptName: 'whole', findRegex: '/^x+y$/', replaceString: 'matched',
+        trimStrings: [], placement: [placement], promptOnly: true, substituteRegex: 0,
+    }];
+    const inputs = [...Array(513).fill('short'), 'x'.repeat(300000) + 'y', 'xy', 'end'];
+    const results = await getRegexedStringBatchAsync(inputs.map(rawString => ({ rawString, placement, params: { isPrompt: true } })));
+    expect(batches).toEqual([512, 1, 1, 2]);
+    expect(results).toEqual([...Array(513).fill('short'), 'matched', 'matched', 'end']);
 });
 
 test('sync and batch formatting produce the same sanitized HTML, including empty regex results', async () => {

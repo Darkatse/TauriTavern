@@ -232,16 +232,17 @@ pub(super) async fn build(
     file_chat_repository
         .cleanup_orphaned_chat_commit_staging()
         .await;
-    let character_repository: Arc<dyn CharacterRepository> =
-        Arc::new(FileCharacterRepository::with_chat_repository(
-            data_directory.characters().to_path_buf(),
-            data_directory.chats().to_path_buf(),
-            default_user_dir.join("user").join("images"),
-            data_directory.default_avatar().to_path_buf(),
-            Arc::new(MediaAvatarImageProcessor),
-            chat_aliases,
-            file_chat_repository.clone(),
-        ));
+    let is_ios =
+        crate::platform::identity::HOST_IDENTITY.platform == tt_contracts::host::HostPlatform::Ios;
+    let character_repository = Arc::new(FileCharacterRepository::with_chat_repository(
+        data_directory.characters().to_path_buf(),
+        data_directory.chats().to_path_buf(),
+        default_user_dir.join("user").join("images"),
+        data_directory.default_avatar().to_path_buf(),
+        Arc::new(MediaAvatarImageProcessor),
+        chat_aliases,
+        file_chat_repository.clone(),
+    ));
     let chat_repository: Arc<dyn ChatRepository> = file_chat_repository.clone();
     let chat_commit_repository: Arc<dyn ChatCommitRepository> = file_chat_repository.clone();
     let chat_backup_runtime: Arc<dyn ChatBackupRuntime> = file_chat_repository.clone();
@@ -377,9 +378,13 @@ pub(super) async fn build(
         Arc::new(HttpCorsProxyRepository::new(http_client_pool.clone()));
 
     let tokenizer_cache_dir = data_root.join("_cache").join("tokenizers");
-    let tokenizer_repository: Arc<dyn TokenizerRepository> = Arc::new(
-        MiktikTokenizerRepository::new(tokenizer_cache_dir, http_client_pool.clone()),
-    );
+    let tokenizer = MiktikTokenizerRepository::new(tokenizer_cache_dir, http_client_pool.clone());
+    // Keep the chat and an auxiliary model warm without pinning every preset's engine.
+    let tokenizer_repository = Arc::new(if is_ios {
+        tokenizer.with_model_cache_limit(2)
+    } else {
+        tokenizer
+    });
 
     let stable_diffusion_repository: Arc<dyn StableDiffusionRepository> =
         Arc::new(HttpStableDiffusionRepository::new(
@@ -410,12 +415,42 @@ pub(super) async fn build(
     ));
     let remote_embedding_repository: Arc<dyn RemoteEmbeddingRepository> =
         Arc::new(HttpEmbeddingRepository::new(http_client_pool.clone()));
-    let local_embedding_repository: Arc<dyn LocalEmbeddingRepository> =
-        Arc::new(CandleLocalEmbeddingRepository::new(
-            data_root.join("_cache").join("embedding-models"),
-            http_client_pool,
-            environment.local_model_download_events.clone(),
-        ));
+    let local_embedding_repository = Arc::new(CandleLocalEmbeddingRepository::new(
+        data_root.join("_cache").join("embedding-models"),
+        http_client_pool,
+        environment.local_model_download_events.clone(),
+        is_ios.then_some(std::num::NonZeroU32::MIN),
+    ));
+
+    #[cfg(target_os = "ios")]
+    {
+        use crate::platform::ios_memory::{self, MemoryEvent};
+
+        let runtime = tokio::runtime::Handle::current();
+        let tokenizers = Arc::downgrade(&tokenizer_repository);
+        let characters = Arc::downgrade(&character_repository);
+        let embeddings = Arc::downgrade(&local_embedding_repository);
+        ios_memory::observe(move |event| {
+            let tokenizers = tokenizers.upgrade();
+            let characters = characters.upgrade();
+            if let Some(embeddings) = embeddings.upgrade() {
+                // A busy model must not delay reclamation of unrelated caches.
+                runtime.spawn(embeddings.release_idle_model());
+            }
+            runtime.spawn_blocking(move || {
+                if let Some(tokenizers) = tokenizers {
+                    // Switching apps is common. Keep the last engine warm unless iOS warns.
+                    tokenizers.trim_model_cache(match event {
+                        MemoryEvent::Background => 1,
+                        MemoryEvent::Warning => 0,
+                    });
+                }
+                if let Some(characters) = characters {
+                    characters.release_memory_cache();
+                }
+            });
+        });
+    }
 
     Ok(AppRepositories {
         character_repository,

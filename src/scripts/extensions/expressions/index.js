@@ -1,8 +1,8 @@
 import { Fuse } from '../../../lib.js';
 
-import { characters, eventSource, event_types, generateQuietPrompt, generateRaw, getRequestHeaders, online_status, saveSettingsDebounced, substituteParams, substituteParamsExtended, system_message_types, this_chid } from '../../../script.js';
+import { characters, chat, eventSource, event_types, generateQuietPrompt, generateRaw, getRequestHeaders, name2, online_status, saveSettingsDebounced, streamingProcessor, substituteParams, substituteParamsExtended, system_message_types, this_chid } from '../../../script.js';
 import { dragElement, isMobile } from '../../RossAscends-mods.js';
-import { getContext, getApiUrl, modules, extension_settings, ModuleWorkerWrapper, doExtrasFetch, renderExtensionTemplateAsync } from '../../extensions.js';
+import { getApiUrl, modules, extension_settings, ModuleWorkerWrapper, doExtrasFetch, renderExtensionTemplateAsync } from '../../extensions.js';
 import { loadMovingUIState, performFuzzySearch, power_user } from '../../power-user.js';
 import { onlyUnique, debounce, getCharaFilename, trimToEndSentence, trimToStartSentence, waitUntilCondition, findChar, isFalseBoolean, includesIgnoreCaseAndAccents, equalsIgnoreCaseAndAccents } from '../../utils.js';
 import { groups, hideMutedSprites, selected_group } from '../../group-chats.js';
@@ -106,6 +106,10 @@ let lastServerResponseTime = 0;
 export let lastExpression = {};
 
 // The settings subtree may be parked outside document while its drawer is closed.
+/** @type {JQuery<HTMLElement>} */
+let expressionSettings;
+/** @type {HTMLElement} */
+let offlineMode;
 /** @type {HTMLSelectElement} */
 let fallbackPicker;
 
@@ -132,7 +136,7 @@ function getPlaceholderImage(expression, isCustom = false) {
 }
 
 function isVisualNovelMode() {
-    return Boolean(!isMobile() && power_user.waifuMode && getContext().groupId);
+    return Boolean(selected_group && power_user.waifuMode && !isMobile());
 }
 
 async function forceUpdateVisualNovelMode() {
@@ -144,11 +148,14 @@ async function forceUpdateVisualNovelMode() {
 const updateVisualNovelModeDebounced = debounce(forceUpdateVisualNovelMode, debounce_timeout.quick);
 
 async function updateVisualNovelMode(spriteFolderName, expression) {
+    const cache = spriteCache;
     const vnContainer = $('#visual-novel-wrapper');
 
     await visualNovelRemoveInactive(vnContainer);
+    if (cache !== spriteCache) return;
 
     const setSpritePromises = await visualNovelSetCharacterSprites(vnContainer, spriteFolderName, expression);
+    if (cache !== spriteCache) return;
 
     // calculate layer indices based on recent messages
     await visualNovelUpdateLayers(vnContainer);
@@ -156,14 +163,13 @@ async function updateVisualNovelMode(spriteFolderName, expression) {
     await Promise.allSettled(setSpritePromises);
 
     // update again based on new sprites
-    if (setSpritePromises.length > 0) {
+    if (setSpritePromises.length > 0 && cache === spriteCache) {
         await visualNovelUpdateLayers(vnContainer);
     }
 }
 
 async function visualNovelRemoveInactive(container) {
-    const context = getContext();
-    const group = context.groups.find(x => x.id == context.groupId);
+    const group = groups.find(x => x.id == selected_group);
     const removeInactiveCharactersPromises = [];
 
     // remove inactive characters after 1 second
@@ -197,9 +203,9 @@ async function visualNovelRemoveInactive(container) {
  * @returns {Promise<Array>} - An array of promises that resolve when the sprites are set
  */
 async function visualNovelSetCharacterSprites(vnContainer, spriteFolderName, expression) {
+    const cache = spriteCache;
     const originalExpression = expression;
-    const context = getContext();
-    const group = context.groups.find(x => x.id == context.groupId);
+    const group = groups.find(x => x.id == selected_group);
 
     const setSpritePromises = [];
 
@@ -210,7 +216,7 @@ async function visualNovelSetCharacterSprites(vnContainer, spriteFolderName, exp
             continue;
         }
 
-        const character = context.characters.find(x => x.avatar == avatar);
+        const character = characters.find(x => x.avatar == avatar);
         if (!character) {
             continue;
         }
@@ -223,23 +229,27 @@ async function visualNovelSetCharacterSprites(vnContainer, spriteFolderName, exp
 
         // download images if not downloaded yet
         if (spriteCache[memberSpriteFolderName] === undefined) {
-            spriteCache[memberSpriteFolderName] = await getSpritesList(memberSpriteFolderName);
+            cache[memberSpriteFolderName] = await getSpritesList(memberSpriteFolderName);
+            if (cache !== spriteCache) return setSpritePromises;
         }
 
         const prevExpressionSrc = expressionImage.find('img').attr('src') || null;
 
         if (!originalExpression && Array.isArray(spriteCache[memberSpriteFolderName]) && spriteCache[memberSpriteFolderName].length > 0) {
             expression = await getLastMessageSprite(avatar);
+            if (cache !== spriteCache) return setSpritePromises;
         }
 
         const spriteFile = chooseSpriteForExpression(memberSpriteFolderName, expression, { prevExpressionSrc: prevExpressionSrc });
         if (expressionImage.length) {
             if (!spriteFolderName || spriteFolderName == memberSpriteFolderName) {
                 await validateImages(memberSpriteFolderName, true);
+                if (cache !== spriteCache) return setSpritePromises;
                 setExpressionOverrideHtml(true); // <= force clear expression override input
                 const path = spriteFile?.imageSrc || '';
                 img = expressionImage.find('img');
                 await setImage(img, path);
+                if (cache !== spriteCache) return setSpritePromises;
             }
             expressionImage.toggleClass('hidden', !spriteFile);
         } else {
@@ -252,6 +262,7 @@ async function visualNovelSetCharacterSprites(vnContainer, spriteFolderName, exp
             template.toggleClass('hidden', !spriteFile);
             img = template.find('img');
             await setImage(img, spriteFile?.imageSrc || '');
+            if (cache !== spriteCache) return setSpritePromises;
             const fadeInPromise = new Promise(resolve => {
                 template.fadeIn(250, () => resolve());
             });
@@ -281,8 +292,8 @@ async function visualNovelSetCharacterSprites(vnContainer, spriteFolderName, exp
  * @returns {Promise<string>} - The expression label
  */
 async function getLastMessageSprite(avatar) {
-    const context = getContext();
-    const lastMessage = context.chat.slice().reverse().find(x => x.original_avatar == avatar || (x.force_avatar && x.force_avatar.includes(encodeURIComponent(avatar))));
+    const encodedAvatar = encodeURIComponent(avatar);
+    const lastMessage = chat.findLast(x => x.original_avatar == avatar || (x.force_avatar && x.force_avatar.includes(encodedAvatar)));
 
     if (lastMessage) {
         const text = lastMessage.mes || '';
@@ -293,41 +304,35 @@ async function getLastMessageSprite(avatar) {
 }
 
 export async function visualNovelUpdateLayers(container) {
-    const context = getContext();
-    const group = context.groups.find(x => x.id == context.groupId);
-    const recentMessages = context.chat.map(x => x.original_avatar).filter(x => x).reverse().filter(onlyUnique);
-    const filteredMembers = group.members.filter(x => !group.disabled_members.includes(x));
-    const layerIndices = filteredMembers.slice().sort((a, b) => {
-        const aRecentIndex = recentMessages.indexOf(a);
-        const bRecentIndex = recentMessages.indexOf(b);
-        const aFilteredIndex = filteredMembers.indexOf(a);
-        const bFilteredIndex = filteredMembers.indexOf(b);
+    const group = groups.find(x => x.id == selected_group);
+    const members = new Map();
+    const layers = [];
+    for (const avatar of group.members) {
+        if (group.disabled_members.includes(avatar)) continue;
+        if (!members.has(avatar)) members.set(avatar, { order: layers.length, lastSpoken: -1 });
+        layers.push(members.get(avatar));
+    }
 
-        if (aRecentIndex !== -1 && bRecentIndex !== -1) {
-            return bRecentIndex - aRecentIndex;
-        } else if (aRecentIndex !== -1) {
-            return 1;
-        } else if (bRecentIndex !== -1) {
-            return -1;
-        } else {
-            return aFilteredIndex - bFilteredIndex;
-        }
-    });
+    // Only the latest turn of each active member matters. Silent members stay behind in group order.
+    let remaining = members.size;
+    for (let i = chat.length - 1; i >= 0 && remaining > 0; i--) {
+        const avatar = chat[i]?.original_avatar;
+        const member = avatar && members.get(avatar);
+        if (!member || member.lastSpoken !== -1) continue;
+        member.lastSpoken = i;
+        remaining--;
+    }
+    layers.sort((a, b) => a.lastSpoken - b.lastSpoken || a.order - b.order);
+    layers.forEach((member, index) => { member.layer ??= index; });
 
     const setLayerIndicesPromises = [];
 
-    const sortFunction = (a, b) => {
-        const avatarA = $(a).data('avatar');
-        const avatarB = $(b).data('avatar');
-        const indexA = filteredMembers.indexOf(avatarA);
-        const indexB = filteredMembers.indexOf(avatarB);
-        return indexA - indexB;
-    };
+    const memberOrder = element => members.get($(element).data('avatar'))?.order ?? -1;
 
     const containerWidth = container.width();
     const pivotalPoint = containerWidth * 0.5;
 
-    let images = Array.from($('#visual-novel-wrapper .expression-holder')).sort(sortFunction);
+    const images = Array.from($('#visual-novel-wrapper .expression-holder')).sort((a, b) => memberOrder(a) - memberOrder(b));
     let imagesWidth = [];
 
     for (const image of images) {
@@ -366,7 +371,7 @@ export async function visualNovelUpdateLayers(container) {
         }
 
         const avatar = element.data('avatar');
-        const layerIndex = layerIndices.indexOf(avatar);
+        const layerIndex = members.get(avatar)?.layer ?? -1;
         element.css('z-index', layerIndex);
         element.show();
 
@@ -411,12 +416,11 @@ async function setImage(img, path) {
 
     return new Promise(resolve => {
         const prevExpressionSrc = img.attr('src');
-        const expressionClone = img.clone();
-        const originalId = img.data('filename');
-
         //only swap expressions when necessary
         if (prevExpressionSrc !== path && !img.hasClass('expression-animating')) {
             //clone expression
+            const expressionClone = img.clone();
+            const originalId = img.data('filename');
             expressionClone.addClass('expression-clone');
             //make invisible and remove id to prevent double ids
             //must be made invisible to start because they share the same Z-index
@@ -486,85 +490,60 @@ async function setImage(img, path) {
     });
 }
 
+function isExtrasOffline() {
+    return extension_settings.expressions.api == EXPRESSION_API.extras && !modules.includes('classify');
+}
+
 async function moduleWorker({ newChat = false } = {}) {
-    const context = getContext();
+    const groupId = selected_group;
+    const characterId = this_chid;
 
     // non-characters not supported
-    if (!context.groupId && context.characterId === undefined) {
-        removeExpression();
+    if (!groupId && characterId === undefined) {
         return;
     }
 
     const vnMode = isVisualNovelMode();
-    const vnWrapperVisible = $('#visual-novel-wrapper').is(':visible');
-
-    if (vnMode) {
-        $('#expression-wrapper').hide();
-        $('#visual-novel-wrapper').show();
-    } else {
-        $('#expression-wrapper').show();
-        $('#visual-novel-wrapper').hide();
-    }
-
-    const vnStateChanged = vnMode !== vnWrapperVisible;
-
-    if (vnStateChanged) {
+    const vnWrapper = document.getElementById('visual-novel-wrapper');
+    if (vnMode !== (vnWrapper.style.display !== 'none')) {
+        $('#expression-wrapper').toggle(!vnMode);
+        $(vnWrapper).toggle(vnMode).empty();
         lastMessage = null;
-        $('#visual-novel-wrapper').empty();
         $('#expression-holder').css({ top: '', left: '', right: '', bottom: '', height: '', width: '', margin: '' });
     }
 
+    const offline = isExtrasOffline();
+    if (offline !== (offlineMode.style.display === 'block')) {
+        offlineMode.style.display = offline ? 'block' : 'none';
+        if (!offline) {
+            expressionsList = null;
+            spriteCache = {};
+        }
+    }
+
+    // Changing chat or classifier replaces the cache. A late response belongs to the old one.
+    const cache = spriteCache;
     const currentLastMessage = getLastCharacterMessage();
     let spriteFolderName = getSpriteFolderName(currentLastMessage, currentLastMessage.name);
 
-    // character has no expressions or it is not loaded
-    if (Object.keys(spriteCache).length === 0) {
-        await validateImages(spriteFolderName);
-        lastCharacter = context.groupId || context.characterId;
+    const missing = !Array.isArray(cache[spriteFolderName]);
+    if (missing || (offline && groupId)) {
+        await validateImages(spriteFolderName, true);
+        if (cache !== spriteCache) return;
+        lastCharacter = groupId || characterId;
     }
-
-    const offlineMode = $('.expression_settings .offline_mode');
-    if (!modules.includes('classify') && extension_settings.expressions.api == EXPRESSION_API.extras) {
-        $('#open_chat_expressions').show();
-        $('#no_chat_expressions').hide();
-        offlineMode.css('display', 'block');
-        lastCharacter = context.groupId || context.characterId;
-
-        if (context.groupId) {
-            await validateImages(spriteFolderName, true);
-            await forceUpdateVisualNovelMode();
-        }
-
-        return;
-    }
-    else {
-        // force reload expressions list on connect to API
-        if (offlineMode.is(':visible')) {
-            expressionsList = null;
-            spriteCache = {};
-            expressionsList = await getExpressionsList();
-            await validateImages(spriteFolderName, true);
-            await forceUpdateVisualNovelMode();
-        }
-
-        if (context.groupId && !Array.isArray(spriteCache[spriteFolderName])) {
-            await validateImages(spriteFolderName, true);
-            await forceUpdateVisualNovelMode();
-        }
-
-        offlineMode.css('display', 'none');
-    }
-
-    if (context.groupId && vnMode && newChat) {
+    if (vnMode && (newChat || missing || offline)) {
         await forceUpdateVisualNovelMode();
+        if (cache !== spriteCache) return;
     }
+    if (offline) return;
 
     // Don't bother classifying if current char has no sprites and no default expressions are enabled
     if ((!Array.isArray(spriteCache[spriteFolderName]) || spriteCache[spriteFolderName].length === 0) && !extension_settings.expressions.showDefault) {
         return;
     }
 
-    const lastMessageChanged = !((lastCharacter === context.characterId || lastCharacter === context.groupId) && lastMessage === currentLastMessage.mes);
+    const lastMessageChanged = !((lastCharacter === characterId || lastCharacter === groupId) && lastMessage === currentLastMessage.mes);
 
     // check if last message changed
     if (!lastMessageChanged) {
@@ -572,7 +551,7 @@ async function moduleWorker({ newChat = false } = {}) {
     }
 
     // If using LLM api then check if streamingProcessor is finished to avoid sending multiple requests to the API
-    if (extension_settings.expressions.api === EXPRESSION_API.llm && context.streamingProcessor && !context.streamingProcessor.isFinished) {
+    if (extension_settings.expressions.api === EXPRESSION_API.llm && streamingProcessor && !streamingProcessor.isFinished) {
         return;
     }
 
@@ -583,7 +562,7 @@ async function moduleWorker({ newChat = false } = {}) {
     }
 
     // Throttle classification requests during streaming
-    if (!context.groupId && context.streamingProcessor && !context.streamingProcessor.isFinished) {
+    if (!groupId && streamingProcessor && !streamingProcessor.isFinished) {
         const now = Date.now();
         const timeSinceLastServerResponse = now - lastServerResponseTime;
 
@@ -596,13 +575,14 @@ async function moduleWorker({ newChat = false } = {}) {
     try {
         inApiCall = true;
         let expression = await getExpressionLabel(currentLastMessage.mes);
+        if (cache !== spriteCache) return;
 
         // If we're not already overriding the folder name, account for group chats.
-        if (spriteFolderName === currentLastMessage.name && !context.groupId) {
-            spriteFolderName = context.name2;
+        if (spriteFolderName === currentLastMessage.name && !groupId) {
+            spriteFolderName = name2;
         }
 
-        const force = !!context.groupId;
+        const force = !!groupId;
 
         // Character won't be angry on you for swiping
         if (currentLastMessage.mes == '...' && expressionsList.includes(extension_settings.expressions.fallback_expression)) {
@@ -616,30 +596,26 @@ async function moduleWorker({ newChat = false } = {}) {
     }
     finally {
         inApiCall = false;
-        lastCharacter = context.groupId || context.characterId;
-        lastMessage = currentLastMessage.mes;
-        lastServerResponseTime = Date.now();
+        if (cache === spriteCache) {
+            lastCharacter = groupId || characterId;
+            lastMessage = currentLastMessage.mes;
+            lastServerResponseTime = Date.now();
+        }
     }
 }
 
 function getSpriteFolderName(characterMessage = null, characterName = null) {
-    const context = getContext();
-    let spriteFolderName = characterName ?? context.name2;
+    const spriteFolderName = characterName ?? name2;
+    if (!extension_settings.expressionOverrides.length) return spriteFolderName;
     const message = characterMessage ?? getLastCharacterMessage();
     const avatarFileName = getFolderNameByMessage(message);
     const expressionOverride = extension_settings.expressionOverrides.find(e => e.name == avatarFileName);
-
-    if (expressionOverride && expressionOverride.path) {
-        spriteFolderName = expressionOverride.path;
-    }
-
-    return spriteFolderName;
+    return expressionOverride?.path || spriteFolderName;
 }
 
 function getFolderNameByMessage(message) {
-    const context = getContext();
     const avatar = getAvatarByMessage(message)
-        || (!context.groupId ? context.characters[context.characterId]?.avatar : null);
+        || (!selected_group ? characters[this_chid]?.avatar : null);
     return avatar ? getCharaFilename(null, { manualAvatarKey: avatar }) : '';
 }
 
@@ -696,7 +672,7 @@ async function setSpriteFolderCommand({ name }, folder) {
         folder = `${name || currentLastMessage.name}/${folder}`;
     }
 
-    $('#expression_override').val(folder.trim());
+    expressionSettings.find('#expression_override').val(folder.trim());
     onClickExpressionOverrideButton();
 
     // No need to resend the expression, the folder override will automatically update the currently displayed one.
@@ -748,7 +724,9 @@ async function setSpriteSlashCommand({ type }, searchTerm) {
     /** @type {string?} */
     let spriteFile = null;
 
+    const cache = spriteCache;
     await validateImages(spriteFolderName);
+    if (cache !== spriteCache) return '';
 
     // Handle reset as a special term and just reset the sprite via expression call
     if (searchTerm === RESET_SPRITE_LABEL) {
@@ -862,7 +840,10 @@ async function uploadSpriteCommand({ name, label, folder = null, spriteName = nu
         return '';
     }
 
-    name = name || getLastCharacterMessage().original_avatar || getLastCharacterMessage().name;
+    if (!name) {
+        const message = getLastCharacterMessage();
+        name = message.original_avatar || message.name;
+    }
     const char = findChar({ name });
 
     if (!folder) {
@@ -1138,10 +1119,8 @@ export async function getExpressionLabel(text, expressionsApi = extension_settin
 
 /** @param {{ character?: Character | null }} [options] */
 function getLastCharacterMessage({ character } = {}) {
-    const context = getContext();
-
-    for (let i = context.chat.length - 1; i >= 0; i--) {
-        const mes = context.chat[i];
+    for (let i = chat.length - 1; i >= 0; i--) {
+        const mes = chat[i];
         if (!isExpressionCharacterMessage(mes)) {
             continue;
         }
@@ -1165,11 +1144,11 @@ function isExpressionCharacterMessage(message) {
 
 function removeExpression() {
     lastMessage = null;
-    $('img.expression').off('error');
-    $('img.expression').prop('src', '');
-    $('img.expression').removeClass('default');
-    $('#open_chat_expressions').hide();
-    $('#no_chat_expressions').show();
+    $('img.expression').off('error').prop('src', '').removeClass('default');
+    expressionSettings.find('#open_chat_expressions').hide();
+    expressionSettings.find('#no_chat_expressions').show();
+    expressionSettings.find('#image_list').empty().removeData('name');
+    expressionSettings.find('#image_list_header_name').empty();
 }
 
 /**
@@ -1182,20 +1161,16 @@ async function validateImages(spriteFolderName, forceRedrawCached = false) {
         return;
     }
 
+    const cache = spriteCache;
+    const cached = cache[spriteFolderName];
+    if (cached && (!forceRedrawCached || expressionSettings.find('#image_list').data('name') === spriteFolderName)) return;
+
     const labels = await getExpressionsList();
-
-    if (spriteCache[spriteFolderName]) {
-        if (forceRedrawCached && $('#image_list').data('name') !== spriteFolderName) {
-            console.debug('force redrawing character sprites list');
-            await drawSpritesList(spriteFolderName, labels, spriteCache[spriteFolderName]);
-        }
-
-        return;
-    }
-
-    const sprites = await getSpritesList(spriteFolderName);
-    let validExpressions = await drawSpritesList(spriteFolderName, labels, sprites);
-    spriteCache[spriteFolderName] = validExpressions;
+    if (cache !== spriteCache) return;
+    const sprites = cached ?? await getSpritesList(spriteFolderName);
+    if (cache !== spriteCache) return;
+    const validExpressions = await drawSpritesList(spriteFolderName, labels, sprites);
+    if (!cached) cache[spriteFolderName] = validExpressions;
 }
 
 /**
@@ -1225,17 +1200,9 @@ function getExpressionImageData(sprite) {
  */
 async function drawSpritesList(spriteFolderName, labels, sprites) {
     /** @type {Expression[]} */
-    let validExpressions = [];
-
-    $('#no_chat_expressions').hide();
-    $('#open_chat_expressions').show();
-    $('#image_list').empty();
-    $('#image_list').data('name', spriteFolderName);
-    $('#image_list_header_name').text(spriteFolderName);
-
-    if (!Array.isArray(labels)) {
-        return [];
-    }
+    const validExpressions = [];
+    const cache = spriteCache;
+    const rows = [];
 
     for (const expression of labels.sort()) {
         const isCustom = extension_settings.expressions.custom?.includes(expression);
@@ -1244,24 +1211,21 @@ async function drawSpritesList(spriteFolderName, labels, sprites) {
             .map(s => s.files)
             .flat();
 
-        if (images.length === 0) {
-            const listItem = await getListItem(expression, {
-                isCustom,
-                images: [getPlaceholderImage(expression, isCustom)],
-            });
-            $('#image_list').append(listItem);
-            continue;
+        if (images.length) {
+            validExpressions.push({ label: expression, files: images });
         }
-
-        validExpressions.push({ label: expression, files: images });
-
-        // Render main = first file, additional = rest
-        let listItem = await getListItem(expression, {
+        rows.push(await getListItem(expression, {
             isCustom,
-            images,
-        });
-        $('#image_list').append(listItem);
+            images: images.length ? images : [getPlaceholderImage(expression, isCustom)],
+        }));
+        if (cache !== spriteCache) return [];
     }
+
+    // Publish the full list together so a chat switch cannot leave mixed rows in a parked drawer.
+    expressionSettings.find('#no_chat_expressions').hide();
+    expressionSettings.find('#open_chat_expressions').show();
+    expressionSettings.find('#image_list').data('name', spriteFolderName).empty().append(rows.join(''));
+    expressionSettings.find('#image_list_header_name').text(spriteFolderName);
     return validExpressions;
 }
 
@@ -1393,7 +1357,9 @@ function getCachedExpressions() {
 export async function getExpressionsList({ filterAvailable = false } = {}) {
     // If there is no cached list, load and cache it
     if (!Array.isArray(expressionsList)) {
-        expressionsList = await resolveExpressionsList();
+        const cache = spriteCache;
+        const labels = await resolveExpressionsList();
+        if (cache === spriteCache) expressionsList = labels;
     }
 
     const expressions = getCachedExpressions();
@@ -1430,10 +1396,8 @@ export async function getExpressionsList({ filterAvailable = false } = {}) {
                 });
 
                 if (apiResult.ok) {
-
                     const data = await apiResult.json();
-                    expressionsList = data.labels;
-                    return expressionsList;
+                    return data.labels;
                 }
             }
 
@@ -1446,8 +1410,7 @@ export async function getExpressionsList({ filterAvailable = false } = {}) {
 
                 if (apiResult.ok) {
                     const data = await apiResult.json();
-                    expressionsList = data.labels;
-                    return expressionsList;
+                    return data.labels;
                 }
             }
         } catch (error) {
@@ -1455,8 +1418,7 @@ export async function getExpressionsList({ filterAvailable = false } = {}) {
         }
 
         // If there was no specific list, or an error, just return the default expressions
-        expressionsList = DEFAULT_EXPRESSIONS.slice();
-        return expressionsList;
+        return DEFAULT_EXPRESSIONS.slice();
     }
 }
 
@@ -1472,7 +1434,6 @@ function getMessageLastExpression(message, character = null) {
 function getCharacterExpressionValues() {
     const latestByAvatar = new Map();
     const latestByName = new Map();
-    const chat = getContext().chat;
     for (let index = chat.length - 1; index >= 0; index--) {
         const message = chat[index];
         if (!isExpressionCharacterMessage(message)) continue;
@@ -1581,22 +1542,22 @@ function chooseSpriteForExpression(spriteFolderName, expression, { prevExpressio
  * @returns {Promise<void>} A promise that resolves when the expression has been set.
  */
 async function setExpression(spriteFolderName, expression, { force = false, overrideSpriteFile = null } = {}) {
+    const cache = spriteCache;
     await validateImages(spriteFolderName);
+    if (cache !== spriteCache) return;
     const img = $('img.expression');
     const prevExpressionSrc = img.attr('src');
-    const expressionClone = img.clone();
 
     const spriteFile = chooseSpriteForExpression(spriteFolderName, expression, { prevExpressionSrc: prevExpressionSrc, overrideSpriteFile: overrideSpriteFile });
     if (spriteFile) {
         if (force && isVisualNovelMode()) {
-            const context = getContext();
-            const group = context.groups.find(x => x.id === context.groupId);
+            const group = groups.find(x => x.id === selected_group);
 
             // If it's a folder, make sure we find the group member based on the actual name
             const memberName = spriteFolderName.split('/')[0] ?? spriteFolderName;
 
             const groupMember = group.members
-                .map(member => context.characters.find(x => x.avatar === member))
+                .map(member => characters.find(x => x.avatar === member))
                 .find(groupMember => groupMember && groupMember.name === memberName);
             if (groupMember) {
                 await setImage($(`.expression-holder[data-avatar="${groupMember.avatar}"] img`), spriteFile.imageSrc);
@@ -1608,6 +1569,7 @@ async function setExpression(spriteFolderName, expression, { force = false, over
         if (prevExpressionSrc !== spriteFile.imageSrc
             && !img.hasClass('expression-animating')) {
             //clone expression
+            const expressionClone = img.clone();
             expressionClone.addClass('expression-clone');
             //make invisible and remove id to prevent double ids
             //must be made invisible to start because they share the same Z-index
@@ -2038,18 +2000,17 @@ async function onClickExpressionUpload(event) {
 }
 
 async function onClickExpressionOverrideButton() {
-    const context = getContext();
     const currentLastMessage = getLastCharacterMessage();
     const avatarFileName = getFolderNameByMessage(currentLastMessage);
 
     // If the avatar name couldn't be found, abort.
     if (!avatarFileName) {
-        console.debug(`Could not find filename for character with name ${currentLastMessage.name} and ID ${context.characterId}`);
+        console.debug(`Could not find filename for character with name ${currentLastMessage.name} and ID ${this_chid}`);
 
         return;
     }
 
-    const overridePath = String($('#expression_override').val());
+    const overridePath = String(expressionSettings.find('#expression_override').val());
     const existingOverrideIndex = extension_settings.expressionOverrides.findIndex((e) =>
         e.name == avatarFileName,
     );
@@ -2083,9 +2044,12 @@ async function onClickExpressionOverrideButton() {
     try {
         inApiCall = true;
         $('#visual-novel-wrapper').empty();
-        await validateImages(overridePath.length === 0 ? currentLastMessage.name : overridePath, true);
+        const cache = spriteCache;
         const name = overridePath.length === 0 ? currentLastMessage.name : overridePath;
+        await validateImages(name, true);
+        if (cache !== spriteCache) return;
         const expression = await getExpressionLabel(currentLastMessage.mes);
+        if (cache !== spriteCache) return;
         await sendExpressionCall(name, expression, { force: true });
         forceUpdateVisualNovelMode();
     } catch (error) {
@@ -2109,9 +2073,12 @@ async function onClickExpressionOverrideRemoveAllButton() {
     // Refresh sprites list to use the default name if applicable
     try {
         $('#visual-novel-wrapper').empty();
+        const cache = spriteCache;
         const currentLastMessage = getLastCharacterMessage();
         await validateImages(currentLastMessage.name, true);
+        if (cache !== spriteCache) return;
         const expression = await getExpressionLabel(currentLastMessage.mes);
+        if (cache !== spriteCache) return;
         await sendExpressionCall(currentLastMessage.name, expression, { force: true });
         forceUpdateVisualNovelMode();
 
@@ -2203,13 +2170,13 @@ function setExpressionOverrideHtml(forceClear = false) {
     );
 
     if (expressionOverride && expressionOverride.path) {
-        $('#expression_override').val(expressionOverride.path);
+        expressionSettings.find('#expression_override').val(expressionOverride.path);
     } else if (expressionOverride) {
         delete extension_settings.expressionOverrides[expressionOverride.name];
     }
 
     if (forceClear && !expressionOverride) {
-        $('#expression_override').val('');
+        expressionSettings.find('#expression_override').val('');
     }
 }
 
@@ -2296,6 +2263,9 @@ export async function init() {
     async function addSettings() {
         const template = await renderExtensionTemplateAsync(MODULE_NAME, 'settings');
         $('#expressions_container').append(template);
+        expressionSettings = $('#expressions_container .expression_settings');
+        offlineMode = expressionSettings.find('.offline_mode')[0];
+        offlineMode.style.display = isExtrasOffline() ? 'block' : 'none';
         fallbackPicker = /** @type {HTMLSelectElement} */ (document.getElementById('expression_fallback'));
         $('#expression_override_button').on('click', onClickExpressionOverrideButton);
         $('#expression_upload_pack_button').on('click', onClickExpressionUploadPackButton);
@@ -2360,10 +2330,17 @@ export async function init() {
     addVisualNovelMode();
     migrateSettings();
     await addSettings();
-    const wrapper = new ModuleWorkerWrapper(moduleWorker);
-    const updateFunction = wrapper.update.bind(wrapper);
-    setInterval(updateFunction, UPDATE_INTERVAL);
-    moduleWorker();
+    let timer;
+    function startChatWorker(newChat) {
+        clearInterval(timer);
+        if (!selected_group && this_chid === undefined) return;
+
+        // A pending request in the previous chat must not suppress the first update here.
+        const worker = new ModuleWorkerWrapper(moduleWorker);
+        timer = setInterval(() => worker.update(), UPDATE_INTERVAL);
+        void worker.update({ newChat });
+    }
+    startChatWorker(false);
     dragElement($('#expression-holder'));
     eventSource.on(event_types.CHAT_CHANGED, () => {
         // character changed
@@ -2371,19 +2348,10 @@ export async function init() {
         spriteCache = {};
         lastExpression = {};
 
-        //clear expression
-        let imgElement = document.getElementById('expression-image');
-        if (imgElement && imgElement instanceof HTMLImageElement) {
-            imgElement.src = '';
-        }
-
         setExpressionOverrideHtml(true); // force-clear, as the character might not have an override defined
 
-        if (isVisualNovelMode()) {
-            $('#visual-novel-wrapper').empty();
-        }
-
-        updateFunction({ newChat: true });
+        $('#visual-novel-wrapper').empty();
+        startChatWorker(true);
     });
     eventSource.on(event_types.MOVABLE_PANELS_RESET, updateVisualNovelModeDebounced);
     eventSource.on(event_types.GROUP_UPDATED, updateVisualNovelModeDebounced);

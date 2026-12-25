@@ -148,6 +148,7 @@ mod ios {
     use std::cell::RefCell;
     use std::collections::HashMap;
     use std::ptr::NonNull;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
 
     use block2::RcBlock;
@@ -184,6 +185,7 @@ mod ios {
         app_handle: AppHandle,
         legacy_tasks: Arc<Mutex<HashMap<String, UIBackgroundTaskIdentifier>>>,
         continued_tasks: Arc<Mutex<HashMap<String, ContinuedTaskState>>>,
+        continued_rejected: Arc<AtomicBool>,
     }
 
     impl IosGenerationBackgroundRuntime {
@@ -192,6 +194,7 @@ mod ios {
                 app_handle,
                 legacy_tasks: Arc::new(Mutex::new(HashMap::new())),
                 continued_tasks: Arc::new(Mutex::new(HashMap::new())),
+                continued_rejected: Arc::new(AtomicBool::new(false)),
             }
         }
 
@@ -205,51 +208,58 @@ mod ios {
             }
         }
 
+        fn start_legacy_on_main_thread(
+            task_id: String,
+            active: Arc<Mutex<HashMap<String, UIBackgroundTaskIdentifier>>>,
+        ) {
+            let marker = MainThreadMarker::new().expect("running on the iOS main thread");
+            let application = UIApplication::sharedApplication(marker);
+            let expiration_task_id = task_id.clone();
+            let expiration_active = active.clone();
+            let expiration_handler: RcBlock<dyn Fn()> = RcBlock::new(move || {
+                let identifier = expiration_active
+                    .lock()
+                    .expect("iOS background task mutex poisoned")
+                    .remove(&expiration_task_id);
+                if let Some(identifier) = identifier {
+                    let marker = MainThreadMarker::new()
+                        .expect("iOS expiration handler runs on the main thread");
+                    UIApplication::sharedApplication(marker).endBackgroundTask(identifier);
+                    tracing::warn!(
+                        task_id = expiration_task_id,
+                        "iOS background protection expired; generation will continue if the app remains runnable"
+                    );
+                }
+            });
+            let name = NSString::from_str("AI generation");
+            let identifier = application.beginBackgroundTaskWithName_expirationHandler(
+                Some(&name),
+                Some(&expiration_handler),
+            );
+
+            if identifier == unsafe { UIBackgroundTaskInvalid } {
+                tracing::warn!(
+                    task_id,
+                    "iOS refused the AI generation background task; generation will continue without background protection"
+                );
+                return;
+            }
+            if let Some(previous) = active
+                .lock()
+                .expect("iOS background task mutex poisoned")
+                .insert(task_id, identifier)
+            {
+                application.endBackgroundTask(previous);
+            }
+        }
+
         fn start_legacy(&self, task_id: &str) -> Result<(), DomainError> {
             let task_id = task_id.to_string();
             let active = self.legacy_tasks.clone();
 
             self.app_handle
                 .run_on_main_thread(move || {
-                    let marker = MainThreadMarker::new().expect("running on the iOS main thread");
-                    let application = UIApplication::sharedApplication(marker);
-                    let expiration_task_id = task_id.clone();
-                    let expiration_active = active.clone();
-                    let expiration_handler: RcBlock<dyn Fn()> = RcBlock::new(move || {
-                        let identifier = expiration_active
-                            .lock()
-                            .expect("iOS background task mutex poisoned")
-                            .remove(&expiration_task_id);
-                        if let Some(identifier) = identifier {
-                            let marker = MainThreadMarker::new()
-                                .expect("iOS expiration handler runs on the main thread");
-                            UIApplication::sharedApplication(marker).endBackgroundTask(identifier);
-                            tracing::warn!(
-                                task_id = expiration_task_id,
-                                "iOS background protection expired; generation will continue if the app remains runnable"
-                            );
-                        }
-                    });
-                    let name = NSString::from_str("AI generation");
-                    let identifier = application.beginBackgroundTaskWithName_expirationHandler(
-                        Some(&name),
-                        Some(&expiration_handler),
-                    );
-
-                    if identifier == unsafe { UIBackgroundTaskInvalid } {
-                        tracing::warn!(
-                            task_id,
-                            "iOS refused the AI generation background task; generation will continue without background protection"
-                        );
-                        return;
-                    }
-                    if let Some(previous) = active
-                        .lock()
-                        .expect("iOS background task mutex poisoned")
-                        .insert(task_id, identifier)
-                    {
-                        application.endBackgroundTask(previous);
-                    }
+                    Self::start_legacy_on_main_thread(task_id, active);
                 })
                 .map_err(|error| {
                     DomainError::InternalError(format!(
@@ -262,6 +272,8 @@ mod ios {
             let task_id = task_id.to_string();
             let identifier = format!("{CONTINUED_TASK_PREFIX}.{}", uuid::Uuid::new_v4());
             let active = self.continued_tasks.clone();
+            let legacy_active = self.legacy_tasks.clone();
+            let continued_rejected = self.continued_rejected.clone();
 
             self.app_handle
                 .run_on_main_thread(move || {
@@ -326,10 +338,12 @@ mod ios {
                         )
                     };
                     if !registered {
+                        continued_rejected.store(true, Ordering::Relaxed);
                         tracing::warn!(
                             task_id,
-                            "iOS rejected the AI generation continued task identifier; generation will continue without background protection"
+                            "iOS rejected the AI generation continued task identifier; falling back to legacy background protection"
                         );
+                        Self::start_legacy_on_main_thread(task_id, legacy_active);
                         return;
                     }
 
@@ -366,8 +380,9 @@ mod ios {
                             .remove(&task_id);
                         tracing::warn!(
                             task_id,
-                            "iOS refused the AI generation continued task; generation will continue without background protection: {error:?}"
+                            "iOS refused the AI generation continued task; falling back to legacy background protection: {error:?}"
                         );
+                        Self::start_legacy_on_main_thread(task_id, legacy_active);
                     }
                 })
                 .map_err(|error| {
@@ -380,7 +395,10 @@ mod ios {
 
     impl GenerationBackgroundRuntime for IosGenerationBackgroundRuntime {
         fn shows_progress_ui(&self) -> bool {
-            AnyClass::get(c"BGContinuedProcessingTaskRequest").is_some()
+            super::should_use_ios_continued_task(
+                AnyClass::get(c"BGContinuedProcessingTaskRequest").is_some(),
+                self.continued_rejected.load(Ordering::Relaxed),
+            )
         }
 
         fn start(&self, task_id: &str, notice: GenerationNotice) -> Result<bool, DomainError> {
@@ -487,3 +505,20 @@ mod ios {
 
 #[cfg(target_os = "ios")]
 use ios::IosGenerationBackgroundRuntime;
+
+#[cfg(any(target_os = "ios", test))]
+fn should_use_ios_continued_task(class_available: bool, previously_rejected: bool) -> bool {
+    class_available && !previously_rejected
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_use_ios_continued_task;
+
+    #[test]
+    fn ios_continued_task_disables_after_registration_rejection() {
+        assert!(should_use_ios_continued_task(true, false));
+        assert!(!should_use_ios_continued_task(true, true));
+        assert!(!should_use_ios_continued_task(false, false));
+    }
+}

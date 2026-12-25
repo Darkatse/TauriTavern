@@ -60,7 +60,7 @@ impl SettingsService {
         }
     }
 
-    async fn clear_sillytavern_settings_cache(&self) {
+    pub async fn clear_sillytavern_settings_cache(&self) {
         *self.sillytavern_settings_cache.lock().await = None;
     }
 

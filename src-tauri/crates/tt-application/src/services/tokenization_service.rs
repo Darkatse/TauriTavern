@@ -10,7 +10,9 @@ use crate::dto::tokenization_dto::{
 use crate::errors::ApplicationError;
 use serde_json::Value;
 use tt_domain::errors::DomainError;
-use tt_ports::repositories::tokenizer_repository::{Estimated, TokenizerRepository};
+use tt_ports::repositories::tokenizer_repository::{
+    Estimated, PreparedTokenizer, TokenizerRepository,
+};
 
 const REPLACEMENT_CHARACTER: &str = "\u{fffd}";
 
@@ -30,18 +32,17 @@ impl TokenizationService {
         dto: OpenAiTokenCountBatchRequestDto,
     ) -> Result<OpenAiTokenCountBatchResponseDto, ApplicationError> {
         let OpenAiTokenCountBatchRequestDto { model, requests } = dto;
-        self.tokenizer_repository.ensure_model_ready(&model).await?;
 
         let Estimated {
             value: token_counts,
             fallback,
         } = self
-            .blocking("Token count batch", move |repository| {
+            .blocking("Token count batch", &model, move |tokenizer| {
                 let requests: Vec<&[Value]> = requests
                     .iter()
                     .map(|request| request.messages.as_slice())
                     .collect();
-                repository.estimate_messages(&model, &requests)
+                tokenizer.estimate_messages(&requests)
             })
             .await?;
 
@@ -61,14 +62,13 @@ impl TokenizationService {
             suffixes,
             stop_at,
         } = dto;
-        self.tokenizer_repository.ensure_model_ready(&model).await?;
 
         let Estimated {
             value: token_counts,
             fallback,
         } = self
-            .blocking("Token prefix count", move |repository| {
-                repository.estimate_text_prefixes(&model, &base, &suffixes, stop_at)
+            .blocking("Token prefix count", &model, move |tokenizer| {
+                tokenizer.estimate_text_prefixes(&base, &suffixes, stop_at)
             })
             .await?;
 
@@ -83,14 +83,13 @@ impl TokenizationService {
         dto: TextTokenCountRequestDto,
     ) -> Result<TextTokenCountResponseDto, ApplicationError> {
         let TextTokenCountRequestDto { model, text } = dto;
-        self.tokenizer_repository.ensure_model_ready(&model).await?;
 
         let Estimated {
             value: count,
             fallback,
         } = self
-            .blocking("Text token count", move |repository| {
-                repository.estimate_text(&model, &text)
+            .blocking("Text token count", &model, move |tokenizer| {
+                tokenizer.estimate_text(&text)
             })
             .await?;
 
@@ -102,11 +101,10 @@ impl TokenizationService {
         dto: EncodeTokensRequestDto,
     ) -> Result<EncodeTokensResponseDto, ApplicationError> {
         let EncodeTokensRequestDto { model, text } = dto;
-        self.tokenizer_repository.ensure_model_ready(&model).await?;
 
-        self.blocking("Token encode", move |repository| {
-            let ids = repository.encode(&model, &text)?;
-            let chunks = decode_token_chunks(repository, &model, &ids);
+        self.blocking("Token encode", &model, move |tokenizer| {
+            let ids = tokenizer.encode(&text)?;
+            let chunks = decode_token_chunks(tokenizer, &ids);
             Ok(EncodeTokensResponseDto {
                 count: ids.len(),
                 ids,
@@ -121,11 +119,10 @@ impl TokenizationService {
         dto: DecodeTokensRequestDto,
     ) -> Result<DecodeTokensResponseDto, ApplicationError> {
         let DecodeTokensRequestDto { model, ids } = dto;
-        self.tokenizer_repository.ensure_model_ready(&model).await?;
 
-        self.blocking("Token decode", move |repository| {
-            let text = repository.decode(&model, &ids)?;
-            let chunks = decode_token_chunks(repository, &model, &ids);
+        self.blocking("Token decode", &model, move |tokenizer| {
+            let text = tokenizer.decode(&ids)?;
+            let chunks = decode_token_chunks(tokenizer, &ids);
             Ok(DecodeTokensResponseDto { text, chunks })
         })
         .await
@@ -136,16 +133,16 @@ impl TokenizationService {
         dto: OpenAiLogitBiasRequestDto,
     ) -> Result<OpenAiLogitBiasResponseDto, ApplicationError> {
         let OpenAiLogitBiasRequestDto { model, entries } = dto;
-        self.tokenizer_repository.ensure_model_ready(&model).await?;
 
-        self.blocking("Logit bias", move |repository| {
+        let log_model = model.clone();
+        self.blocking("Logit bias", &model, move |tokenizer| {
             let mut bias: HashMap<String, f32> = HashMap::new();
             for (entry_index, entry) in entries.into_iter().enumerate() {
-                let token_ids = match entry_tokens(repository, &model, &entry) {
+                let token_ids = match entry_tokens(tokenizer, &entry) {
                     Ok(token_ids) => token_ids,
                     Err(error) => {
                         tracing::warn!(
-                            model,
+                            model = log_model,
                             entry_index,
                             %error,
                             "Skipping logit bias entry that could not be encoded"
@@ -168,10 +165,13 @@ impl TokenizationService {
     async fn blocking<T: Send + 'static>(
         &self,
         task: &'static str,
-        work: impl FnOnce(&dyn TokenizerRepository) -> Result<T, DomainError> + Send + 'static,
+        model: &str,
+        work: impl FnOnce(&dyn PreparedTokenizer) -> Result<T, DomainError> + Send + 'static,
     ) -> Result<T, ApplicationError> {
-        let repository = Arc::clone(&self.tokenizer_repository);
-        tokio::task::spawn_blocking(move || work(repository.as_ref()))
+        let tokenizer = Arc::clone(&self.tokenizer_repository)
+            .prepare_model(model)
+            .await?;
+        tokio::task::spawn_blocking(move || work(tokenizer.as_ref()))
             .await
             .map_err(|error| {
                 ApplicationError::InternalError(format!("{task} task failed: {error}"))
@@ -181,28 +181,23 @@ impl TokenizationService {
 }
 
 fn entry_tokens(
-    repository: &dyn TokenizerRepository,
-    model: &str,
+    tokenizer: &dyn PreparedTokenizer,
     entry: &LogitBiasEntryDto,
 ) -> Result<Vec<u32>, DomainError> {
     if let Some(ids) = parse_inline_token_ids(&entry.text) {
         return Ok(ids);
     }
 
-    repository.encode(model, &entry.text)
+    tokenizer.encode(&entry.text)
 }
 
-fn decode_token_chunks(
-    repository: &dyn TokenizerRepository,
-    model: &str,
-    ids: &[u32],
-) -> Vec<String> {
+fn decode_token_chunks(tokenizer: &dyn PreparedTokenizer, ids: &[u32]) -> Vec<String> {
     ids.iter()
         .map(|id| {
             // A token may contain only part of a UTF-8 sequence. Chunks are
             // display metadata, so decode them lossily without hiding a full decode error.
-            repository
-                .decode(model, &[*id])
+            tokenizer
+                .decode(&[*id])
                 .unwrap_or_else(|_| REPLACEMENT_CHARACTER.to_string())
         })
         .collect()
@@ -240,11 +235,16 @@ mod tests {
 
     #[async_trait]
     impl TokenizerRepository for FragmentingTokenizerRepository {
-        async fn ensure_model_ready(&self, _model: &str) -> Result<(), DomainError> {
-            Ok(())
+        async fn prepare_model(
+            self: Arc<Self>,
+            _model: &str,
+        ) -> Result<Arc<dyn PreparedTokenizer>, DomainError> {
+            Ok(self)
         }
+    }
 
-        fn encode(&self, _model: &str, text: &str) -> Result<Vec<u32>, DomainError> {
+    impl PreparedTokenizer for FragmentingTokenizerRepository {
+        fn encode(&self, text: &str) -> Result<Vec<u32>, DomainError> {
             if text == "bad" {
                 return Err(DomainError::InvalidData(
                     "logit bias entry cannot be encoded".to_string(),
@@ -253,7 +253,7 @@ mod tests {
             Ok(vec![1, 2])
         }
 
-        fn decode(&self, _model: &str, token_ids: &[u32]) -> Result<String, DomainError> {
+        fn decode(&self, token_ids: &[u32]) -> Result<String, DomainError> {
             match token_ids {
                 [1] => Err(DomainError::InternalError(
                     "token is an incomplete UTF-8 fragment".to_string(),
@@ -266,23 +266,17 @@ mod tests {
 
         fn estimate_messages(
             &self,
-            _model: &str,
             _requests: &[&[Value]],
         ) -> Result<Estimated<Vec<usize>>, DomainError> {
             unreachable!("token chunk tests do not count messages")
         }
 
-        fn estimate_text(
-            &self,
-            _model: &str,
-            _text: &str,
-        ) -> Result<Estimated<usize>, DomainError> {
+        fn estimate_text(&self, _text: &str) -> Result<Estimated<usize>, DomainError> {
             unreachable!("token chunk tests do not count text")
         }
 
         fn estimate_text_prefixes(
             &self,
-            _model: &str,
             _base: &str,
             _suffixes: &[String],
             _stop_at: Option<usize>,

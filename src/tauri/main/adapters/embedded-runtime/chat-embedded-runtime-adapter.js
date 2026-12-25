@@ -106,6 +106,7 @@ export function installChatEmbeddedRuntimeAdapters({ manager }) {
     };
 
     const scanUnseenMessages = () => {
+        flushPendingMutations();
         for (const el of chat.children) {
             if (!(el instanceof HTMLElement)) {
                 continue;
@@ -128,6 +129,7 @@ export function installChatEmbeddedRuntimeAdapters({ manager }) {
         if (id === null) {
             return;
         }
+        flushPendingMutations();
         const el = chat.querySelector(`.mes[mesid="${id}"]`);
         if (!(el instanceof HTMLElement)) {
             return;
@@ -156,20 +158,19 @@ export function installChatEmbeddedRuntimeAdapters({ manager }) {
         manager.touch(id);
     };
 
-    const observer = new MutationObserver((records) => {
+    /** @param {MutationRecord[]} records */
+    const processMutations = (records) => {
+        // A replacement can reuse the old host's slot id. Retire detached
+        // hosts first, including parked hosts that no longer contain an iframe.
         for (const record of records) {
-            const target = record.target;
-            if (record.type === 'attributes' && target instanceof HTMLIFrameElement) {
-                scanForHosts(manager, target, adapters);
-                continue;
-            }
-            const slotHost = target instanceof Element ? target.closest(SLOT_ID_SELECTOR) : null;
             for (const removedNode of record.removedNodes) {
                 if (removedNode instanceof HTMLIFrameElement) {
                     if (removedNode.dataset.ttRuntimeManaged === '1') {
                         continue;
                     }
 
+                    const target = record.target;
+                    const slotHost = target instanceof Element ? target.closest(SLOT_ID_SELECTOR) : null;
                     if (!(slotHost instanceof HTMLElement) || slotHost.dataset.ttRuntimeMoving === '1') {
                         continue;
                     }
@@ -221,47 +222,61 @@ export function installChatEmbeddedRuntimeAdapters({ manager }) {
                 if (!(removedNode instanceof HTMLElement)) {
                     continue;
                 }
-                if (removedNode.dataset.ttRuntimeMoving === '1') {
+                if (!removedNode.childElementCount && !removedNode.dataset.ttRuntimeSlotId) {
                     continue;
                 }
-                if (removedNode.matches(SLOT_ID_SELECTOR) || removedNode.classList.contains('mes')) {
+                if (removedNode.dataset.ttRuntimeMoving !== '1' && !chat.contains(removedNode)) {
                     unregisterSlotsInSubtree(manager, removedNode);
                 }
             }
         }
 
+        // A renderer may insert both a container and its contents in one
+        // batch. Only visit the new subtrees and refresh each page once.
+        /** @type {Set<HTMLIFrameElement> | undefined} */
+        let frames;
         for (const record of records) {
+            if (record.type === 'attributes' && record.target instanceof HTMLIFrameElement) {
+                (frames ??= new Set()).add(record.target);
+                continue;
+            }
             for (const addedNode of record.addedNodes) {
-                if (!(addedNode instanceof Element)) {
+                if (addedNode instanceof HTMLIFrameElement) {
+                    (frames ??= new Set()).add(addedNode);
                     continue;
                 }
-                if (addedNode instanceof HTMLElement && addedNode.dataset.ttRuntimeMoving === '1') {
+                if (!(addedNode instanceof Element) || !addedNode.childElementCount || !chat.contains(addedNode)) {
                     continue;
                 }
-
-                if (addedNode instanceof HTMLIFrameElement || addedNode.tagName === 'IFRAME') {
-                    if (addedNode instanceof HTMLElement && addedNode.dataset.ttRuntimeManaged === '1') continue;
-                    const slotHost = addedNode.closest(SLOT_ID_SELECTOR);
-                    if (slotHost instanceof HTMLElement) {
-                        slotHost.querySelectorAll(`${PLACEHOLDER_SELECTOR}, ${GHOST_SELECTOR}`).forEach((el) => el.remove());
-                    }
-                    for (const adapter of adapters) {
-                        const host = addedNode.closest(adapter.hostSelector);
-                        if (host instanceof HTMLElement) {
-                            adapter.registerHost(manager, host);
-                        }
-                    }
-                    continue;
-                }
-
-                for (const adapter of adapters) {
-                    if (addedNode.matches(adapter.hostSelector) && addedNode instanceof HTMLElement) {
-                        adapter.registerHost(manager, addedNode);
-                    }
+                for (const iframe of addedNode.querySelectorAll('iframe')) {
+                    (frames ??= new Set()).add(iframe);
                 }
             }
         }
-    });
+
+        if (!frames) return;
+        for (const iframe of frames) {
+            if (iframe.dataset.ttRuntimeManaged === '1' || !chat.contains(iframe)) continue;
+            const slotHost = iframe.closest(SLOT_ID_SELECTOR);
+            if (slotHost instanceof HTMLElement) {
+                if (slotHost.dataset.ttRuntimeMoving === '1') continue;
+                slotHost.querySelectorAll(`${PLACEHOLDER_SELECTOR}, ${GHOST_SELECTOR}`).forEach((el) => el.remove());
+            }
+            for (const adapter of adapters) {
+                const host = iframe.closest(adapter.hostSelector);
+                if (host instanceof HTMLElement && host.dataset.ttRuntimeMoving !== '1') {
+                    adapter.registerHost(manager, host);
+                }
+            }
+        }
+    };
+
+    const observer = new MutationObserver(processMutations);
+    // A synchronous render event can arrive before MutationObserver delivery.
+    const flushPendingMutations = () => {
+        const pending = observer.takeRecords();
+        if (pending.length) processMutations(pending);
+    };
 
     const onChatChanged = () => {
         if (disposed) {

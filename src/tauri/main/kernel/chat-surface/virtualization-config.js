@@ -1,5 +1,8 @@
 // @ts-check
 
+// Both chat owners budget live renderer pages, independently of message DOM residency.
+export const IOS_CHAT_RUNTIME_LIMIT = 4;
+
 // Virtualization policy constants live above the concrete TanStack adapter so geometry
 // policy remains independent from the pinned virtualizer implementation.
 export const CHAT_VIRTUAL_ESTIMATE_PX = 200;

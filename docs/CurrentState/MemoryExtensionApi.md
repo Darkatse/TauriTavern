@@ -51,6 +51,10 @@ TauriTavern 保留 SillyTavern Summarize 扩展的三种来源：Main API、外�
 
 摘要仍按上游逻辑写入 `message.extra.memory` 并通过原有 extension prompt 注入；请求完成时只检查当前聊天身份，避免将结果写入另一个聊天。
 
+Main API 与 WebLLM 自动摘要仍须先达到聊天总条数门槛。间隔为 0 时关闭自动触发。检查从最新消息向前，遇到已有摘要就停，条数与词数均计入系统消息。任一阈值满足即停止检查，词数阈值关闭时跳过分词。手动执行 `/summarize` 不检查这两个阈值。
+
+原始提示词模式和 WebLLM 在异步计算 token 前只快照上份摘要之后、最后一条消息之前的区间。请求跳过系统消息和空正文。系统提示词和上份摘要占用 token 预算，但不占每次请求的消息条数。
+
 聊天混合召回的设计与边界见 `docs/CurrentState/VectorApi.md`。
 
 ## 6. 每聊天扩展状态
