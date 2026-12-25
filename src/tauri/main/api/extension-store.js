@@ -3,6 +3,7 @@
 import { decodeBase64ToBytes, encodeBytesToBase64, normalizeBinaryPayload } from '../binary-utils.js';
 import { streamResponse } from '../http-utils.js';
 import { createConcurrencyLimiter } from '../kernel/concurrency-limiter.js';
+import { blobFrames } from '../services/files/blob-frames.js';
 import { commitBytes } from '../services/files/byte-commit.js';
 import { createByteStreamService } from '../services/files/byte-stream-service.js';
 import { encodeIpcByteBody, encodeIpcHeaderArgs } from '../services/files/ipc-byte-body.js';
@@ -65,13 +66,6 @@ async function readContent(content) {
     return content instanceof Blob ? new Uint8Array(await content.arrayBuffer()) : content;
 }
 
-/** @param {Blob | Uint8Array} content @param {number} maxBytes */
-async function* contentFrames(content, maxBytes) {
-    for (let offset = 0; offset < contentSize(content); offset += maxBytes) {
-        yield await readContent(content.slice(offset, offset + maxBytes));
-    }
-}
-
 /** @param {ReadableStream<Uint8Array>} stream */
 async function readJson(stream) {
     const reader = stream.pipeThrough(new TextDecoderStream('utf-8', { fatal: true })).getReader();
@@ -109,7 +103,7 @@ function createExtensionStoreApi({ safeInvoke, invokeTransport }) {
     function writeInFrames(entry, operation, content) {
         return commitBytes({
             begin: () => invokeTransport('begin_extension_store_commit', { ...entry, operation }),
-            frames: maxBytes => contentFrames(content, maxBytes),
+            frames: maxBytes => blobFrames(content instanceof Blob ? content : new Blob([content]), maxBytes),
             append: (body, options) => invokeTransport(
                 'append_extension_store_commit_chunk', body, options,
             ),

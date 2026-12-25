@@ -1,6 +1,7 @@
 // @ts-check
 
 import { invoke as invokeHost } from '../../../../tauri-bridge.js';
+import { blobFrames } from './blob-frames.js';
 import { encodeIpcByteBody } from './ipc-byte-body.js';
 
 /**
@@ -39,18 +40,15 @@ export function createFileStagingService({ safeInvoke, invoke = invokeHost } = {
                 throw new Error('Host file staging returned an invalid chunk size');
             }
             let offset = 0;
-            while (offset < blob.size) {
-                const end = Math.min(offset + chunkSize, blob.size);
-                const bytes = new Uint8Array(await blob.slice(offset, end).arrayBuffer());
-                const { body, headers } = encodeIpcByteBody(bytes);
+            for await (const frame of blobFrames(blob, chunkSize)) {
+                const { body, headers } = encodeIpcByteBody(frame);
                 const nextOffset = await invoke('stage_file_chunk', body, {
                     headers: { ...headers, 'file-path': encodeURIComponent(filePath), offset: String(offset) },
                 });
-                if (Number(nextOffset) !== end) {
+                offset += frame.length;
+                if (Number(nextOffset) !== offset) {
                     throw new Error(`Host file staging returned unexpected offset ${nextOffset}`);
                 }
-                offset = end;
-                if (offset < blob.size) await new Promise(resolve => setTimeout(resolve, 0));
             }
             await invokeCommand('stage_file_finish', { filePath, expectedSize: blob.size });
             return filePath;

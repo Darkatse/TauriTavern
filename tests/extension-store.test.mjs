@@ -48,8 +48,9 @@ test('writes send the values of the call, whole or in frames', async () => {
         backing.fill(7);
         assert.deepEqual(await sentBy(savingBytes), Buffer.alloc(length, 5));
 
-        const savingBlob = store.setBlob({ ...target, data: new Blob([Buffer.alloc(length, 9)]) });
-        assert.deepEqual(await sentBy(savingBlob), Buffer.alloc(length, 9));
+        const bytes = Buffer.from(Uint8Array.from({ length }, (_, index) => index % 251));
+        const savingBlob = store.setBlob({ ...target, data: new Blob([bytes]) });
+        assert.deepEqual(await sentBy(savingBlob), bytes);
     }
 
     const savingBase64 = store.setBlob({ ...target, data: 'AP+AAQ==' });
