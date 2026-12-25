@@ -22,7 +22,7 @@ import morphdom from 'morphdom';
 import chalk from 'chalk';
 import yaml from 'yaml';
 import * as chevrotain from 'chevrotain';
-import { gzipSync, gzip } from 'fflate';
+import { gunzipSync, gzipSync, gzip } from 'fflate';
 import jsSha256Module from 'js-sha256';
 import {
     Virtualizer,
@@ -54,6 +54,7 @@ const libBundle = {
     chalk,
     yaml,
     chevrotain,
+    gunzipSync,
     gzipSync,
     gzip,
     sha256: jsSha256,
@@ -85,6 +86,7 @@ export {
     chalk,
     yaml,
     chevrotain,
+    gunzipSync,
     gzipSync,
     gzip,
     jsSha256 as sha256,

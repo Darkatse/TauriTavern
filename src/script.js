@@ -105,6 +105,7 @@ import {
     isSettingsConflictError,
     saveSettingsSnapshot,
 } from './scripts/tauri/setting/settings-persistence.js';
+import { parseSettingsSnapshot } from './scripts/tauri/setting/settings-disabled-script-content.js';
 
 import { humanizedDateTime, favsToHotswap, getMessageTimeStamp, dragElement, isMobile, initRossMods, autoloadLastChat } from './scripts/RossAscends-mods.js';
 import { userStatsHandler, statMesProcess, initStats } from './scripts/stats.js';
@@ -9578,7 +9579,7 @@ function reloadLoop() {
 async function applySettingsSnapshot(data, initLoaderHandle = null) {
     const adjustments = [];
     if (data.result != 'file not find' && data.settings) {
-        settings = JSON.parse(data.settings);
+        settings = parseSettingsSnapshot(data.settings);
         captureSettingsSaveState(settings, data.tauritavern_settings_revision);
         if (settings.username !== undefined && settings.username !== '') {
             name1 = settings.username;
