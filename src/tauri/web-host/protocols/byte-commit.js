@@ -2,6 +2,16 @@
 import { BYTE_HEADERS } from '../../main/kernel/byte-protocol.js';
 import { decodeBase64ToBytes } from '../../main/binary-utils.js';
 
+/** @param {any} body @param {{ headers: Record<string, string> }} options @returns {Uint8Array} */
+export function readByteBody(body, { headers }) {
+    return headers[BYTE_HEADERS.encoding] === 'base64' ? decodeBase64ToBytes(body.data) : body;
+}
+
+/** @param {{ headers: Record<string, string> }} options */
+export function readHeaderArgs({ headers }) {
+    return JSON.parse(decodeURIComponent(/** @type {string} */ (headers[BYTE_HEADERS.args])));
+}
+
 /** Byte framing shared by settings and chat commits; each protocol owns its sessions. */
 export function createByteCommits() {
     const maxFrameBytes = 1024 * 1024;
@@ -23,7 +33,7 @@ export function createByteCommits() {
         /** @param {any} body @param {{ headers: Record<string, string> }} options */
         append(body, { headers }) {
             const value = get(/** @type {string} */ (headers[BYTE_HEADERS.sessionId]));
-            const bytes = headers[BYTE_HEADERS.encoding] === 'base64' ? decodeBase64ToBytes(body.data) : body;
+            const bytes = readByteBody(body, { headers });
             if (Number(headers[BYTE_HEADERS.offset]) !== value.size || bytes.byteLength > maxFrameBytes) {
                 throw { BadRequest: 'Invalid byte commit chunk' };
             }

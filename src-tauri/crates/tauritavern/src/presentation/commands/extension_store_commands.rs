@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{Manager, ResourceId, Runtime, State, Webview};
 use tt_contracts::byte_commit::CommitBegin;
 use tt_contracts::extension_store::{EntryKind, WriteOperation};
 
 use super::byte_reader_commands::ByteResource;
-use super::chunk_body::{chunk_bytes_from_request, commit_headers};
+use super::chunk_body::{chunk_bytes_from_request, commit_headers, header_args};
 use super::helpers::{log_command, map_command_error};
 use crate::app::AppState;
 use crate::presentation::errors::CommandError;
@@ -18,6 +18,14 @@ const READ_CHUNK_BYTES: usize = 512 * 1024;
 pub struct OpenEntryResponse {
     reader_id: ResourceId,
     mime_type: String,
+}
+
+#[derive(Deserialize)]
+struct WriteEntryArgs {
+    namespace: String,
+    key: String,
+    table: Option<String>,
+    operation: WriteOperation,
 }
 
 #[tauri::command]
@@ -58,6 +66,27 @@ pub async fn open_extension_store_entry<R: Runtime>(
         reader_id,
         mime_type,
     }))
+}
+
+#[tauri::command]
+pub async fn write_extension_store_entry(
+    request: tauri::ipc::Request<'_>,
+    app_state: State<'_, Arc<AppState>>,
+) -> Result<(), CommandError> {
+    let args: WriteEntryArgs = header_args(&request)?;
+    let bytes = chunk_bytes_from_request(&request)?;
+    app_state
+        .services
+        .extension_store_service
+        .write_entry(
+            &args.namespace,
+            args.table.as_deref(),
+            &args.key,
+            args.operation,
+            &bytes,
+        )
+        .await
+        .map_err(Into::into)
 }
 
 #[tauri::command]

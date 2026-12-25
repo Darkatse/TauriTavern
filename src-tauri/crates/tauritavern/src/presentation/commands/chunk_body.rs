@@ -1,12 +1,29 @@
 use std::borrow::Cow;
+use std::fmt::Display;
 
 use base64::Engine;
+use percent_encoding::percent_decode_str;
+use serde::de::DeserializeOwned;
 use tauri::ipc::InvokeBody;
 
 use crate::presentation::errors::CommandError;
 
 const CHUNK_ENCODING_BASE64: &str = "base64";
 const HEADER_CHUNK_ENCODING: &str = "chunk-encoding";
+const HEADER_ARGS: &str = "command-args";
+
+pub(super) fn header_args<T: DeserializeOwned>(
+    request: &tauri::ipc::Request<'_>,
+) -> Result<T, CommandError> {
+    let json = percent_decode_str(required_header(request, HEADER_ARGS)?)
+        .decode_utf8()
+        .map_err(invalid_args)?;
+    serde_json::from_str(&json).map_err(invalid_args)
+}
+
+fn invalid_args(error: impl Display) -> CommandError {
+    CommandError::BadRequest(format!("Invalid header: {HEADER_ARGS}: {error}"))
+}
 
 pub(super) fn commit_headers<'a>(
     request: &'a tauri::ipc::Request<'_>,
@@ -25,9 +42,9 @@ fn required_header<'a>(
     request
         .headers()
         .get(name)
-        .ok_or_else(|| CommandError::BadRequest(format!("Missing commit header: {name}")))?
+        .ok_or_else(|| CommandError::BadRequest(format!("Missing header: {name}")))?
         .to_str()
-        .map_err(|_| CommandError::BadRequest(format!("Invalid commit header: {name}")))
+        .map_err(|_| CommandError::BadRequest(format!("Invalid header: {name}")))
 }
 
 pub(super) fn chunk_bytes_from_request<'a>(

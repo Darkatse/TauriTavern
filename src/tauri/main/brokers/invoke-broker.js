@@ -1,3 +1,5 @@
+import { createConcurrencyLimiter } from '../kernel/concurrency-limiter.js';
+
 function normalizeCommand(command) {
     return String(command || '').trim();
 }
@@ -24,47 +26,6 @@ function withTimeout(promise, timeoutMs, createError) {
         }),
         timeoutPromise,
     ]);
-}
-
-function createConcurrencyLimiter(maxConcurrent) {
-    const max = Math.max(1, Number(maxConcurrent) || 1);
-    let active = 0;
-    const queue = [];
-
-    const acquire = () => new Promise((resolve) => {
-        if (active < max) {
-            active += 1;
-            resolve();
-            return;
-        }
-        queue.push(resolve);
-    });
-
-    const release = () => {
-        active = Math.max(0, active - 1);
-        const next = queue.shift();
-        if (next) {
-            active += 1;
-            next();
-        }
-    };
-
-    const run = async (fn) => {
-        await acquire();
-        try {
-            return await fn();
-        } finally {
-            release();
-        }
-    };
-
-    const stats = () => ({
-        max,
-        active,
-        queued: queue.length,
-    });
-
-    return { run, stats };
 }
 
 function createDedupeState({ key, cacheTtlMs = 0, cacheLimit = 0, maxConcurrent = 0 } = {}, now) {

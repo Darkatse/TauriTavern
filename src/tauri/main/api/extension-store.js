@@ -1,10 +1,16 @@
 // @ts-check
 
-import { decodeBase64ToBytes, encodeBytesToBase64 } from '../binary-utils.js';
+import { decodeBase64ToBytes, encodeBytesToBase64, normalizeBinaryPayload } from '../binary-utils.js';
 import { streamResponse } from '../http-utils.js';
-import { textFragmentsToByteChunks } from '../kernel/utf8.js';
+import { createConcurrencyLimiter } from '../kernel/concurrency-limiter.js';
 import { commitBytes } from '../services/files/byte-commit.js';
 import { createByteStreamService } from '../services/files/byte-stream-service.js';
+import { encodeIpcByteBody, encodeIpcHeaderArgs } from '../services/files/ipc-byte-body.js';
+
+// The smallest frame budget of any platform.
+const SINGLE_CALL_BYTES = 256 * 1024;
+// Bounds the content held in flight.
+const MAX_CONCURRENT_WRITES = 8;
 
 /** @param {unknown} value @param {string} label */
 function requireNonEmptyString(value, label) {
@@ -31,10 +37,38 @@ function entryLabel(entry) {
     return `${entry.namespace}:${entry.table ?? 'main'}/${entry.key}`;
 }
 
-/** @param {Blob} blob @param {number} maxBytes */
-async function* blobFrames(blob, maxBytes) {
-    for (let offset = 0; offset < blob.size; offset += maxBytes) {
-        yield new Uint8Array(await blob.slice(offset, offset + maxBytes).arrayBuffer());
+/** @param {unknown} data @returns {Blob | Uint8Array} */
+function captureContent(data) {
+    if (data instanceof Blob) return data;
+    if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
+        // Always copy: the caller may edit its buffer while the write waits.
+        return new Uint8Array(normalizeBinaryPayload(data));
+    }
+    if (typeof data === 'string') {
+        const text = data.trim();
+        const bytes = decodeBase64ToBytes(text);
+        if (encodeBytesToBase64(bytes) !== text) {
+            throw new Error('Invalid extension store base64 data');
+        }
+        return bytes;
+    }
+    throw new Error('Extension store data must be a Blob, byte buffer, or base64 string');
+}
+
+/** @param {Blob | Uint8Array} content */
+function contentSize(content) {
+    return content instanceof Blob ? content.size : content.byteLength;
+}
+
+/** @param {Blob | Uint8Array} content */
+async function readContent(content) {
+    return content instanceof Blob ? new Uint8Array(await content.arrayBuffer()) : content;
+}
+
+/** @param {Blob | Uint8Array} content @param {number} maxBytes */
+async function* contentFrames(content, maxBytes) {
+    for (let offset = 0; offset < contentSize(content); offset += maxBytes) {
+        yield await readContent(content.slice(offset, offset + maxBytes));
     }
 }
 
@@ -57,6 +91,7 @@ async function readJson(stream) {
 /** @param {{ safeInvoke: Function; invokeTransport: Function }} deps */
 function createExtensionStoreApi({ safeInvoke, invokeTransport }) {
     const { createByteStream } = createByteStreamService({ invoke: invokeTransport });
+    const writes = createConcurrencyLimiter(MAX_CONCURRENT_WRITES);
 
     async function openEntry(entry, kind) {
         const opened = await invokeTransport('open_extension_store_entry', { ...entry, kind });
@@ -64,10 +99,17 @@ function createExtensionStoreApi({ safeInvoke, invokeTransport }) {
         return { stream: createByteStream(opened.readerId), mimeType: opened.mimeType };
     }
 
-    function commit(entry, operation, frames) {
+    async function writeAtOnce(entry, operation, content) {
+        const { body, headers } = encodeIpcByteBody(await readContent(content));
+        await invokeTransport('write_extension_store_entry', body, {
+            headers: { ...headers, ...encodeIpcHeaderArgs({ ...entry, operation }) },
+        });
+    }
+
+    function writeInFrames(entry, operation, content) {
         return commitBytes({
             begin: () => invokeTransport('begin_extension_store_commit', { ...entry, operation }),
-            frames,
+            frames: maxBytes => contentFrames(content, maxBytes),
             append: (body, options) => invokeTransport(
                 'append_extension_store_commit_chunk', body, options,
             ),
@@ -77,6 +119,11 @@ function createExtensionStoreApi({ safeInvoke, invokeTransport }) {
             }),
             abort: sessionId => invokeTransport('abort_extension_store_commit', { sessionId }),
         });
+    }
+
+    function write(entry, operation, content) {
+        const send = contentSize(content) <= SINGLE_CALL_BYTES ? writeAtOnce : writeInFrames;
+        return writes.run(() => send(entry, operation, content));
     }
 
     async function tryGetJson(options) {
@@ -102,10 +149,9 @@ function createExtensionStoreApi({ safeInvoke, invokeTransport }) {
 
     function writeJson(options, operation) {
         const entry = entryOptions(options);
-        // Capture before begin() yields: later caller edits belong to a later commit.
         const text = JSON.stringify(options?.value);
         if (typeof text !== 'string') throw new Error('Extension store value is not JSON serializable');
-        return commit(entry, operation, maxBytes => textFragmentsToByteChunks([text], maxBytes));
+        return write(entry, operation, new TextEncoder().encode(text));
     }
 
     async function setJson(options) {
@@ -117,25 +163,7 @@ function createExtensionStoreApi({ safeInvoke, invokeTransport }) {
     }
 
     async function setBlob(options) {
-        const entry = entryOptions(options);
-        const data = options?.data;
-        let snapshot;
-        if (typeof data === 'string') {
-            const text = data.trim();
-            const bytes = decodeBase64ToBytes(text);
-            if (encodeBytesToBase64(bytes) !== text) {
-                throw new Error('Invalid extension store base64 data');
-            }
-            snapshot = new Blob([bytes]);
-        } else if (data instanceof Blob) {
-            snapshot = data;
-        } else if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
-            // Blob snapshots mutable buffers now and supplies immutable slices during upload.
-            snapshot = new Blob([data]);
-        } else {
-            throw new Error('Extension store data must be a Blob, byte buffer, or base64 string');
-        }
-        return commit(entry, 'setBlob', maxBytes => blobFrames(snapshot, maxBytes));
+        return write(entryOptions(options), 'setBlob', captureContent(options?.data));
     }
 
     async function openBlob(options) {

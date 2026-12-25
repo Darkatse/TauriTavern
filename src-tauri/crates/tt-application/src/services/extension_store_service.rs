@@ -36,6 +36,33 @@ impl ExtensionStoreService {
             .await?)
     }
 
+    pub async fn write_entry(
+        &self,
+        namespace: &str,
+        table: Option<&str>,
+        key: &str,
+        operation: WriteOperation,
+        bytes: &[u8],
+    ) -> Result<(), ApplicationError> {
+        let CommitBegin {
+            session_id,
+            max_frame_bytes,
+        } = self.begin_commit(namespace, table, key, operation).await?;
+        let mut offset = 0;
+        for frame in bytes.chunks(max_frame_bytes as usize) {
+            match self.append_commit(&session_id, offset, frame).await {
+                Ok(accepted) => offset = accepted,
+                Err(error) => {
+                    if let Err(abort_error) = self.abort_commit(&session_id).await {
+                        tracing::warn!(%abort_error, "Failed to abort extension store write");
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        self.finish_commit(&session_id, offset).await
+    }
+
     pub async fn begin_commit(
         &self,
         namespace: &str,

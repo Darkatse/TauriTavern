@@ -69,7 +69,7 @@ const host = installWebHost({
 | `get_all_backgrounds`、`get_background_folders`、`get_all_background_metadata` | `/api/backgrounds/all`、`/api/backgrounds/folders`、`/api/image-metadata/all` |
 | `get_extensions` | `GET /api/extensions/discover`，把 ST 的 `type` 转回原生 `extension_type` |
 | `read_frontend_template`、`read_frontend_extension_template` | 读取页面的模板与系统扩展模板 |
-| `open_extension_store_entry`、`read_bytes`；`begin_extension_store_commit`、`append_extension_store_commit_chunk`、`finish_extension_store_commit`、`abort_extension_store_commit` | 读取与 `setJson` 写入 `store` 文档里的 JSON 条目，读取分块与原生相同 |
+| `open_extension_store_entry`、`read_bytes`；`write_extension_store_entry`、`begin_extension_store_commit`、`append_extension_store_commit_chunk`、`finish_extension_store_commit`、`abort_extension_store_commit` | 读取与 `setJson` 写入 `store` 文档里的 JSON 条目，读取分块与原生相同 |
 | `list_agent_profiles` | Rust 生成的默认 Writer 列表 |
 | `list_mcp_servers`、`create_mcp_server` | 列出与新建 `store` 文档里的 MCP 注册，新建的服务器与原生一样处于暂停状态 |
 | `list_skills` | 全新安装的空列表 |

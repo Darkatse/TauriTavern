@@ -243,6 +243,7 @@ export {};
  *   | 'discover_skill_imports'
  *   | 'discard_skill_import_archive'
  *   | 'open_extension_store_entry'
+ *   | 'write_extension_store_entry'
  *   | 'begin_extension_store_commit'
  *   | 'append_extension_store_commit_chunk'
  *   | 'finish_extension_store_commit'

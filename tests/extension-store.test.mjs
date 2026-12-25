@@ -14,14 +14,15 @@ function installStore(invoke) {
     return api.extension.store;
 }
 
-test('writes preserve call-time values and normalize Blob inputs', async () => {
-    let gate = Promise.withResolvers();
-    let received = [];
+test('writes send the values of the call, whole or in frames', async () => {
+    const received = [];
     const store = installStore(async (command, args, options) => {
         switch (command) {
+            case 'write_extension_store_entry':
+                received.push(Buffer.from(args));
+                return;
             case 'begin_extension_store_commit':
-                await gate.promise;
-                return { sessionId: 'write', maxFrameBytes: 16 };
+                return { sessionId: 'write', maxFrameBytes: 100_000 };
             case 'append_extension_store_commit_chunk':
                 received.push(Buffer.from(args));
                 return Number(options.headers.offset) + args.length;
@@ -31,31 +32,45 @@ test('writes preserve call-time values and normalize Blob inputs', async () => {
                 throw new Error(`Unexpected command: ${command}`);
         }
     });
+    async function sentBy(write) {
+        await write;
+        return Buffer.concat(received.splice(0));
+    }
 
-    const value = { text: 'captured value' };
-    const savingJson = store.setJson({ ...target, value });
-    value.text = 'later edit';
-    gate.resolve();
-    await savingJson;
-    assert.deepEqual(JSON.parse(Buffer.concat(received).toString()), { text: 'captured value' });
+    for (const length of [0, 4, 300_000]) {
+        const value = { text: 'a'.repeat(length) };
+        const savingJson = store.setJson({ ...target, value });
+        value.text = 'later edit';
+        assert.equal(JSON.parse((await sentBy(savingJson)).toString()).text, 'a'.repeat(length));
 
-    received = [];
-    gate = Promise.withResolvers();
-    const backing = Uint8Array.of(9, 0, 255, 128, 1, 9);
-    const savingBytes = store.setBlob({ ...target, data: backing.subarray(1, 5) });
-    backing.fill(7);
-    gate.resolve();
-    await savingBytes;
-    assert.deepEqual(Buffer.concat(received), Buffer.from([0, 255, 128, 1]));
+        const backing = Buffer.alloc(length + 2, 5);
+        const savingBytes = store.setBlob({ ...target, data: backing.subarray(1, length + 1) });
+        backing.fill(7);
+        assert.deepEqual(await sentBy(savingBytes), Buffer.alloc(length, 5));
 
-    received = [];
-    await store.setBlob({ ...target, data: 'AP+AAQ==' });
-    assert.deepEqual(Buffer.concat(received), Buffer.from([0, 255, 128, 1]));
+        const savingBlob = store.setBlob({ ...target, data: new Blob([Buffer.alloc(length, 9)]) });
+        assert.deepEqual(await sentBy(savingBlob), Buffer.alloc(length, 9));
+    }
+
+    const savingBase64 = store.setBlob({ ...target, data: 'AP+AAQ==' });
+    assert.deepEqual(await sentBy(savingBase64), Buffer.from([0, 255, 128, 1]));
     await assert.rejects(store.setBlob({ ...target, data: 'YR==' }));
+});
 
-    received = [];
-    await store.setBlob({ ...target, data: new Blob() });
-    assert.equal(Buffer.concat(received).length, 0);
+test('a burst of writes waits its turn instead of sending everything at once', async () => {
+    const gate = Promise.withResolvers();
+    let sent = 0;
+    const store = installStore(async () => {
+        sent += 1;
+        await gate.promise;
+    });
+
+    const burst = Array.from({ length: 100 }, (_, index) => store.setJson({ ...target, key: `${index}`, value: index }));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(sent > 1 && sent < burst.length);
+    gate.resolve();
+    await Promise.all(burst);
+    assert.equal(sent, burst.length);
 });
 
 test('JSON lookup distinguishes missing from null and rejects malformed UTF-8', async () => {

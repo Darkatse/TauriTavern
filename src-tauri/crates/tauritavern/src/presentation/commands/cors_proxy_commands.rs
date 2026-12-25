@@ -1,19 +1,17 @@
 use std::sync::Arc;
 
-use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
 use tauri::http::StatusCode;
 use tauri::{Manager, ResourceId, State, WebviewWindow};
 
 use super::byte_reader_commands::ByteResource;
-use super::chunk_body::chunk_bytes_from_request;
+use super::chunk_body::{chunk_bytes_from_request, header_args};
 use crate::app::AppState;
 use crate::presentation::commands::helpers::{log_command, map_command_error};
 use crate::presentation::commands::user_endpoint_access::ensure_user_endpoint_access;
 use crate::presentation::errors::CommandError;
 use tt_application::dto::cors_proxy_dto::CorsProxyRequestDto;
 
-const REQUEST_HEADER: &str = "cors-proxy-request";
 const READ_CHUNK_BYTES: usize = 64 * 1024;
 
 /// Header values on both sides are WebIDL ByteStrings: one character per byte.
@@ -42,7 +40,7 @@ pub async fn send_cors_proxy_request(
 ) -> Result<CorsProxyResponseDto, CommandError> {
     log_command("send_cors_proxy_request");
 
-    let metadata = request_metadata(&request)?;
+    let metadata: RequestMetadata = header_args(&request)?;
     let headers = metadata
         .headers
         .into_iter()
@@ -93,20 +91,6 @@ pub async fn send_cors_proxy_request(
                 .add(ByteResource::new(body, READ_CHUNK_BYTES))
         }),
     })
-}
-
-fn request_metadata(request: &tauri::ipc::Request<'_>) -> Result<RequestMetadata, CommandError> {
-    let invalid = || CommandError::BadRequest(format!("Invalid {REQUEST_HEADER} header"));
-    let encoded = request
-        .headers()
-        .get(REQUEST_HEADER)
-        .ok_or_else(|| CommandError::BadRequest(format!("Missing {REQUEST_HEADER} header")))?
-        .to_str()
-        .map_err(|_| invalid())?;
-    let json = percent_decode_str(encoded)
-        .decode_utf8()
-        .map_err(|_| invalid())?;
-    serde_json::from_str(&json).map_err(|_| invalid())
 }
 
 fn byte_string_bytes(value: &str) -> Option<Vec<u8>> {

@@ -1,9 +1,7 @@
 import { getSillyTavernLocale } from '../adapters/st/sillytavern-i18n.js';
 import { streamResponse, textResponse, toRequest } from '../http-utils.js';
-import { encodeIpcByteBody } from '../services/files/ipc-byte-body.js';
+import { encodeIpcByteBody, encodeIpcHeaderArgs } from '../services/files/ipc-byte-body.js';
 import { createByteStreamService } from '../services/files/byte-stream-service.js';
-
-const REQUEST_HEADER = 'cors-proxy-request';
 
 /**
  * Upstream's `/proxy/<url>`: the host sends the page's request to `<url>` and returns the response as received.
@@ -31,7 +29,7 @@ export function registerCorsProxyRoutes(router, context) {
             locale: getSillyTavernLocale(),
         };
         const response = await context.invokeTransport('send_cors_proxy_request', body, {
-            headers: { ...headers, [REQUEST_HEADER]: encodeURIComponent(JSON.stringify(metadata)) },
+            headers: { ...headers, ...encodeIpcHeaderArgs(metadata) },
         });
 
         const responseInit = {

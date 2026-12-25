@@ -18,3 +18,8 @@ export function encodeIpcByteBody(bytes) {
             throw new Error(`Unsupported byte transport platform: ${hostPlatform()}`);
     }
 }
+
+/** @param {unknown} args */
+export function encodeIpcHeaderArgs(args) {
+    return { [BYTE_HEADERS.args]: encodeURIComponent(JSON.stringify(args)) };
+}

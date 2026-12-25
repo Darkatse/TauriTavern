@@ -25,7 +25,7 @@ function createProxy(reply) {
 
 function sentRequest({ args, options }) {
     return {
-        ...JSON.parse(decodeURIComponent(options.headers['cors-proxy-request'])),
+        ...JSON.parse(decodeURIComponent(options.headers['command-args'])),
         body: [...args],
     };
 }
