@@ -1,6 +1,6 @@
 import { DOMPurify, Fuse } from '../../../lib.js';
 
-import { activateSendButtons, deactivateSendButtons, event_types, eventSource, flushSettings, main_api, online_status, saveSettings, saveSettingsDebounced, withConnectionValidationSuspended } from '../../../script.js';
+import { activateSendButtons, deactivateSendButtons, event_types, eventSource, flushSettings, main_api, online_status, saveSettingsDebounced, withConnectionValidationSuspended } from '../../../script.js';
 import { extension_settings, getContext, renderExtensionTemplateAsync } from '../../extensions.js';
 import { callGenericPopup, Popup, POPUP_RESULT, POPUP_TYPE } from '../../popup.js';
 import { SlashCommand } from '../../slash-commands/SlashCommand.js';
@@ -266,6 +266,62 @@ function setSelectedItemRef(ref) {
     } else if (ref.kind === CONNECTION_ITEM_KIND.PROFILE) {
         extension_settings.connectionManager.selectedProfile = ref.id;
     }
+}
+
+/** @type {Promise<unknown>} */
+let connectionWrites = Promise.resolve();
+
+/**
+ * Changes the saved connections and stores them at once, not debounced: Agents read them from the saved settings.
+ * What could not be stored is undone, so that the panel does not offer what Agents do not have.
+ * @param {() => () => void} change Makes the change and returns what undoes it
+ * @returns {Promise<void>} Rejects when the change was not stored
+ */
+function storeConnections(change) {
+    const write = connectionWrites.then(async () => {
+        const selectedBefore = getSelectedItemRef();
+        const undo = change();
+        const selectedByChange = getSelectedItemRef();
+        try {
+            await flushSettings(true);
+        } catch (error) {
+            undo();
+            // Unless the user selected something else meanwhile.
+            if (getSelectedItemRef() === selectedByChange) setSelectedItemRef(selectedBefore);
+            notifyModelsChanged();
+            throw error;
+        }
+    });
+    // One at a time: undoing a change must not take a later one with it.
+    connectionWrites = write.catch(() => {});
+    return write;
+}
+
+/**
+ * Edits a saved model target.
+ * @param {LlmModelTarget} target Model target
+ * @param {() => void} edit Changes the target in place
+ * @returns {Promise<void>} Rejects when the target stays as it was
+ */
+async function storeModelTarget(target, edit) {
+    /** @type {LlmModelTarget} */
+    let previous;
+    await storeConnections(() => {
+        previous = structuredClone(target);
+        edit();
+        return () => replaceContents(target, previous);
+    });
+    await eventSource.emit(event_types.MODEL_TARGET_UPDATED, previous, target);
+}
+
+/**
+ * Gives an object the contents of another one. References to it stay valid.
+ * @param {object} target Changed in place
+ * @param {object} contents Contents to take over
+ */
+function replaceContents(target, contents) {
+    Object.keys(target).forEach(key => delete target[key]);
+    Object.assign(target, contents);
 }
 
 /**
@@ -756,21 +812,20 @@ async function deleteModelTarget() {
         return false;
     }
 
-    const index = extension_settings.connectionManager.modelTargets.findIndex(t => t.id === selected.item.id);
-    if (index === -1) {
-        return false;
-    }
-
-    const target = extension_settings.connectionManager.modelTargets[index];
+    const target = selected.item;
     const confirm = await Popup.show.confirm(t`Delete this connection and all its models?`, target.name);
 
     if (!confirm) {
         return false;
     }
 
-    extension_settings.connectionManager.modelTargets.splice(index, 1);
-    setSelectedItemRef(null);
-    await saveSettings();
+    await storeConnections(() => {
+        const settings = extension_settings.connectionManager;
+        const before = settings.modelTargets;
+        settings.modelTargets = before.filter(other => other !== target);
+        setSelectedItemRef(null);
+        return () => { settings.modelTargets = before; };
+    });
 
     await eventSource.emit(event_types.MODEL_TARGET_DELETED, target);
     return true;
@@ -866,6 +921,15 @@ function assertModelTargetCanApply(target) {
 }
 
 /**
+ * Stops the application in progress, which must neither finish nor connect.
+ * @returns {number} The version of the application that may follow
+ */
+function abortApplication() {
+    ConnectionManagerSpinner.abort();
+    return ++profileApplicationVersion;
+}
+
+/**
  * Applies a model target without changing the preset. The only prompt setting it changes is
  * the post-processing its endpoint was saved with.
  * @param {LlmModelTarget} target Model target
@@ -878,8 +942,7 @@ async function applyModelTarget(target, model) {
     }
     assertModelTargetCanApply(target);
 
-    const applicationVersion = ++profileApplicationVersion;
-    ConnectionManagerSpinner.abort();
+    const applicationVersion = abortApplication();
     const previousApplication = profileApplicationQueue;
     const application = (async () => {
         await previousApplication;
@@ -956,8 +1019,7 @@ async function applyConnectionProfile(profile) {
     }
 
     // Abort in-flight replay work and let the queued latest application own the final validation.
-    const applicationVersion = ++profileApplicationVersion;
-    ConnectionManagerSpinner.abort();
+    const applicationVersion = abortApplication();
     const previousApplication = profileApplicationQueue;
     const application = (async () => {
         await previousApplication;
@@ -994,8 +1056,9 @@ async function applyConnectionProfile(profile) {
                         continue;
                     }
 
-                    if (command === 'api') {
-                        await requireManagedCommand('api', argument);
+                    // Without its key the connection would go on with another one.
+                    if (command === 'api' || command === 'secret-id') {
+                        await requireManagedCommand(command, argument);
                         continue;
                     }
 
@@ -1054,6 +1117,22 @@ function setModelTargetModels(target, models) {
 }
 
 /**
+ * Points the selection at the model in use after the selected target's models changed.
+ * @param {LlmModelTarget} target Changed target
+ */
+function selectModelInUse(target) {
+    if (getSelectedItem()?.item !== target) {
+        return;
+    }
+    const model = channelModels.current();
+    setSelectedItemRef({
+        kind: CONNECTION_ITEM_KIND.MODEL_TARGET,
+        id: target.id,
+        model: modelTargetModels(target).includes(model) ? model : target.model,
+    });
+}
+
+/**
  * Shows a channel's models in the API panel, or only the model in use without one.
  * @param {LlmModelTarget | null} target Model target
  */
@@ -1065,16 +1144,18 @@ function showChannelModels(target) {
 /**
  * Updates a model target from the current settings.
  * @param {LlmModelTarget} target Model target
+ * @param {string} [name] New name
  * @returns {Promise<void>}
  */
-async function updateModelTarget(target) {
+async function updateModelTarget(target, name = target.name) {
     // A setting that cannot be read must not leave the saved item half updated.
-    const updated = structuredClone(target);
+    const updated = { ...structuredClone(target), name };
     await readModelTargetFromCommands(updated);
-    Object.keys(target).forEach(key => delete target[key]);
-    Object.assign(target, updated);
-    setSelectedItemRef({ kind: CONNECTION_ITEM_KIND.MODEL_TARGET, id: target.id, model: channelModels.current() });
-    if (target.mode === 'cc') {
+    await storeModelTarget(target, () => {
+        replaceContents(target, updated);
+        selectModelInUse(target);
+    });
+    if (target.mode === 'cc' && getSelectedItem()?.item === target) {
         // The list in the panel is the saved one now.
         showChannelModels(target);
     }
@@ -1083,7 +1164,7 @@ async function updateModelTarget(target) {
 /**
  * Edits a model target name and optionally refreshes its captured model route.
  * @param {LlmModelTarget} target Model target
- * @returns {Promise<LlmModelTarget|null>}
+ * @returns {Promise<void>}
  */
 async function editModelTarget(target) {
     const template = $(await renderExtensionTemplateAsync(MODULE_NAME, 'view', { profile: makeFancyModelTarget(target) }));
@@ -1102,24 +1183,23 @@ async function editModelTarget(target) {
     let newName = await popup.show();
     newName = normalizeItemName(newName);
     if (!newName) {
-        return null;
+        return;
     }
 
-    if (target.name !== newName && extension_settings.connectionManager.modelTargets.some(t => t.name === newName)) {
+    const isRenamed = target.name !== newName;
+    if (isRenamed && extension_settings.connectionManager.modelTargets.some(t => t.name === newName)) {
         toastr.error(t`A connection with the same name already exists.`);
-        return null;
+        return;
     }
 
-    const oldTarget = structuredClone(target);
     if (popup.result === POPUP_RESULT.CUSTOM1) {
-        await updateModelTarget(target);
+        await updateModelTarget(target, newName);
+    } else if (isRenamed) {
+        await storeModelTarget(target, () => { target.name = newName; });
     }
-    if (target.name !== newName) {
-        target.name = newName;
+    if (isRenamed) {
         toastr.success(t`Connection renamed.`);
     }
-
-    return oldTarget;
 }
 
 /**
@@ -1465,12 +1545,10 @@ export async function init() {
             // Another key can offer other models. A channel without one uses whichever is active.
             || (channel.secretRef && channel.secretRef.id !== getActiveSecretId())) return false;
 
-        const previous = structuredClone(channel);
-        setModelTargetModels(channel, models);
-        const current = channelModels.current();
-        setSelectedItemRef({ kind: CONNECTION_ITEM_KIND.MODEL_TARGET, id: channel.id, model: models.includes(current) ? current : channel.model });
-        await flushSettings(true);
-        await eventSource.emit(event_types.MODEL_TARGET_UPDATED, previous, channel);
+        await storeModelTarget(channel, () => {
+            setModelTargetModels(channel, models);
+            selectModelInUse(channel);
+        });
         await refreshSelection();
         return true;
     }
@@ -1499,10 +1577,12 @@ export async function init() {
     /** Stores a new item and selects it. */
     async function addConnectionItem(/** @type {{kind:string, item:any}} */ { kind, item }) {
         const isProfile = kind === CONNECTION_ITEM_KIND.PROFILE;
-        extension_settings.connectionManager[isProfile ? 'profiles' : 'modelTargets'].push(item);
-        setSelectedItemRef({ kind, id: item.id, ...(isProfile ? {} : { model: channelModels.current() }) });
-        // At once, not debounced: Agents read the channel from the saved settings.
-        await saveSettings();
+        const items = extension_settings.connectionManager[isProfile ? 'profiles' : 'modelTargets'];
+        await storeConnections(() => {
+            items.push(item);
+            setSelectedItemRef({ kind, id: item.id, ...(isProfile ? {} : { model: channelModels.current() }) });
+            return () => items.splice(items.indexOf(item), 1);
+        });
         await eventSource.emit(isProfile ? event_types.CONNECTION_PROFILE_CREATED : event_types.MODEL_TARGET_CREATED, item);
         await eventSource.emit(isProfile ? event_types.CONNECTION_PROFILE_LOADED : event_types.MODEL_TARGET_LOADED, item.name);
         await refreshSelection();
@@ -1511,6 +1591,7 @@ export async function init() {
 
     /** Selects and applies an item, or none. */
     async function applySelection(/** @type {string | null} */ id) {
+        const applicationVersion = abortApplication();
         // Leaving an item saved before Additional Parameters were recorded: record its own first.
         // Every such item of the endpoint owns them, not only the selected one.
         const { profiles: savedProfiles, modelTargets } = extension_settings.connectionManager;
@@ -1530,6 +1611,9 @@ export async function init() {
         });
         saveSettingsDebounced();
         await refreshSelection();
+        if (applicationVersion !== profileApplicationVersion) {
+            throw new Error('Another connection was selected');
+        }
 
         if (selected) {
             await applyItem(selected);
@@ -1552,8 +1636,18 @@ export async function init() {
     }
     profiles.addEventListener('change', () => selectFromMenu(profiles.value));
 
+    /** Runs what a button does, and reports a failure under the given title. */
+    function onClick(/** @type {HTMLElement} */ button, /** @type {string} */ failure, /** @type {() => Promise<void>} */ action) {
+        button.addEventListener('click', () => {
+            action().catch((error) => {
+                console.error(`Connection Manager: #${button.id} failed`, error);
+                toastr.error(String(error?.message ?? error), failure);
+            });
+        });
+    }
+
     const reloadButton = document.getElementById('reload_connection_profile');
-    reloadButton.addEventListener('click', async () => {
+    onClick(reloadButton, t`Could not apply everything this item saves`, async () => {
         const selected = getSelectedItem();
         if (!selected) {
             console.log('No profile selected');
@@ -1564,14 +1658,14 @@ export async function init() {
     });
 
     const createButton = document.getElementById('create_connection_profile');
-    createButton.addEventListener('click', async () => {
+    onClick(createButton, t`The connections were not changed`, async () => {
         const item = await createNamedModelTarget();
         if (item) {
             await addConnectionItem({ kind: CONNECTION_ITEM_KIND.MODEL_TARGET, item });
         }
     });
 
-    byId('save_as_connection_profile').addEventListener('click', async () => {
+    onClick(byId('save_as_connection_profile'), t`The connections were not changed`, async () => {
         const selected = getSelectedItem();
         const created = selected ? await saveConnectionItemAs(selected) : null;
         if (created) {
@@ -1580,22 +1674,20 @@ export async function init() {
     });
 
     const updateButton = document.getElementById('update_connection_profile');
-    updateButton.addEventListener('click', async () => {
+    onClick(updateButton, t`The connections were not changed`, async () => {
         const selected = getSelectedItem();
         if (!selected) {
             console.log('No profile selected');
             return;
         }
-        const oldItem = structuredClone(selected.item);
         if (selected.kind === CONNECTION_ITEM_KIND.PROFILE) {
+            const oldItem = structuredClone(selected.item);
             await updateConnectionProfile(selected.item);
             await eventSource.emit(event_types.CONNECTION_PROFILE_UPDATED, oldItem, selected.item);
             await eventSource.emit(event_types.CONNECTION_PROFILE_LOADED, selected.item.name);
             toastr.success(t`Connection profile updated`, '', { timeOut: 1500 });
         } else if (selected.kind === CONNECTION_ITEM_KIND.MODEL_TARGET) {
             await updateModelTarget(selected.item);
-            await flushSettings(true);
-            await eventSource.emit(event_types.MODEL_TARGET_UPDATED, oldItem, selected.item);
             await eventSource.emit(event_types.MODEL_TARGET_LOADED, selected.item.name);
             toastr.success(t`Connection saved`, '', { timeOut: 1500 });
         }
@@ -1604,7 +1696,7 @@ export async function init() {
     });
 
     const deleteButton = document.getElementById('delete_connection_profile');
-    deleteButton.addEventListener('click', async () => {
+    onClick(deleteButton, t`The connections were not changed`, async () => {
         const selected = getSelectedItem();
         let deleted = false;
         if (selected?.kind === CONNECTION_ITEM_KIND.MODEL_TARGET) {
@@ -1625,19 +1717,14 @@ export async function init() {
     });
 
     const editButton = document.getElementById('edit_connection_profile');
-    editButton.addEventListener('click', async () => {
+    onClick(editButton, t`The connections were not changed`, async () => {
         const selected = getSelectedItem();
         if (!selected) {
             console.log('No profile selected');
             return;
         }
         if (selected.kind === CONNECTION_ITEM_KIND.MODEL_TARGET) {
-            const oldTarget = await editModelTarget(selected.item);
-            if (!oldTarget) {
-                return;
-            }
-            await saveSettings();
-            await eventSource.emit(event_types.MODEL_TARGET_UPDATED, oldTarget, selected.item);
+            await editModelTarget(selected.item);
             await refreshSelection();
             return;
         }

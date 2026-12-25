@@ -271,12 +271,7 @@ impl LlmConnectionService {
         connection: LlmConnectionDefinition,
     ) -> Result<(), ApplicationError> {
         self.validate_connection(&connection)?;
-        if channel::is_channel(&connection.id) {
-            return Err(ApplicationError::ValidationError(format!(
-                "llm_connection.channel_read_only: `{}` is saved in Connection Manager",
-                connection.id.as_str()
-            )));
-        }
+        channel::reject_change(&connection.id)?;
         self.repository
             .save_connection(&connection)
             .await
@@ -286,6 +281,7 @@ impl LlmConnectionService {
     pub async fn delete_connection(&self, connection_id: &str) -> Result<(), ApplicationError> {
         let id =
             LlmConnectionId::parse(connection_id).map_err(ApplicationError::ValidationError)?;
+        channel::reject_change(&id)?;
         self.repository
             .delete_connection(&id)
             .await

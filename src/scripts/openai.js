@@ -6766,7 +6766,6 @@ function keepStoredConnection(name, presetBody) {
 async function saveOpenAIPreset(name, settings, triggerUi = true) {
     const presetBody = getChatCompletionPreset(settings === oai_settings ? getSettingsToStore() : settings);
     keepStoredConnection(name, presetBody);
-    renamedPreset = null;
     const savePresetSettings = await fetch('/api/presets/save', {
         method: 'POST',
         headers: getRequestHeaders(),
@@ -6779,6 +6778,7 @@ async function saveOpenAIPreset(name, settings, triggerUi = true) {
 
     if (savePresetSettings.ok) {
         const data = await savePresetSettings.json();
+        renamedPreset = null;
 
         if (Object.keys(openai_setting_names).includes(data.name)) {
             oai_settings.preset_settings_openai = data.name;
@@ -7242,7 +7242,6 @@ function onSettingsPresetChange() {
             $('.model_custom_select').empty();
         }
 
-        modelLimits.clear();
         for (const [key, [selector, setting, isCheckbox, isConnection]] of Object.entries(settingsToUpdate)) {
             if (isConnection && !presetsCarryConnection(key)) {
                 continue;
@@ -7255,6 +7254,7 @@ function onSettingsPresetChange() {
             }
 
             if (preset[key] !== undefined) {
+                modelLimits.delete(setting);
                 if (isCheckbox) {
                     updateCheckbox(selector, preset[key]);
                 } else {

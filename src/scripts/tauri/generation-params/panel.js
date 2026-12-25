@@ -605,8 +605,9 @@ export function installGenerationParamsPanel() {
         maximizeButton.disabled = true;
         /** @type {{ endpoint: string, body: Record<string, unknown>, chatKeys: string[] }} */
         let preview;
+        /** @type {number} */
+        let connection;
         try {
-            let connection;
             do { // Again when the channel, model or preset changed meanwhile.
                 connection = connectionChanges;
                 preview = await window.__TAURITAVERN__.api.dev.requestInspector.previewBaseBody();
@@ -672,6 +673,9 @@ export function installGenerationParamsPanel() {
             text: JSON.stringify(buildShownBody(body, placeholders, changes), null, 2),
             format: { label: translate('Format JSON'), run: formatJson },
             save: (text) => {
+                if (connection !== connectionChanges) {
+                    return [translate('The preset or the connection changed while this was open. Copy what you need, undo the changes, and open it again.')];
+                }
                 const { errors, form, ...changed } = diffBody(text, body, placeholders, changes, formFields);
                 if (errors.length) {
                     return errors.map(error => (error.kind === 'syntax'

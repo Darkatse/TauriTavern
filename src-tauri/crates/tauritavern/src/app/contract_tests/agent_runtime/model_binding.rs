@@ -275,4 +275,15 @@ async fn agent_model_binding_of_a_deleted_channel_fails_despite_an_earlier_copy(
         "{error}"
     );
     assert!(service.list_connections().await.unwrap().is_empty());
+
+    let error = service
+        .delete_connection("model-target-gone")
+        .await
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("llm_connection.channel_read_only"),
+        "{error}"
+    );
 }

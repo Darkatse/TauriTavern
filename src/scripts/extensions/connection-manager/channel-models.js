@@ -1,6 +1,6 @@
 import { event_types, eventSource, online_status } from '../../../script.js';
 import { t } from '../../i18n.js';
-import { chat_completion_sources, getChatCompletionModelControl, model_list, oai_settings, testApiConnection } from '../../openai.js';
+import { chat_completion_sources, getChatCompletionModelControl, model_list, oai_settings, settingsToUpdate, testApiConnection } from '../../openai.js';
 import { Popup } from '../../popup.js';
 import { getActiveSecretId } from '../../secrets.js';
 import { connectCurrentApiAndWait, getModelOptions } from '../../slash-commands.js';
@@ -25,10 +25,12 @@ async function fetchOfferedModels() {
     return [...new Set(usable.length > 0 ? usable : received)];
 }
 
-/** What the offered models depend on. */
+/** What the offered models depend on: all connection settings but those about models. */
 function connectionKey() {
-    const { chat_completion_source, custom_api_format, custom_url, reverse_proxy } = oai_settings;
-    return JSON.stringify([chat_completion_source, custom_api_format, custom_url, reverse_proxy, getActiveSecretId()]);
+    const settings = Object.entries(settingsToUpdate)
+        .filter(([key, [, , , isConnection]]) => isConnection && !key.includes('model'))
+        .map(([, [, setting]]) => oai_settings[setting]);
+    return JSON.stringify([settings, getActiveSecretId()]);
 }
 
 /**

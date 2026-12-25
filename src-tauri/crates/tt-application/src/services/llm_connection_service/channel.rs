@@ -41,6 +41,17 @@ pub(super) fn is_channel(id: &LlmConnectionId) -> bool {
     id.as_str().starts_with(CONNECTION_ID_PREFIX)
 }
 
+/// Channels change in Connection Manager only.
+pub(super) fn reject_change(id: &LlmConnectionId) -> Result<(), ApplicationError> {
+    if is_channel(id) {
+        return Err(ApplicationError::ValidationError(format!(
+            "llm_connection.channel_read_only: `{}` is saved in Connection Manager",
+            id.as_str()
+        )));
+    }
+    Ok(())
+}
+
 /// The channel's connection as saved now; `None` when no channel has this ID.
 pub(super) fn find_connection(
     settings: &JsonDocument,

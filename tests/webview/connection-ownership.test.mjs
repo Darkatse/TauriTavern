@@ -65,8 +65,19 @@ test('presets unbound from the connection keep the one they stored when saved an
     await selectWriter();
     $('[data-preset-manager-rename="openai"]').trigger('click');
     await expect.poll(() => Popup.util.popups.length).toBe(1);
+    // Also when the connection it stored is only saved at the second try.
+    const { fetch } = window;
+    let isRefused = false;
+    window.fetch = async (url, options) => {
+        if (isRefused || url !== '/api/presets/save' || JSON.parse(options.body).preset.temperature === undefined) return fetch(url, options);
+        isRefused = true;
+        return new window.Response('', { status: 500 });
+    };
     Popup.util.popups[0].mainInput.value = 'Renamed';
     await Popup.util.popups[0].completeAffirmative();
+    await expect.poll(() => isRefused).toBe(true);
+    await expect.poll(() => live.preset_settings_openai).toBe('Renamed');
+    $('#update_oai_preset').trigger('click');
     await expect.poll(() => saved.Renamed?.temperature).toBe(0.3);
     expect(saved.Renamed).toMatchObject({ chat_completion_source: 'openai', openai_model: 'stored-model' });
     expect(saved.Renamed).not.toHaveProperty('custom_url');
@@ -109,6 +120,14 @@ test('the limits of a model do not outlast it, and never reach the preset', asyn
     expect(live.temp_openai).toBe(1);
     await useModel('gemini-a');
     expect(live.temp_openai).toBe(1.8);
+
+    // Nor when a preset that says nothing about the setting is loaded meanwhile.
+    openai.openai_settings[1] = {};
+    await useModel('gemma-a');
+    await selectWriter();
+    await useModel('gemini-a');
+    expect(live.temp_openai).toBe(1.8);
+    openai.openai_settings[1] = { temperature: 1.5 };
 
     // A preset loaded under a limited model is held to it, and saved with its own value.
     await useModel('gemma-a');

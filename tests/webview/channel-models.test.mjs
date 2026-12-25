@@ -108,6 +108,23 @@ test('an endpoint that sends no list does not offer the models of the one before
     pullAll.click();
     await expect.poll(() => document.querySelector('#tt_channel_models > small').textContent).toContain('No models received');
     expect(values()).toEqual(['a', '']);
+
+    // Whichever setting holds the endpoint, the picker asks the new one.
+    answers = true;
+    let asked = 0;
+    const answering = window.fetch;
+    window.fetch = (url, options) => { asked += String(url).includes('/chat-completions/status'); return answering(url, options); };
+    const reopenPicker = async () => {
+        list.load(['a']);
+        part(0, 'button')[0].click();
+        await expect.poll(() => document.querySelector('.tt-channel-picker')).not.toBeNull();
+    };
+    await reopenPicker();
+    await reopenPicker();
+    expect(asked).toBe(1);
+    live.azure_base_url = 'https://other.test';
+    await reopenPicker();
+    expect(asked).toBe(2);
     window.fetch = real;
 });
 
