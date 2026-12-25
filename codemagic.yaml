@@ -1,0 +1,87 @@
+workflows:
+  ios-unsigned-ipa:
+    name: Build Unsigned iOS IPA (Device Test)
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    environment:
+      node: 22
+      xcode: latest
+      vars:
+        CARGO_TERM_COLOR: always
+        TAURITAVERN_IOS_POLICY_PROFILE: full
+        TAURITAVERN_SKIP_WEB_BUILD: "1"
+    cache:
+      cache_paths:
+        - ~/.cargo/registry
+        - ~/.cargo/git
+        - $CM_BUILD_DIR/src-tauri/target
+    scripts:
+      - name: Check Xcode and install Rust aarch64-apple-ios
+        script: |
+          set -euo pipefail
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          fi
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup target add aarch64-apple-ios
+          cargo -V
+          rustc -V
+
+      - name: Setup pnpm and build frontend bundles
+        script: |
+          set -euo pipefail
+          corepack enable
+          corepack prepare pnpm@11.22.0 --activate
+          pnpm install --frozen-lockfile
+          TAURITAVERN_SKIP_WEB_BUILD=0 pnpm run web:build
+
+      - name: Enable HTTP access and prepare Xcode assets
+        script: |
+          set -euo pipefail
+          ./scripts/ci/configure-mobile-http.sh enable ios
+          mkdir -p src-tauri/crates/tauritavern/gen/apple/assets
+
+      - name: Archive unsigned iOS app via xcodebuild
+        script: |
+          set -euo pipefail
+          export PATH="$CM_BUILD_DIR/scripts/macos:$HOME/.cargo/bin:$PATH"
+          ARCHIVE_PATH="$CM_BUILD_DIR/build/TauriTavern.xcarchive"
+          rm -rf "$ARCHIVE_PATH"
+          xcodebuild archive \
+            -project src-tauri/crates/tauritavern/gen/apple/tauritavern.xcodeproj \
+            -scheme tauritavern_iOS \
+            -configuration release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -archivePath "$ARCHIVE_PATH" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE_SPECIFIER=""
+
+      - name: Package unsigned IPA
+        script: |
+          set -euo pipefail
+          APP_PATH="$CM_BUILD_DIR/build/TauriTavern.xcarchive/Products/Applications/TauriTavern.app"
+          test -d "$APP_PATH"
+          test -f "$APP_PATH/TauriTavern"
+          if [[ ! -d "$APP_PATH/default" ]]; then
+            cp -R default "$APP_PATH/default"
+          fi
+          if [[ ! -d "$APP_PATH/frontend-templates" ]]; then
+            cp -R src/scripts/templates "$APP_PATH/frontend-templates"
+          fi
+          STAGE_DIR="$CM_BUILD_DIR/build/ipa-stage"
+          rm -rf "$STAGE_DIR"
+          mkdir -p "$STAGE_DIR/Payload"
+          cp -R "$APP_PATH" "$STAGE_DIR/Payload/TauriTavern.app"
+          mkdir -p "$CM_BUILD_DIR/dist-ios"
+          SHORT_SHA="$(git rev-parse --short=7 HEAD)"
+          IPA_NAME="TauriTavern-ios-memory-dev-${SHORT_SHA}-unsigned.ipa"
+          (cd "$STAGE_DIR" && zip -qry "$CM_BUILD_DIR/dist-ios/$IPA_NAME" Payload)
+          ls -lh "$CM_BUILD_DIR/dist-ios/$IPA_NAME"
+    artifacts:
+      - dist-ios/*.ipa

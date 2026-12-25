@@ -6,11 +6,11 @@ on:
       runner:
         description: "GitHub macOS runner label"
         required: false
-        default: "macos-15-intel"
+        default: "macos-15"
         type: choice
         options:
-          - macos-15-intel
           - macos-15
+          - macos-15-intel
           - macos-14
           - macos-26
           - macos-latest
@@ -27,8 +27,8 @@ permissions:
 
 jobs:
   build-ios-ipa:
-    name: Build unsigned iOS arm64 IPA (${{ inputs.runner || 'macos-15-intel' }})
-    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    name: Build unsigned iOS arm64 IPA (${{ inputs.runner || 'macos-15' }})
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 60
     env:
       CARGO_TERM_COLOR: always
