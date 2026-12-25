@@ -42,7 +42,6 @@ impl FileCharacterRepository {
             write_file_blocking(&path, |output| image.write_card(&card_json, output))
         })
         .await?;
-        self.clear_shallow_index_cache().await;
         Ok(character)
     }
 
@@ -195,8 +194,6 @@ impl CharacterRepository for FileCharacterRepository {
             self.chat_repository.clear_chat_summary_index().await;
         }
 
-        self.clear_shallow_index_cache().await;
-
         if let Err(error) = self.delete_card_files(card_files, name).await {
             tracing::error!(
                 target: tt_contracts::observability::USER_VISIBLE_ERROR,
@@ -324,8 +321,6 @@ impl CharacterRepository for FileCharacterRepository {
             tracing::error!("Failed to duplicate character file: {}", e);
             DomainError::InternalError(format!("Failed to duplicate character file: {}", e))
         })?;
-
-        self.clear_shallow_index_cache().await;
 
         Ok(target_file_stem)
     }

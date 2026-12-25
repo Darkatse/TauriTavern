@@ -235,10 +235,6 @@ async fn write_character_card_json_rewrites_only_what_differs_from_the_canonical
     let repository = repository_for_root(temp.path()).await;
 
     create_character(&repository, "Dirty Chunks").await;
-    repository
-        .find_all()
-        .await
-        .expect("create persistent shallow index");
 
     let character_path = temp.path().join("characters").join("Dirty Chunks.png");
     let clean_png = fs::read(&character_path)
@@ -276,14 +272,14 @@ async fn write_character_card_json_rewrites_only_what_differs_from_the_canonical
         .count();
 
     assert_eq!(character_chunks_count, 2);
-    assert!(!shallow_index_path(temp.path()).exists());
 
-    repository.find_all().await.expect("rebuild shallow index");
+    let modified = || std::fs::metadata(&character_path).and_then(|file| file.modified());
+    let rewritten_at = modified().expect("read modification time");
     repository
         .write_character_card_json("Dirty Chunks", selected_json, None, None)
         .await
         .expect("save the same card again");
-    assert!(shallow_index_path(temp.path()).exists());
+    assert_eq!(modified().expect("read modification time"), rewritten_at);
 }
 
 #[tokio::test]
@@ -292,10 +288,6 @@ async fn write_character_card_json_replaces_avatar_even_when_metadata_is_unchang
     let repository = repository_for_root(temp.path()).await;
 
     create_character(&repository, "Avatar Edit").await;
-    repository
-        .find_all()
-        .await
-        .expect("create persistent shallow index");
 
     let avatar_path = temp.path().join("replacement-avatar.png");
     fs::write(&avatar_path, build_distinct_png())
@@ -316,7 +308,48 @@ async fn write_character_card_json_replaces_avatar_even_when_metadata_is_unchang
 
     assert_eq!(stored_image.width(), 2);
     assert_eq!(stored_image.height(), 2);
-    assert!(!shallow_index_path(temp.path()).exists());
+}
+
+#[tokio::test]
+async fn listing_after_writes_shows_the_stored_cards() {
+    let temp = tempfile::tempdir().expect("create temp dir");
+    let repository = repository_for_root(temp.path()).await;
+    for name in ["Deleted", "Edited", "Kept", "Old Name"] {
+        create_character(&repository, name).await;
+    }
+    repository.find_all().await.expect("build the list index");
+
+    let mut edited = character_card("Edited", "hello");
+    edited["data"]["creator"] = json!("New Creator");
+    repository
+        .write_character_card_json("Edited", edited.to_string(), None, None)
+        .await
+        .expect("edit character");
+    repository
+        .rename("Old Name", "New Name")
+        .await
+        .expect("rename character");
+    repository
+        .delete("Deleted", false)
+        .await
+        .expect("delete character");
+
+    let listed: Vec<_> = repository
+        .find_all()
+        .await
+        .expect("list characters")
+        .into_iter()
+        .map(|character| (character.avatar, character.name, character.creator))
+        .collect();
+    let entry = |name: &str, creator: &str| (format!("{name}.png"), name.into(), creator.into());
+    assert_eq!(
+        listed,
+        [
+            entry("Edited", "New Creator"),
+            entry("Kept", ""),
+            entry("New Name", "")
+        ]
+    );
 }
 
 #[tokio::test]
