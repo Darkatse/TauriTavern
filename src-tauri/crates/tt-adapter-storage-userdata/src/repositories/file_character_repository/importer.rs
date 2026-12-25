@@ -13,7 +13,7 @@ use crate::png_card_metadata::{CardImage, read_character_data_from_png_file};
 use tt_contracts::client_asset_paths::validate_path_segment;
 use tt_domain::errors::DomainError;
 use tt_domain::json_document::JsonDocument;
-use tt_domain::models::character::Character;
+use tt_domain::models::character::{Character, parse_card_value};
 use tt_domain::models::chat::{
     humanized_date as humanized_chat_date,
     normalize_chat_file_stem as normalize_domain_chat_file_stem, truncate_chat_file_stem_prefix,
@@ -235,7 +235,7 @@ impl FileCharacterRepository {
     }
 
     fn decode_imported_character(card_json: &str) -> Result<Character, DomainError> {
-        let raw_value: Value = serde_json::from_str(card_json).map_err(|error| {
+        let raw_value = parse_card_value(card_json).map_err(|error| {
             DomainError::InvalidData(format!(
                 "Failed to parse imported character JSON: {}",
                 error
@@ -246,10 +246,7 @@ impl FileCharacterRepository {
                 .pointer("/data/extensions/talkativeness")
                 .is_some();
 
-        let mut character = Character::from_card_value(&raw_value).ok_or_else(|| {
-            DomainError::InvalidData("Imported character payload must be a JSON object".to_string())
-        })?;
-
+        let mut character = Character::from_card_value(&raw_value);
         Self::apply_legacy_aliases(&mut character, &raw_value);
         Self::sync_canonical_data_fields(&mut character, &raw_value);
         Self::normalize_imported_character(&mut character)?;

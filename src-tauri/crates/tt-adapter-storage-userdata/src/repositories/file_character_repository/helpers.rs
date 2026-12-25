@@ -7,7 +7,7 @@ use tokio::fs;
 use tt_adapter_storage_core::chat_directory_identity::{self, SharedChatAliasStore};
 use tt_adapter_storage_core::file_system::list_files_with_extension;
 use tt_domain::errors::DomainError;
-use tt_domain::models::character::Character;
+use tt_domain::models::character::{Character, parse_card_value};
 use tt_domain::models::filename::sanitize_filename;
 
 use super::FileCharacterRepository;
@@ -221,12 +221,10 @@ impl FileCharacterRepository {
     }
 
     pub(crate) fn decode_character(card_json: &str) -> Result<Character, DomainError> {
-        let raw_value: Value = serde_json::from_str(card_json).map_err(|e| {
+        let raw_value = parse_card_value(card_json).map_err(|e| {
             DomainError::InvalidData(format!("Failed to parse character data: {}", e))
         })?;
-        let mut character = Character::from_card_value(&raw_value).ok_or_else(|| {
-            DomainError::InvalidData("Character payload must be a JSON object".to_string())
-        })?;
+        let mut character = Character::from_card_value(&raw_value);
         Self::sync_canonical_data_fields(&mut character, &raw_value);
         Self::normalize_imported_character(&mut character)?;
         character.data_size = Self::calculate_character_data_size(&raw_value, &character);

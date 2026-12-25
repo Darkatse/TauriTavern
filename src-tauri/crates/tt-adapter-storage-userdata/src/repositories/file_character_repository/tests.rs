@@ -1538,12 +1538,32 @@ async fn write_character_card_json_rejects_invalid_avatar_bytes() {
 }
 
 #[tokio::test]
+async fn extensions_rust_does_not_read_stay_in_the_text() {
+    let temp = tempfile::tempdir().expect("create temp dir");
+    let repository = repository_for_root(temp.path()).await;
+    create_character(&repository, "Alice").await;
+
+    let card = r#"{"spec":"chara_card_v3","spec_version":"3.0","name":"Alice","data":{"name":"Alice","extensions":{"note":"\ud83d","world":"Lore"}}}"#;
+    repository
+        .write_character_card_json("Alice", card.to_string(), None, None)
+        .await
+        .expect("store the card");
+
+    let stored = repository
+        .find_by_name("Alice")
+        .await
+        .expect("read the card");
+    assert_eq!(stored.card_json, card);
+    assert_eq!(stored.character.data.extensions.world(), "Lore");
+}
+
+#[tokio::test]
 async fn writes_reject_an_unreadable_card_before_changing_files() {
     let temp = tempfile::tempdir().expect("create temp dir");
     let repository = repository_for_root(temp.path()).await;
 
     // A lone surrogate escape is valid JSON text that Rust cannot decode.
-    let card = r#"{"name":"Alice","data":{"name":"Alice","extensions":{"note":"\ud83d"}}}"#;
+    let card = r#"{"name":"Alice","data":{"name":"Alice","creator":"\ud83d"}}"#;
     let stored_png = write_card(&build_minimal_png(), card).expect("embed card in png");
     let character_path = temp.path().join("characters").join("Alice.png");
     fs::write(&character_path, &stored_png)
