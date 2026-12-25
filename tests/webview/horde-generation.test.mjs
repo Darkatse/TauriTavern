@@ -57,19 +57,15 @@ test('a Horde generation sends the page request and returns the generation its t
     });
 });
 
-test('a failed Horde task reads as the reply, and a quiet request throws whether queuing or polling fails', async () => {
+test('a Horde generation throws whether queuing or polling fails', async () => {
     stream = { events: [{ type: 'error', seq: 1, message: 'Horde request faulted. Please try again.' }], status: 'error' };
-    expect(await generateHorde('Prompt', { type: 'normal' }, signal(), false)).toEqual({
-        text: '[API Error]\nHorde request faulted. Please try again.',
-        workerName: undefined,
-    });
-    await expect(generateHorde('Prompt', { type: 'quiet' }, signal(), false))
-        .rejects.toThrow('Horde generation failed: Horde request faulted. Please try again.');
+    await expect(generateHorde('Prompt', { type: 'normal' }, signal(), false))
+        .rejects.toThrow('Horde request faulted. Please try again.');
 
     startFailure = { Forbidden: 'iOS policy disabled capability: ai.horde' };
     try {
-        await expect(generateHorde('Prompt', { type: 'quiet' }, signal(), false))
-            .rejects.toThrow('Horde generation failed: iOS policy disabled capability: ai.horde');
+        await expect(generateHorde('Prompt', { type: 'normal' }, signal(), false))
+            .rejects.toThrow('iOS policy disabled capability: ai.horde');
     } finally {
         startFailure = null;
     }

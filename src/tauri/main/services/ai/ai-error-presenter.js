@@ -17,19 +17,6 @@ export function getUpstreamFailureDetails(error) {
     return findUpstreamFailureDetails(error);
 }
 
-/** @returns {string} */
-export function translateApiErrorLabel() {
-    return `[${translateSillyTavern('API Error', 'API Error')}]`;
-}
-
-/**
- * @param {string} message
- * @returns {string}
- */
-export function formatAssistantErrorText(message) {
-    return `${translateApiErrorLabel()}\n${message}`;
-}
-
 /**
  * @param {unknown} error
  * @param {string} [fallbackMessage]
@@ -65,11 +52,11 @@ export function getUserFacingErrorMessage(error, fallbackMessage = 'Generation r
 
 /**
  * @param {unknown} error
- * @returns {{ error: Record<string, unknown> }}
+ * @returns {{ error: { message: string } & Record<string, unknown> }}
  */
 export function buildLegacyErrorPayload(error) {
     const details = getUpstreamFailureDetails(error);
-    /** @type {Record<string, unknown>} */
+    /** @type {{ message: string } & Record<string, unknown>} */
     const payload = {
         message: getUserFacingErrorMessage(error),
     };

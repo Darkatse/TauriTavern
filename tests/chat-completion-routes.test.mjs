@@ -94,7 +94,7 @@ test('OpenCode generation carries the current stable chat id', async () => {
     assert.equal(generate.args.dto._tauritavern_stable_chat_id, 'stable-chat');
 });
 
-test('pre-stream cancellation and quiet start failures are handled before returning SSE 200', async () => {
+test('pre-stream cancellation and start failures are handled before returning SSE 200', async () => {
     const cancelledRouter = await createAiRouter(async (command) => {
         if (command === 'get_generation_notification_state') {
             return { enabled: false, backgroundShowsProgressUi: false };
@@ -114,7 +114,7 @@ test('pre-stream cancellation and quiet start failures are handled before return
         { name: 'AbortError' },
     );
 
-    const quietErrorRouter = await createAiRouter(async (command) => {
+    const failingRouter = await createAiRouter(async (command) => {
         if (command === 'start_chat_completion_stream') {
             throw { Forbidden: 'iOS policy disabled capability: llm.chat_completion_sources' };
         }
@@ -123,19 +123,19 @@ test('pre-stream cancellation and quiet start failures are handled before return
 
     const originalConsoleError = console.error;
     console.error = () => {};
-    let quietResponse;
+    let failure;
     try {
-        quietResponse = await quietErrorRouter.handle({
+        failure = await failingRouter.handle({
             method: 'POST',
             path: '/api/backends/chat-completions/generate',
-            body: { stream: true, type: 'quiet' },
+            body: { stream: true },
         });
     } finally {
         console.error = originalConsoleError;
     }
 
-    assert.equal(quietResponse.status, 502);
-    assert.deepEqual(await quietResponse.json(), {
+    assert.equal(failure.status, 403);
+    assert.deepEqual(await failure.json(), {
         error: { message: 'iOS policy disabled capability: llm.chat_completion_sources' },
     });
 });

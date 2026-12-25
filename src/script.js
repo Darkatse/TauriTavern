@@ -405,6 +405,7 @@ import { SimpleMutex } from './scripts/util/SimpleMutex.js';
 import { initPopupMenu } from './scripts/popup-menu.js';
 import { createGenerationIdleGate } from './scripts/util/generation-idle-gate.js';
 import { shouldEmitCharacterMessageEvents, shouldUnblockGenerationAfterUnhandledError } from './scripts/util/generation-lifecycle.js';
+import { GenerationError } from './scripts/util/generation-error.js';
 import { AudioPlayer } from './scripts/audio-player.js';
 import { evaluateMacroEnv, captureContext as captureMacroContext } from './scripts/macros/macro-system.js';
 import { MacroEnvBuilder } from './scripts/macros/engine/MacroEnvBuilder.js';
@@ -4418,6 +4419,12 @@ function hideStopButton() {
     }
 }
 
+/** @param {string} text @param {ApiErrorInfo} apiError */
+function appendApiError(text, apiError) {
+    const error = `[${t`API Error`}]\n${apiError.message}`;
+    return text ? `${text}\n\n${error}` : error;
+}
+
 class StreamingProcessor {
     /**
      * Creates a new streaming processor.
@@ -4468,6 +4475,8 @@ class StreamingProcessor {
         /** @type {any?} */
         this.native = null;
         this.promptCache = null;
+        /** @type {ApiErrorInfo?} */
+        this.apiError = null;
     }
 
     /**
@@ -4566,6 +4575,10 @@ class StreamingProcessor {
 
             // Update reasoning
             await this.reasoningHandler.process(messageId, mesChanged, this.promptReasoning);
+            if (this.apiError) {
+                chat[messageId].mes = appendApiError(chat[messageId].mes, this.apiError);
+                chat[messageId].extra.api_error = this.apiError;
+            }
             processedText = chat[messageId].mes;
 
             // Token count update.
@@ -4710,6 +4723,14 @@ class StreamingProcessor {
         playMessageSound();
     }
 
+    /** @param {ApiErrorInfo} apiError */
+    async onApiError(apiError) {
+        this.apiError = apiError;
+        this.isFinished = true;
+        await this.finalizeIntermediaryMessage(this.messageId, this.continueMessage + this.result, { unlockUI: true });
+        await saveChatConditional(CHAT_COMMIT_REASON.GENERATION_CHECKPOINT);
+    }
+
     async onErrorStreaming() {
         this.abortController.abort();
         this.isStopped = true;
@@ -4807,6 +4828,9 @@ class StreamingProcessor {
         } catch (err) {
             // in the case of a self-inflicted abort, we have already cleaned up
             if (!this.isFinished) {
+                if (err instanceof GenerationError) {
+                    throw err;
+                }
                 console.error(err);
                 await this.onErrorStreaming();
             }
@@ -6560,10 +6584,12 @@ async function GenerateInternal(type, { automatic_trigger, force_name2, quiet_pr
                 streamingProcessor.firstMessageText = '';
             }
 
-            streamingProcessor.generator = await sendStreamingRequest(type, generate_data, { jsonSchema, allowToolCalls: canAdvertiseToolCalls, legacyMcpToolRound });
+            streamingProcessor.generator = await sendStreamingRequest(type, generate_data, { jsonSchema, allowToolCalls: canAdvertiseToolCalls, legacyMcpToolRound, showErrors: false })
+                .catch(showApiError);
 
             hideSwipeButtons();
-            let getMessage = await streamingProcessor.generate();
+            let getMessage = await streamingProcessor.generate()
+                .catch(error => showApiError(error, streamingProcessor));
             let messageChunk = cleanUpMessage({
                 getMessage: getMessage,
                 isImpersonate: isImpersonate,
@@ -6634,11 +6660,33 @@ async function GenerateInternal(type, { automatic_trigger, force_name2, quiet_pr
                 });
             }
         } else {
-            return await sendGenerationRequest(type, generate_data, { jsonSchema, allowToolCalls: canAdvertiseToolCalls, legacyMcpToolRound });
+            return await sendGenerationRequest(type, generate_data, { jsonSchema, allowToolCalls: canAdvertiseToolCalls, legacyMcpToolRound, showErrors: false })
+                .catch(showApiError);
         }
     }
 
     return finishGenerating().then(onSuccess, onError);
+
+    /** Shows an API error as the reply; the generation still rejects, as in SillyTavern. */
+    async function showApiError(error, startedReply = null) {
+        if (error instanceof GenerationError) {
+            const { message, code, category } = error;
+            const apiError = code ? { message, code, category } : { message };
+            if (isImpersonate || type === 'quiet') {
+                toastr.error(message, t`API Error`, { preventDuplicates: true });
+            } else if (startedReply) {
+                await startedReply.onApiError(apiError);
+            } else {
+                await saveReply({
+                    type: isContinue ? 'appendFinal' : type,
+                    getMessage: appendApiError(isContinue ? chat.at(-1).mes : '', apiError),
+                    apiError,
+                });
+                await saveChatConditional(CHAT_COMMIT_REASON.GENERATION_CHECKPOINT);
+            }
+        }
+        throw error;
+    }
 
     /**
      * Handles the successful response from the generation API.
@@ -6656,16 +6704,6 @@ async function GenerateInternal(type, { automatic_trigger, force_name2, quiet_pr
         let messageChunk = '';
         /** @type {ChatMessage|null} */
         let toolTurnOwner = null;
-
-        // if an error was returned in data (textgenwebui), show it and throw it
-        if (data.error) {
-            unblockGeneration(type);
-
-            if (data?.response) {
-                toastr.error(data.response, t`API Error`, { preventDuplicates: true });
-            }
-            throw new Error(data?.response);
-        }
 
         if (quietToolRequest) {
             return await quietToolRequest.onResponse(data, abortController.signal);
@@ -7600,6 +7638,7 @@ function syncLastInContextMessageMarker() {
  * @property {JsonSchema} [jsonSchema]
  * @property {boolean} [allowToolCalls]
  * @property {object|null} [legacyMcpToolRound] Private MCP tools for this Legacy generation round.
+ * @property {boolean} [showErrors=true] Whether an API error shows a toast.
  */
 
 /**
@@ -7616,7 +7655,7 @@ export async function sendGenerationRequest(type, data, options = {}) {
     }
 
     if (main_api === 'koboldhorde') {
-        return await generateHorde(data.prompt, data, abortController.signal, true);
+        return await generateHorde(data.prompt, data, abortController.signal, true, options);
     }
 
     const response = await fetch(getGenerateUrl(main_api), {
@@ -7631,7 +7670,12 @@ export async function sendGenerationRequest(type, data, options = {}) {
         throw await response.json();
     }
 
-    return await response.json();
+    const result = await response.json();
+    // Text completion reports a failure with HTTP 200.
+    if (result.error) {
+        throw new GenerationError(result.response || t`Unknown error`);
+    }
+    return result;
 }
 
 /**
@@ -7650,7 +7694,7 @@ export async function sendStreamingRequest(type, data, options = {}) {
         case 'openai':
             return await sendOpenAIRequest(type, data.prompt, streamingProcessor.abortController.signal, { ...options, toolData: data.toolData });
         case 'textgenerationwebui':
-            return await generateTextGenWithStreaming(data, streamingProcessor.abortController.signal);
+            return await generateTextGenWithStreaming(data, streamingProcessor.abortController.signal, options);
         case 'novel':
             return await generateNovelWithStreaming(data, streamingProcessor.abortController.signal);
         case 'kobold':
@@ -8143,12 +8187,13 @@ async function processImageAttachment(message, { imageUrls }) {
  * @property {object?} [providerReplay] Original response text and request connection for provider replay
  * @property {{ input_tokens: number, cached_tokens: number }?} [promptCache] Prompt cache usage for this request
  * @property {boolean} [hasToolCalls] Whether the message owns tool calls
+ * @property {ApiErrorInfo?} [apiError] The API error this reply shows
  *
  * @typedef {object} SaveReplyResult
  * @property {string} type Type of generation
  * @property {string} getMessage Generated message
  */
-export async function saveReply({ type, getMessage, fromStreaming = false, title = '', swipes = [], reasoning = '', imageUrls = [], reasoningSignature = null, native = null, providerReplay = null, promptCache = null, hasToolCalls = false }) {
+export async function saveReply({ type, getMessage, fromStreaming = false, title = '', swipes = [], reasoning = '', imageUrls = [], reasoningSignature = null, native = null, providerReplay = null, promptCache = null, hasToolCalls = false, apiError = null }) {
     // Backward compatibility
     if (arguments.length > 1 && typeof arguments[0] !== 'object') {
         console.trace('saveReply called with positional arguments. Please use an object instead.');
@@ -8197,6 +8242,7 @@ export async function saveReply({ type, getMessage, fromStreaming = false, title
             lastMessage.extra.reasoning_duration = null;
             lastMessage.extra.reasoning_signature = reasoningSignature;
             lastMessage.extra.prompt_cache = promptCache ?? undefined;
+            lastMessage.extra.api_error = apiError ?? undefined;
             delete lastMessage.extra.time_to_first_token;
             lastMessage.extra.native = native ?? undefined;
             lastMessage.extra.provider_replay = replayMetadata;
@@ -8227,6 +8273,7 @@ export async function saveReply({ type, getMessage, fromStreaming = false, title
         lastMessage.extra.reasoning_duration = null;
         lastMessage.extra.reasoning_signature = reasoningSignature;
         lastMessage.extra.prompt_cache = promptCache ?? undefined;
+        lastMessage.extra.api_error = apiError ?? undefined;
         delete lastMessage.extra.time_to_first_token;
         lastMessage.extra.native = native ?? undefined;
         lastMessage.extra.provider_replay = replayMetadata;
@@ -8253,6 +8300,7 @@ export async function saveReply({ type, getMessage, fromStreaming = false, title
         lastMessage.extra.reasoning += reasoning;
         lastMessage.extra.reasoning_signature = reasoningSignature;
         lastMessage.extra.prompt_cache = promptCache ?? undefined;
+        lastMessage.extra.api_error = apiError ?? undefined;
         delete lastMessage.extra.time_to_first_token;
         lastMessage.extra.native = native ?? undefined;
         lastMessage.extra.provider_replay = replayMetadata;
@@ -8287,6 +8335,7 @@ export async function saveReply({ type, getMessage, fromStreaming = false, title
                 reasoning_duration: null,
                 reasoning_signature: reasoningSignature,
                 ...(promptCache ? { prompt_cache: promptCache } : {}),
+                ...(apiError ? { api_error: apiError } : {}),
                 ...(native !== null && native !== undefined ? { native } : {}),
                 ...(replayMetadata ? { provider_replay: replayMetadata } : {}),
             },

@@ -1,4 +1,5 @@
 import { toUserFacingErrorText } from './util/user-facing-error.js';
+import { GenerationError } from './util/generation-error.js';
 import {
     amount_gen,
     getRequestHeaders,
@@ -158,10 +159,11 @@ function setContextSizePreview() {
  * @param params
  * @param signal
  * @param reportProgress
+ * @param {{ showErrors?: boolean }} [options]
  * @returns {Promise<{text: *, workerName: string | undefined}>}
  * @throws {Error}
  */
-export async function generateHorde(prompt, params, signal, reportProgress) {
+export async function generateHorde(prompt, params, signal, reportProgress, { showErrors = true } = {}) {
     validateHordeModel();
     const { prompt: _prompt, type, ...hordeParams } = params;
 
@@ -189,15 +191,15 @@ export async function generateHorde(prompt, params, signal, reportProgress) {
         signal,
     });
 
-    /** @param {string} reason */
-    const failGeneration = (reason) => {
-        toastr.error(reason, 'Horde generation failed');
-        throw new Error(`Horde generation failed: ${reason}`);
+    const failGeneration = (error) => {
+        const reason = error?.message || response.statusText;
+        showErrors && toastr.error(reason, 'Horde generation failed');
+        throw new GenerationError(reason, error);
     };
 
     if (!response.ok) {
         const data = await response.json().catch(() => null);
-        failGeneration(data?.error?.message || response.statusText);
+        failGeneration(data?.error);
     }
 
     const eventStream = new EventSourceStream();
@@ -206,29 +208,28 @@ export async function generateHorde(prompt, params, signal, reportProgress) {
     let generation = null;
     let firstQueuePosition = null;
 
-    try {
-        while (true) {
-            const { done, value } = await reader.read();
-            if (done || value.data === '[DONE]') {
-                break;
-            }
-
-            const status = JSON.parse(value.data);
-            generation = status.generations?.[0] ?? null;
-            if (generation || !reportProgress) {
-                continue;
-            }
-
-            if (!firstQueuePosition) {
-                firstQueuePosition = status.queue_position;
-                setGenerationProgress(0);
-            } else if (status.queue_position >= 0) {
-                setGenerationProgress(Math.round(100 - (status.queue_position / firstQueuePosition * 100)));
-            }
+    while (true) {
+        const { done, value } = await reader.read();
+        if (done || value.data === '[DONE]') {
+            break;
         }
-    } catch (error) {
-        signal?.throwIfAborted();
-        failGeneration(error instanceof Error ? error.message : String(error));
+
+        const status = JSON.parse(value.data);
+        if (status.error) {
+            failGeneration(status.error);
+        }
+
+        generation = status.generations?.[0] ?? null;
+        if (generation || !reportProgress) {
+            continue;
+        }
+
+        if (!firstQueuePosition) {
+            firstQueuePosition = status.queue_position;
+            setGenerationProgress(0);
+        } else if (status.queue_position >= 0) {
+            setGenerationProgress(Math.round(100 - (status.queue_position / firstQueuePosition * 100)));
+        }
     }
 
     // The stream can close before the aborted signal rejects the reader.

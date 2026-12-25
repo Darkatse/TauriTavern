@@ -61,7 +61,7 @@ test('status projects supports_tokenization into the response header', async () 
     assert.equal(withoutHeader.headers.get('x-supports-tokenization'), null);
 });
 
-test('a failed generation is an assistant reply, and a quiet one keeps the upstream error shape', async () => {
+test('a failed generation keeps the upstream error shape, streamed or not', async () => {
     const router = await createTextCompletionRouter(async (command) => {
         if (command === 'get_generation_notification_state') {
             return { enabled: false, backgroundShowsProgressUi: false };
@@ -83,29 +83,19 @@ test('a failed generation is an assistant reply, and a quiet one keeps the upstr
     const reply = await generate({ type: 'normal' });
     assert.equal(reply.status, 200);
     assert.deepEqual(await reply.json(), {
-        choices: [{
-            index: 0,
-            text: '[API Error]\nKoboldCpp endpoint rejected the API key',
-            finish_reason: 'stop',
-        }],
-    });
-
-    const quiet = await generate({ type: 'quiet' });
-    assert.equal(quiet.status, 200);
-    assert.deepEqual(await quiet.json(), {
         error: true,
         status: 401,
         response: 'KoboldCpp endpoint rejected the API key',
     });
 
-    const quietStream = await generate({ type: 'quiet', stream: true });
-    assert.equal(quietStream.status, 502);
-    assert.deepEqual(await quietStream.json(), {
+    const stream = await generate({ type: 'normal', stream: true });
+    assert.equal(stream.status, 403);
+    assert.deepEqual(await stream.json(), {
         error: { message: 'iOS policy disabled capability: llm.text_completions.enabled' },
     });
 });
 
-test('streaming generation forwards chunks and ends mid-stream errors with an error chunk and DONE', async () => {
+test('streaming generation forwards chunks and ends with the error of a mid-stream failure', async () => {
     let closed = false;
     const router = await createTextCompletionRouter(async (command) => {
         if (command === 'get_generation_notification_state') {
@@ -140,8 +130,7 @@ test('streaming generation forwards chunks and ends mid-stream errors with an er
     assert.equal(
         body,
         'data: {"choices":[{"index":0,"text":"Hi"}]}\n\n'
-        + 'data: {"choices":[{"index":0,"text":"[API Error]\\nOllama: model ran out of memory"}]}\n\n'
-        + 'data: [DONE]\n\n',
+        + 'data: {"error":{"message":"Ollama: model ran out of memory"}}\n\n',
     );
     assert.equal(closed, true);
 });

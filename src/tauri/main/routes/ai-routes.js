@@ -6,148 +6,8 @@ import {
     getUserFacingErrorMessage,
 } from '../services/ai/ai-error-presenter.js';
 import { registerCaptionRoutes } from './caption-routes.js';
-import { createChatCompletionDto, getChatCompletionSource } from '../services/ai/chat-completion-dto.js';
+import { createChatCompletionDto } from '../services/ai/chat-completion-dto.js';
 import { copyGenerationPayload, isRequestCancelled } from '../services/ai/generation-sessions.js';
-
-const DEFAULT_COMPLETION_MODEL = 'tauritavern-error';
-
-/** @param {Record<string, unknown>} payload */
-function getCompletionModel(payload) {
-    const candidates = [
-        payload.model,
-        payload.openai_model,
-        payload.custom_model,
-        payload.claude_model,
-        payload.google_model,
-        payload.vertexai_model,
-        payload.deepseek_model,
-        payload.moonshot_model,
-        payload.siliconflow_model,
-        payload.minimax_model,
-        payload.aws_bedrock_model,
-        payload.zai_model,
-    ];
-
-    for (const candidate of candidates) {
-        if (typeof candidate === 'string' && candidate.trim()) {
-            return candidate.trim();
-        }
-    }
-
-    return DEFAULT_COMPLETION_MODEL;
-}
-
-/** @param {Record<string, unknown>} payload */
-function isVertexAiClaudePayload(payload) {
-    return getChatCompletionSource(payload) === 'vertexai'
-        && getCompletionModel(payload).toLowerCase().startsWith('claude-');
-}
-
-/**
- * @param {Record<string, unknown>} payload
- * @param {string} format
- */
-function isOpenCodeFormat(payload, format) {
-    return getChatCompletionSource(payload) === 'opencode'
-        && String(payload.opencode_api_format || '').trim() === format;
-}
-
-/**
- * @param {string} content
- * @param {Record<string, unknown>} payload
- */
-function buildErrorCompletionPayload(content, payload) {
-    const timestamp = Math.floor(Date.now() / 1000);
-
-    return {
-        id: `tauritavern-error-${timestamp}`,
-        object: 'chat.completion',
-        created: timestamp,
-        model: getCompletionModel(payload),
-        choices: [
-            {
-                index: 0,
-                message: {
-                    role: 'assistant',
-                    content,
-                },
-                finish_reason: 'stop',
-            },
-        ],
-        usage: {
-            prompt_tokens: 0,
-            completion_tokens: 0,
-            total_tokens: 0,
-        },
-    };
-}
-
-/**
- * @param {string} content
- * @param {Record<string, unknown>} payload
- */
-function buildOpenAiStyleErrorChunk(content, payload) {
-    const timestamp = Math.floor(Date.now() / 1000);
-    return {
-        id: `tauritavern-error-chunk-${timestamp}`,
-        object: 'chat.completion.chunk',
-        created: timestamp,
-        model: getCompletionModel(payload),
-        choices: [
-            {
-                index: 0,
-                delta: {
-                    content,
-                },
-                finish_reason: null,
-            },
-        ],
-    };
-}
-
-/**
- * @param {string} content
- * @param {Record<string, unknown>} payload
- */
-function buildErrorStreamChunk(content, payload) {
-    const source = getChatCompletionSource(payload);
-
-    if (source === 'claude' || isVertexAiClaudePayload(payload) || isOpenCodeFormat(payload, 'claude_messages')) {
-        return {
-            delta: {
-                text: content,
-            },
-        };
-    }
-
-    if (source === 'makersuite' || source === 'vertexai' || isOpenCodeFormat(payload, 'gemini')) {
-        return {
-            candidates: [
-                {
-                    index: 0,
-                    content: {
-                        parts: [{ text: content }],
-                    },
-                },
-            ],
-        };
-    }
-
-    if (source === 'cohere') {
-        return {
-            type: 'content-delta',
-            delta: {
-                message: {
-                    content: {
-                        text: content,
-                    },
-                },
-            },
-        };
-    }
-
-    return buildOpenAiStyleErrorChunk(content, payload);
-}
 
 /**
  * @param {string} data
@@ -236,11 +96,7 @@ export function registerAiRoutes(router, context, { jsonResponse }, generation) 
                 dto: await createChatCompletionDto(payload),
                 locale: getSillyTavernLocale(),
             }),
-            errorChunk: (content) => buildErrorStreamChunk(content, payload),
-            nonStream: {
-                run: () => requestChatCompletion(generation, payload, init?.signal),
-                errorCompletion: (content) => buildErrorCompletionPayload(content, payload),
-            },
+            nonStream: { run: () => requestChatCompletion(generation, payload, init?.signal) },
             label: 'Chat completion',
         });
     });
