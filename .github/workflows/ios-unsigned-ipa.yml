@@ -2,6 +2,18 @@ name: Build Unsigned iOS IPA (Device Test)
 
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: "GitHub macOS runner label"
+        required: false
+        default: "macos-15-intel"
+        type: choice
+        options:
+          - macos-15-intel
+          - macos-15
+          - macos-14
+          - macos-26
+          - macos-latest
   push:
     branches:
       - ios-memory-dev
@@ -15,8 +27,8 @@ permissions:
 
 jobs:
   build-ios-ipa:
-    name: Build unsigned iOS arm64 IPA
-    runs-on: macos-latest
+    name: Build unsigned iOS arm64 IPA (${{ inputs.runner || 'macos-15-intel' }})
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 60
     env:
       CARGO_TERM_COLOR: always
