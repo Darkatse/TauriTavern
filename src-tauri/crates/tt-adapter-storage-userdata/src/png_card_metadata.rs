@@ -40,30 +40,54 @@ pub fn write_character_data_to_png(
     output: &mut dyn Write,
 ) -> Result<(), DomainError> {
     replace_text_chunks(image, &[CHUNK_NAME_V2, CHUNK_NAME_V3], output, |output| {
-        write_card_chunk(output, CHUNK_NAME_V2, card_json.as_bytes())?;
+        write_card_chunk(output, CHUNK_NAME_V2, |output| {
+            output.write_all(card_json.as_bytes())
+        })?;
         match v3_card(card_json) {
-            Some(card) => write_card_chunk(output, CHUNK_NAME_V3, &card),
+            Some(card) => write_card_chunk(output, CHUNK_NAME_V3, |output| {
+                Ok(serde_json::to_writer(output, &card)?)
+            }),
             None => Ok(()),
         }
     })
 }
 
-fn write_card_chunk(output: &mut dyn Write, keyword: &str, card: &[u8]) -> io::Result<()> {
-    let length = base64::encoded_len(card.len(), true)
+/// Runs `write_card` twice: a chunk declares its length before its data.
+fn write_card_chunk(
+    output: &mut dyn Write,
+    keyword: &str,
+    write_card: impl Fn(&mut dyn Write) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut card_length = ByteCount(0);
+    write_card(&mut card_length)?;
+    let length = base64::encoded_len(card_length.0, true)
         .ok_or_else(|| io::Error::other("Character card is too large"))?;
     write_text_chunk(output, keyword, length, |output| {
         let mut encoder = EncoderWriter::new(output, &BASE64);
-        encoder.write_all(card)?;
+        write_card(&mut encoder)?;
         encoder.finish()?;
         Ok(())
     })
 }
 
-fn v3_card(card_json: &str) -> Option<Vec<u8>> {
+struct ByteCount(usize);
+
+impl Write for ByteCount {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        self.0 += data.len();
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn v3_card(card_json: &str) -> Option<JsonDocument> {
     let mut card = JsonDocument::parse(card_json.as_bytes()).ok()?;
     card.set("spec", &Value::from("chara_card_v3"));
     card.set("spec_version", &Value::from("3.0"));
-    Some(card.to_vec())
+    Some(card)
 }
 
 fn decode_base64(data: String) -> Result<String, DomainError> {
