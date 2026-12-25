@@ -41,12 +41,37 @@ workflows:
         script: |
           set -euo pipefail
           ./scripts/ci/configure-mobile-http.sh enable ios
+          rm -rf src-tauri/crates/tauritavern/gen/apple/assets
           mkdir -p src-tauri/crates/tauritavern/gen/apple/assets
+          cp -R default src-tauri/crates/tauritavern/gen/apple/assets/default
+          cp -R src/scripts/templates src-tauri/crates/tauritavern/gen/apple/assets/frontend-templates
+
+      - name: Build Rust iOS arm64 static library (libapp.a)
+        script: |
+          set -euo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
+          export IPHONEOS_DEPLOYMENT_TARGET="15.0"
+          export TAURITAVERN_IOS_POLICY_PROFILE="full"
+          export TAURITAVERN_BUILD_BRANCH="ios-memory-dev"
+          export TAURITAVERN_BUILD_REVISION="$(git rev-parse HEAD)"
+          export TAURI_IOS_PROJECT_PATH="$CM_BUILD_DIR/src-tauri/crates/tauritavern/gen/apple"
+          export TAURI_IOS_APP_NAME="tauritavern"
+          cargo build \
+            --manifest-path src-tauri/Cargo.toml \
+            -p tauritavern \
+            --lib \
+            --release \
+            --target aarch64-apple-ios
+          mkdir -p src-tauri/crates/tauritavern/gen/apple/Externals/arm64/release
+          cp -f src-tauri/target/aarch64-apple-ios/release/libtauritavern_lib.a \
+            src-tauri/crates/tauritavern/gen/apple/Externals/arm64/release/libapp.a
+          ls -lh src-tauri/crates/tauritavern/gen/apple/Externals/arm64/release/libapp.a
 
       - name: Archive unsigned iOS app via xcodebuild
         script: |
           set -euo pipefail
           export PATH="$CM_BUILD_DIR/scripts/macos:$HOME/.cargo/bin:$PATH"
+          export TAURITAVERN_SKIP_RUST_XCODE_SCRIPT="1"
           ARCHIVE_PATH="$CM_BUILD_DIR/build/TauriTavern.xcarchive"
           rm -rf "$ARCHIVE_PATH"
           xcodebuild archive \
@@ -56,6 +81,7 @@ workflows:
             -sdk iphoneos \
             -destination "generic/platform=iOS" \
             -archivePath "$ARCHIVE_PATH" \
+            TAURITAVERN_SKIP_RUST_XCODE_SCRIPT=1 \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
@@ -68,12 +94,9 @@ workflows:
           APP_PATH="$CM_BUILD_DIR/build/TauriTavern.xcarchive/Products/Applications/TauriTavern.app"
           test -d "$APP_PATH"
           test -f "$APP_PATH/TauriTavern"
-          if [[ ! -d "$APP_PATH/default" ]]; then
-            cp -R default "$APP_PATH/default"
-          fi
-          if [[ ! -d "$APP_PATH/frontend-templates" ]]; then
-            cp -R src/scripts/templates "$APP_PATH/frontend-templates"
-          fi
+          test -d "$APP_PATH/assets/default"
+          test -d "$APP_PATH/assets/frontend-templates"
+          plutil -p "$APP_PATH/Info.plist" | head -n 40
           STAGE_DIR="$CM_BUILD_DIR/build/ipa-stage"
           rm -rf "$STAGE_DIR"
           mkdir -p "$STAGE_DIR/Payload"

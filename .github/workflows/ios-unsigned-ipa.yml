@@ -75,16 +75,42 @@ jobs:
       - name: Enable HTTP access for standard mobile bundle
         run: ./scripts/ci/configure-mobile-http.sh enable ios
 
-      - name: Ensure gen/apple/assets directory exists for Xcode
+      - name: Prepare Xcode bundled assets
         shell: bash
         run: |
           set -euo pipefail
+          rm -rf src-tauri/crates/tauritavern/gen/apple/assets
           mkdir -p src-tauri/crates/tauritavern/gen/apple/assets
+          cp -R default src-tauri/crates/tauritavern/gen/apple/assets/default
+          cp -R src/scripts/templates src-tauri/crates/tauritavern/gen/apple/assets/frontend-templates
+
+      - name: Build Rust iOS arm64 static library (libapp.a)
+        shell: bash
+        env:
+          IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+          TAURITAVERN_IOS_POLICY_PROFILE: full
+          TAURITAVERN_BUILD_BRANCH: ios-memory-dev
+          TAURITAVERN_BUILD_REVISION: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          export TAURI_IOS_PROJECT_PATH="$GITHUB_WORKSPACE/src-tauri/crates/tauritavern/gen/apple"
+          export TAURI_IOS_APP_NAME="tauritavern"
+          cargo build \
+            --manifest-path src-tauri/Cargo.toml \
+            -p tauritavern \
+            --lib \
+            --release \
+            --target aarch64-apple-ios
+          mkdir -p src-tauri/crates/tauritavern/gen/apple/Externals/arm64/release
+          cp -f src-tauri/target/aarch64-apple-ios/release/libtauritavern_lib.a \
+            src-tauri/crates/tauritavern/gen/apple/Externals/arm64/release/libapp.a
+          ls -lh src-tauri/crates/tauritavern/gen/apple/Externals/arm64/release/libapp.a
 
       - name: Archive unsigned iOS app via xcodebuild
         shell: bash
         env:
           TAURITAVERN_SKIP_WEB_BUILD: "1"
+          TAURITAVERN_SKIP_RUST_XCODE_SCRIPT: "1"
         run: |
           set -euo pipefail
           export PATH="$GITHUB_WORKSPACE/scripts/macos:$PATH"
@@ -96,6 +122,7 @@ jobs:
             -sdk iphoneos \
             -destination "generic/platform=iOS" \
             -archivePath "$ARCHIVE_PATH" \
+            TAURITAVERN_SKIP_RUST_XCODE_SCRIPT=1 \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
@@ -109,14 +136,8 @@ jobs:
           APP_PATH="$RUNNER_TEMP/TauriTavern.xcarchive/Products/Applications/TauriTavern.app"
           test -d "$APP_PATH"
           test -f "$APP_PATH/TauriTavern"
-          if [[ ! -d "$APP_PATH/default" ]]; then
-            echo "Copying bundled default/ resources into TauriTavern.app"
-            cp -R default "$APP_PATH/default"
-          fi
-          if [[ ! -d "$APP_PATH/frontend-templates" ]]; then
-            echo "Copying bundled frontend-templates/ resources into TauriTavern.app"
-            cp -R src/scripts/templates "$APP_PATH/frontend-templates"
-          fi
+          test -d "$APP_PATH/assets/default"
+          test -d "$APP_PATH/assets/frontend-templates"
           ls -la "$APP_PATH"
           STAGE_DIR="$RUNNER_TEMP/ipa-stage"
           rm -rf "$STAGE_DIR"
