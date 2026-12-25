@@ -8,11 +8,11 @@
  * DOM, so new upstream settings appear in the panel without edits here.
  *
  * Kinds, decided per `settingsToUpdate` entry:
- * - `toggle`: checkbox. Visible ⇔ enabled; nothing extra is stored.
- * - `request`: preset key listed in `PAYLOAD_KEYS`. Removing omits the payload
+ * - `toggle`: checkbox; upstream's own setting.
+ * - `request`: preset key listed in `PAYLOAD_KEYS`. Unticking omits the payload
  *   key from the outgoing request (server default applies); the value is kept.
- * - `local`: anything else. Removing only hides the block on this device; the
- *   value keeps applying. This is the safe default for unknown upstream keys.
+ * - `local`: anything else. It can only be hidden; its value keeps applying.
+ *   This is the safe default for unknown upstream keys.
  */
 
 /**
@@ -54,15 +54,6 @@ export const COMPACT_CONTROL_IDS = Object.freeze(['openai_max_context', 'openai_
 
 /** Upstream containers whose settings the panel manages. */
 export const PANEL_SCOPE = '#range_block_openai, #openai_settings';
-
-/**
- * A block supported by at most this many sources is a provider-specific
- * feature (Middle-out, Assistant Prefill, Gemini image output…) and is
- * grouped under the current source; everything else is a general parameter
- * that merely lacks support on some providers. Support itself is still
- * decided by upstream's `[data-source]` visibility.
- */
-export const SOURCE_SPECIFIC_MAX_SOURCES = 3;
 
 /**
  * Prompt drawers that are not settings entries; managed as `local`.

@@ -36,7 +36,7 @@
     gap: 6px;
 }
 
-.tt-gp-show,
+.tt-gp-more,
 .tt-gp-maximize {
     flex: 1;
     display: inline-flex;
@@ -52,10 +52,9 @@
 }
 
 /* Author `display` values outrank the UA `[hidden]` rule; restate for every element we hide. */
-.tt-gp-show[hidden],
+.tt-gp-more[hidden],
 .tt-gp-maximize[hidden],
 .tt-gp-json[hidden],
-.tt-gp-picker[hidden],
 .tt-gp-custom[hidden] {
     display: none;
 }
@@ -169,12 +168,21 @@
     opacity: 0.45;
 }
 
-/* Not sent; the box stays clear, because it is what turns the row on again. */
-.tt-gp-unused[data-tt-kind="request"] :is(.range-block-title > :not(.tt-gp-use), .range-block-title ~ [class], .oneline-dropdown > :not(.tt-gp-use)) {
-    opacity: 0.45;
+/* Listed with the ones in use to be added: only the name, what explains it, and the button. */
+.tt-gp-unused .tt-gp-rest {
+    display: none !important; /* outranks jQuery's inline `display` */
 }
 
-/* One grid for all rows: the same height, boxes and plain labels at the left edge, one gap behind the box. */
+.tt-gp-unused .tt-gp-name {
+    opacity: 0.5;
+}
+
+/* A row in the list is a switch that is on; its button turns it off. */
+.tt-gp-block[data-tt-param] > .checkbox_label > input {
+    display: none;
+}
+
+/* One grid for all rows: the same height, names at the left edge. */
 .tt-gp-block {
     --tt-gp-box: calc(var(--mainFontSize) + 8px);
     margin-block: 0;
@@ -198,8 +206,7 @@
     column-gap: 0;
 }
 
-.tt-gp-block .checkbox_label > input,
-.tt-gp-use {
+.tt-gp-block .checkbox_label > input {
     flex: none;
     margin: 0 8px 0 0;
 }
@@ -214,12 +221,12 @@
 }
 
 /* What belongs to a toggle starts below its label. */
-.tt-gp-block[data-tt-kind="toggle"] > :not(.checkbox_label, .tt-gp-hint) {
+.tt-gp-block[data-tt-kind="toggle"] > :not(.checkbox_label, .tt-gp-hint, .tt-gp-remove) {
     box-sizing: border-box;
     padding-inline-start: var(--tt-gp-box);
 }
 
-.tt-gp-block .range-block-title:has(> .tt-gp-use),
+.tt-gp-block .range-block-title:has(> .tt-gp-remove),
 .tt-gp-block .oneline-dropdown,
 .tt-gp-block .oneline-dropdown label {
     display: flex;
@@ -231,54 +238,8 @@
     margin: 0;
 }
 
-.tt-gp-block .range-block-title:has(> .tt-gp-use) > i {
+.tt-gp-block .range-block-title:has(> .tt-gp-remove) > i {
     margin-left: 10px;
-}
-
-.tt-gp-picker {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    padding: 6px 4px 2px;
-}
-
-.tt-gp-group {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 5px;
-}
-
-.tt-gp-group-title {
-    flex-basis: 100%;
-    font-size: calc(var(--mainFontSize) * 0.8);
-    opacity: 0.6;
-}
-
-.tt-gp-chip {
-    padding: 3px 10px;
-    border: 1px solid color-mix(in srgb, var(--SmartThemeBorderColor) 80%, transparent);
-    border-radius: 999px;
-    background: transparent;
-    color: var(--SmartThemeBodyColor);
-    font-size: calc(var(--mainFontSize) * 0.9);
-    cursor: pointer;
-    opacity: 0.6;
-}
-
-.tt-gp-chip:not([aria-pressed="false"]) {
-    opacity: 1;
-}
-
-.tt-gp-chip[aria-pressed="true"] {
-    border-color: var(--SmartThemeQuoteColor);
-    background: color-mix(in srgb, var(--SmartThemeQuoteColor) 20%, transparent);
-}
-
-.tt-gp-chip:hover,
-.tt-gp-chip:focus-visible {
-    border-color: var(--SmartThemeQuoteColor);
-    color: var(--SmartThemeQuoteColor);
 }
 
 .tt-gp-block.tt-gp-hidden {
@@ -337,34 +298,28 @@
     text-align: right;
 }
 
-/* Sit inline after the block's own label, so they never cover controls. */
+/* Sit inline after the block's own label, in its colour, so they never cover controls. */
 .tt-gp-hint,
 .tt-gp-remove {
     margin-left: 6px;
     padding: 0 4px;
     border: 0;
     background: transparent;
-    color: var(--SmartThemeBodyColor);
+    color: inherit;
     font-size: inherit;
     line-height: 1;
     vertical-align: middle;
     cursor: pointer;
-    opacity: 0.35;
+    opacity: 0.5;
     transition: opacity 0.15s;
 }
 
-.tt-gp-remove:hover,
-.tt-gp-remove:focus-visible {
-    opacity: 0.9;
+/* The header of a drawer spreads its parts. */
+.tt-gp-block .inline-drawer-header > .tt-gp-remove {
+    margin-inline-end: auto;
 }
 
-.tt-gp-hint {
-    opacity: 0.5;
-}
-
-.tt-gp-hint:hover,
-.tt-gp-hint:focus-visible,
-.tt-gp-hint[aria-expanded="true"] {
+:is(.tt-gp-hint, .tt-gp-remove):is(:hover, :focus-visible, [aria-expanded="true"]) {
     opacity: 1;
 }
 
@@ -414,17 +369,6 @@
     .tt-gp-block > .range-block-title,
     .tt-gp-block > .inline-drawer-header {
         min-height: 36px;
-    }
-
-    /* The box keeps its size and answers around it. */
-    .tt-gp-use {
-        overflow: visible;
-    }
-
-    .tt-gp-use::after {
-        position: absolute;
-        inset: -10px;
-        content: "";
     }
 }
 

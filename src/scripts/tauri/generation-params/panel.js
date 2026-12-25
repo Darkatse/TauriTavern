@@ -10,25 +10,23 @@ import { mountCodeMirrorEditor } from '../codemirror-editor.js';
 import { installBlockHints } from './block-hints.js';
 import { readBodyChanges, writeBodyChanges } from './body-changes.js';
 import { openBodyEditor } from './body-editor.js';
-import { COMPACT_CONTROL_IDS, DRAWERS, EXCLUDED_PRESET_KEYS, FORM_ONLY_KEYS, PANEL_SCOPE, PAYLOAD_KEYS, SOURCE_SPECIFIC_MAX_SOURCES } from './catalog.js';
+import { COMPACT_CONTROL_IDS, DRAWERS, EXCLUDED_PRESET_KEYS, FORM_ONLY_KEYS, PANEL_SCOPE, PAYLOAD_KEYS } from './catalog.js';
+import { getHiddenBlocks, setBlockHidden } from './hidden-blocks.js';
 import { parseParams, serializeParams } from './json-view.js';
 import { getOmittedParams, setParamOmitted } from './omission.js';
 import { buildShownBody, diffBody, findFormFields, replacesParam } from './request-body.js';
 
 const HIDDEN_CLASS = 'tt-gp-hidden';
 const UNUSED_CLASS = 'tt-gp-unused';
+/** What explains a parameter stays when the rest of its row is folded. */
+const EXPLANATIONS = '.tt-gp-hint, .toggle-description, .range-input-description, .fa-circle-info';
 const STYLE_ID = 'tauritavern-generation-params-style';
-const SHOWN_KEY = 'tt:generationParams:shown';
 const COLLAPSED_KEY = 'tt:generationParams:collapsed';
-/** Earlier versions kept a list of hidden `local` blocks. */
-const HIDDEN_BLOCKS_KEY = 'tt:generationParams:hiddenBlocks';
 
 /**
  * `key` is the payload key for `request`, the `oai_settings` field for
- * `toggle`, and a stable local id for `local`. `scope` is `source` when the
- * block is a provider-specific feature (see `SOURCE_SPECIFIC_MAX_SOURCES`),
- * otherwise `common`.
- * @typedef {{ kind: 'request' | 'toggle' | 'local', scope: 'common' | 'source', key: string, settingsKey: string }} GenerationParam
+ * `toggle`, and a stable local id for `local`.
+ * @typedef {{ kind: 'request' | 'toggle' | 'local', key: string, settingsKey: string }} GenerationParam
  * @typedef {{ param: GenerationParam, block: HTMLElement, control: HTMLElement }} Entry
  */
 
@@ -39,33 +37,6 @@ function ensureStyle() {
     link.rel = 'stylesheet';
     link.href = new URL('./panel.css', import.meta.url).href;
     document.head.append(link);
-}
-
-/** @param {string} key @returns {unknown} */
-function readStored(key) {
-    try {
-        return JSON.parse(localStorage.getItem(key) ?? 'null');
-    } catch {
-        return null;
-    }
-}
-
-/**
- * Which blocks the user chose to show or hide. A device preference, neither preset data nor part of
- * the request. Loaded once; written through on change.
- * @type {Map<string, boolean>}
- */
-const shownChoices = (() => {
-    const stored = readStored(SHOWN_KEY);
-    if (stored && typeof stored === 'object') return new Map(Object.entries(stored).map(([key, shown]) => [key, shown === true]));
-    const hidden = readStored(HIDDEN_BLOCKS_KEY);
-    return new Map(Array.isArray(hidden) ? hidden.map(key => [String(key), false]) : []);
-})();
-
-/** @param {string} key @param {boolean} shown */
-function setShown(key, shown) {
-    shownChoices.set(key, shown);
-    localStorage.setItem(SHOWN_KEY, JSON.stringify(Object.fromEntries(shownChoices)));
 }
 
 /**
@@ -88,13 +59,13 @@ function resolveEntries() {
         if (!(block instanceof HTMLElement)) continue;
         const kind = isCheckbox ? 'toggle' : presetKey in PAYLOAD_KEYS ? 'request' : 'local';
         const key = kind === 'request' ? PAYLOAD_KEYS[presetKey] : kind === 'toggle' ? settingsKey : presetKey;
-        found.push({ param: { kind, scope: scopeOf(block), key, settingsKey }, block, control });
+        found.push({ param: { kind, key, settingsKey }, block, control });
     }
     for (const { key, controlId } of DRAWERS) {
         const control = document.getElementById(controlId);
         const block = control?.closest('.inline-drawer');
         if (control instanceof HTMLElement && block instanceof HTMLElement) {
-            found.push({ param: { kind: 'local', scope: 'common', key, settingsKey: key }, block, control });
+            found.push({ param: { kind: 'local', key, settingsKey: key }, block, control });
         }
     }
 
@@ -112,13 +83,6 @@ function resolveEntries() {
     return kept.sort((a, b) => (a.block.compareDocumentPosition(b.block) & Node.DOCUMENT_POSITION_FOLLOWING) ? -1 : 1);
 }
 
-/** @param {HTMLElement} block */
-function scopeOf(block) {
-    if (block.getAttribute('data-source-mode') === 'except') return 'common';
-    const sources = block.getAttribute('data-source')?.split(',').filter(Boolean) ?? [];
-    return sources.length > 0 && sources.length <= SOURCE_SPECIFIC_MAX_SOURCES ? 'source' : 'common';
-}
-
 /** @param {string} text */
 function isJson(text) {
     try {
@@ -132,12 +96,6 @@ function isJson(text) {
 /** @param {string} text */
 function formatJson(text) {
     return isJson(text) ? JSON.stringify(JSON.parse(text), null, 2) : text;
-}
-
-/** Display name of the active source, from upstream's own dropdown (already localized). */
-function sourceLabel() {
-    const option = document.querySelector('#chat_completion_source option:checked');
-    return option?.textContent?.trim() || String(oai_settings.chat_completion_source);
 }
 
 /** Upstream element carrying the block's label. */
@@ -158,17 +116,22 @@ const isSupported = entry => entry.block.style.display !== 'none';
 function isActive({ param }) {
     switch (param.kind) {
         case 'toggle': return Boolean(/** @type {Record<string, unknown>} */ (oai_settings)[param.settingsKey]);
-        case 'local': return true;
+        case 'local': return !getHiddenBlocks().includes(param.key);
         default: return !getOmittedParams(oai_settings).includes(param.key);
     }
 }
 
-/** An empty bias list sends nothing, so it is not in use although nothing omits it. @param {Entry} entry */
-const isInUse = entry => isActive(entry)
-    && (entry.param.key !== 'logit_bias' || oai_settings.bias_presets[oai_settings.bias_preset_selected]?.length > 0);
+/** Values that send nothing, although nothing omits the parameter. @type {Record<string, () => boolean>} */
+const SENDS_NOTHING = {
+    logit_bias: () => !oai_settings.bias_presets[oai_settings.bias_preset_selected]?.length,
+    seed: () => oai_settings.seed < 0,
+};
 
-/** Without a choice of the user, what is in use is shown. @param {Entry} entry */
-const isShown = entry => shownChoices.get(entry.param.key) ?? isInUse(entry);
+/** Added in this session: a row whose value sends nothing yet waits for one. @type {Set<Entry>} */
+const added = new Set();
+
+/** The panel lists what is in use. @param {Entry} entry */
+const isUsed = entry => isActive(entry) && (added.has(entry) || !SENDS_NOTHING[entry.param.key]?.());
 
 /**
  * Request params flip the omission list; toggles drive the upstream checkbox
@@ -189,6 +152,9 @@ function setActive({ param, control }, active) {
             if (setParamOmitted(oai_settings, param.key, !active)) {
                 saveSettingsDebounced();
             }
+            return;
+        case 'local':
+            setBlockHidden(param.key, !active);
     }
 }
 
@@ -257,8 +223,8 @@ export function installGenerationParamsPanel() {
             <i class="fa-solid fa-circle-chevron-up inline-drawer-icon up" aria-hidden="true"></i>
         </button>
         <div class="tt-gp-actions">
-            <button type="button" class="menu_button tt-gp-show" aria-expanded="false">
-                <i class="fa-solid fa-eye" aria-hidden="true"></i><span>${translate('Choose what to show')}</span>
+            <button type="button" class="menu_button tt-gp-more" aria-expanded="false">
+                <i class="fa-solid fa-plus" aria-hidden="true"></i><span></span>
             </button>
             <button type="button" class="menu_button tt-gp-maximize" aria-haspopup="dialog" hidden>
                 <i class="fa-solid fa-maximize" aria-hidden="true"></i><span>${translate('Edit complete request body')}</span>
@@ -267,7 +233,6 @@ export function installGenerationParamsPanel() {
                 <i class="fa-solid fa-code" aria-hidden="true"></i>
             </button>
         </div>
-        <div class="tt-gp-picker" hidden></div>
         <div class="tt-gp-custom" role="group" aria-label="${translate('Custom parameters')}" hidden></div>
         <div id="tt-gp-json" class="tt-gp-json" hidden>
             <small id="tt-gp-json-hint" class="tt-gp-json-hint">${translate('Every parameter listed here is sent; a removed one is not. Names the form does not know are sent as they are and take precedence. They belong to the channel, the others to the preset.')}</small>
@@ -277,23 +242,21 @@ export function installGenerationParamsPanel() {
     anchor.parentElement.insertBefore(bar, anchor);
     const q = (/** @type {string} */ selector) => /** @type {HTMLElement} */ (bar.querySelector(selector));
     const titleButton = q('.tt-gp-title');
-    const showButton = /** @type {HTMLButtonElement} */ (q('.tt-gp-show'));
+    const moreButton = /** @type {HTMLButtonElement} */ (q('.tt-gp-more'));
     const modeButton = /** @type {HTMLButtonElement} */ (q('.tt-gp-mode'));
-    const picker = q('.tt-gp-picker');
     const customList = q('.tt-gp-custom');
     const maximizeButton = /** @type {HTMLButtonElement} */ (q('.tt-gp-maximize'));
     const json = q('.tt-gp-json');
     const jsonText = /** @type {HTMLTextAreaElement} */ (q('.tt-gp-json-text'));
     const jsonStatus = q('.tt-gp-json-status');
-    picker.id = 'tt-gp-picker';
-    showButton.setAttribute('aria-controls', picker.id);
 
     // Local blocks are display preferences, not request configuration; JSON covers the rest.
     const jsonEntries = entries.filter(entry => entry.param.kind !== 'local' && !FORM_ONLY_KEYS.has(entry.param.key));
 
-    /** @type {Map<Entry, HTMLInputElement>} */
-    const useBoxes = new Map();
+    /** @type {Map<Entry, HTMLButtonElement>} */
+    const useButtons = new Map();
 
+    let showingMore = false;
     let jsonMode = false;
     /** What the text was rendered from or last stored as. */
     let storedText = '';
@@ -304,54 +267,6 @@ export function installGenerationParamsPanel() {
     let applying = false;
     /** Counts what can change the request: another preset, channel or model. */
     let connectionChanges = 0;
-
-    function renderPicker() {
-        const groups = [
-            { scope: 'common', title: translate('General') },
-            { scope: 'source', title: sourceLabel() },
-        ];
-        picker.replaceChildren(...groups.flatMap(({ scope, title }) => {
-            const chips = entries.filter(entry => isSupported(entry) && entry.param.scope === scope).map(entry => {
-                const { key, kind } = entry.param;
-                const shown = isShown(entry);
-                const chip = document.createElement('button');
-                chip.type = 'button';
-                chip.className = 'tt-gp-chip';
-                chip.dataset.ttKey = key;
-                chip.ariaPressed = String(shown);
-                // Hiding does not turn anything off; say so where it could be taken for that.
-                chip.textContent = labelOf(entry) + (!shown && kind !== 'local' && isInUse(entry) ? ` · ${translate('in use')}` : '');
-                chip.addEventListener('click', () => {
-                    setShown(key, !shown);
-                    sync();
-                    /** @type {HTMLElement} */ (picker.querySelector(`[data-tt-key="${CSS.escape(key)}"]`)).focus();
-                });
-                return chip;
-            });
-            if (!chips.length) return [];
-            const group = document.createElement('div');
-            group.className = 'tt-gp-group';
-            group.setAttribute('role', 'group');
-            group.setAttribute('aria-labelledby', `tt-gp-${scope}-label`);
-            group.dataset.ttScope = scope;
-            const heading = document.createElement('div');
-            heading.className = 'tt-gp-group-title';
-            heading.id = `tt-gp-${scope}-label`;
-            heading.textContent = title;
-            group.append(heading, ...chips);
-            return [group];
-        }));
-        if (!canChangeBody()) return;
-        const custom = document.createElement('button');
-        custom.type = 'button';
-        custom.className = 'tt-gp-chip';
-        custom.textContent = translate('Custom parameter…');
-        custom.addEventListener('click', () => {
-            setPickerOpen(false);
-            void setJsonMode(true);
-        });
-        picker.append(custom);
-    }
 
     /** One row per field the user added, replaced or keeps out; form rows without effect are dimmed. */
     function renderCustom() {
@@ -382,7 +297,7 @@ export function installGenerationParamsPanel() {
             button.innerHTML = '<i class="fa-solid fa-xmark" aria-hidden="true"></i>';
             button.addEventListener('click', () => {
                 void writeBodyChanges(remove(), { custom, excluded });
-                showButton.focus();
+                moreButton.focus();
             });
             row.append(edit, button);
             return row;
@@ -409,17 +324,21 @@ export function installGenerationParamsPanel() {
     }
 
     function sync() {
+        let unused = 0;
         for (const entry of entries) {
             const { style } = entry.block;
             if (style.display && style.display !== 'none') style.display = ''; // jQuery show() artefact
-            const active = isActive(entry);
-            entry.block.classList.toggle(HIDDEN_CLASS, !isShown(entry) || (jsonMode && jsonEntries.includes(entry)));
-            entry.block.classList.toggle(UNUSED_CLASS, !active);
-            const use = useBoxes.get(entry);
-            if (use) use.checked = active;
+            const used = isUsed(entry);
+            if (!used && isSupported(entry)) unused++;
+            entry.block.classList.toggle(HIDDEN_CLASS, (!used && !showingMore) || (jsonMode && jsonEntries.includes(entry)));
+            entry.block.classList.toggle(UNUSED_CLASS, !used);
+            const button = /** @type {HTMLButtonElement} */ (useButtons.get(entry));
+            button.title = translate(used ? (entry.param.kind === 'local' ? 'Hide' : 'Do not use') : 'Add');
+            button.ariaLabel = `${button.title}: ${labelOf(entry)}`;
+            /** @type {HTMLElement} */ (button.firstElementChild).className = `fa-solid ${used ? 'fa-xmark' : 'fa-plus'}`;
         }
+        /** @type {HTMLElement} */ (moreButton.querySelector('span')).textContent = showingMore ? translate('Show fewer') : `${translate('More parameters')} (${unused})`;
         refreshHints();
-        if (!picker.hidden) renderPicker();
         renderCustom();
     }
 
@@ -510,14 +429,11 @@ export function installGenerationParamsPanel() {
         jsonMode = on;
         json.hidden = !on;
         maximizeButton.hidden = !on || !canChangeBody();
-        showButton.hidden = on;
+        moreButton.hidden = on;
         modeButton.setAttribute('aria-expanded', String(on));
         modeButton.title = modeButton.ariaLabel = translate(on ? 'Save and collapse' : 'Edit as JSON');
-        if (on) {
-            setPickerOpen(false);
-            renderJson();
-        }
-        sync();
+        if (on) renderJson();
+        setShowingMore(false);
         if (on) {
             const mounted = await mountCodeMirrorEditor(jsonText, { onChange: applySoon, format: { label: translate('Format JSON'), run: formatJson } });
             if (jsonMode) editor = mounted;
@@ -643,38 +559,26 @@ export function installGenerationParamsPanel() {
 
     titleButton.addEventListener('click', () => {
         const collapsed = titleButton.ariaExpanded === 'true';
-        setPickerOpen(false);
+        if (showingMore) setShowingMore(false);
         setCollapsed(collapsed);
         localStorage.setItem(COLLAPSED_KEY, String(collapsed));
     });
-    setCollapsed(readStored(COLLAPSED_KEY) === true);
+    setCollapsed(localStorage.getItem(COLLAPSED_KEY) === 'true');
 
     modeButton.addEventListener('click', () => void setJsonMode(!jsonMode));
     maximizeButton.addEventListener('click', () => void editBody());
     jsonText.addEventListener('input', applySoon);
     json.addEventListener('focusout', () => void applyJson());
 
-    /** @param {boolean} open */
-    function setPickerOpen(open) {
-        picker.hidden = !open;
-        showButton.setAttribute('aria-expanded', String(open));
-        if (open) renderPicker();
+    /** Lists what is not in use as well, each row with a button that adds it. @param {boolean} on */
+    function setShowingMore(on) {
+        showingMore = on;
+        moreButton.setAttribute('aria-expanded', String(on));
+        /** @type {HTMLElement} */ (moreButton.querySelector('i')).className = `fa-solid ${on ? 'fa-chevron-up' : 'fa-plus'}`;
+        sync();
     }
 
-    showButton.addEventListener('click', () => setPickerOpen(picker.hidden));
-    picker.addEventListener('keydown', event => {
-        if (event.key !== 'Escape') return;
-        event.preventDefault();
-        event.stopPropagation();
-        setPickerOpen(false);
-        showButton.focus();
-    });
-    document.addEventListener('click', event => {
-        // The path also holds a chip that its own click has replaced.
-        if (!picker.hidden && !event.composedPath().includes(bar)) {
-            setPickerOpen(false);
-        }
-    });
+    moreButton.addEventListener('click', () => setShowingMore(!showingMore));
 
     const stream = document.getElementById('stream_toggle')?.closest('.range-block');
     if (stream instanceof HTMLElement) {
@@ -686,36 +590,44 @@ export function installGenerationParamsPanel() {
         // Stable hooks for CSS, tests and future first-party panels.
         entry.block.dataset.ttParam = entry.param.key;
         entry.block.dataset.ttKind = entry.param.kind;
-        entry.block.dataset.ttScope = entry.param.scope;
         // Sliders collapse to their number box: one compact row per parameter.
         // Upstream keeps syncing number → slider via `data-for`, so the hidden
         // range input remains the value owner.
         if (entry.control instanceof HTMLInputElement && entry.control.type === 'range') {
             entry.block.classList.add('tt-gp-compact');
         }
-        if (entry.param.kind === 'request') {
-            const use = document.createElement('input');
-            use.type = 'checkbox';
-            use.className = 'tt-gp-use';
-            use.title = translate('Send this parameter');
-            use.ariaLabel = `${use.title}: ${labelOf(entry)}`;
-            use.addEventListener('change', () => {
-                setShown(entry.param.key, true); // A row does not vanish under the pointer.
-                setActive(entry, use.checked);
-                sync();
-            });
-            // Localization replaces label contents; keep the box outside that node.
-            const label = labelElementOf(entry);
-            if (label) (label.closest('label') ?? label).before(use); else entry.block.prepend(use);
-            useBoxes.set(entry, use);
+        const label = labelElementOf(entry);
+        const name = label?.closest('label') ?? label;
+        name?.classList.add('tt-gp-name');
+        // Rows differ in structure; whatever is not on the way to the name, nor explains it, is the rest.
+        for (let node = name; node && node !== entry.block; node = node.parentElement) {
+            for (const sibling of node.parentElement?.children ?? []) {
+                if (sibling !== node && !sibling.matches(EXPLANATIONS)) sibling.classList.add('tt-gp-rest');
+            }
         }
-        if (FORM_ONLY_KEYS.has(entry.param.key)) {
-            // Nor does this one when its last entry goes.
-            entry.block.addEventListener('click', () => setShown(entry.param.key, true));
-        }
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'tt-gp-remove';
+        button.innerHTML = '<i aria-hidden="true"></i>';
+        button.addEventListener('click', event => {
+            event.stopPropagation(); // The title of a drawer opens it.
+            event.preventDefault();
+            const use = !isUsed(entry);
+            if (use) added.add(entry);
+            else added.delete(entry);
+            setActive(entry, use);
+            sync();
+            if (!button.checkVisibility()) moreButton.focus();
+        });
+        // Localization replaces the name's contents; keep the button outside that node.
+        const title = name?.closest('b') ?? name;
+        const next = title?.nextElementSibling;
+        if (title) (next?.matches('.tt-gp-hint, .fa-circle-info') ? next : title).after(button); else entry.block.prepend(button);
+        useButtons.set(entry, button);
         if (entry.param.kind === 'toggle') {
-            entry.control.addEventListener('input', event => {
-                if (event.isTrusted) setShown(entry.param.key, true);
+            // The row stands for the switch, so a click on its name is not one.
+            name?.addEventListener('click', event => {
+                if (event.isTrusted) event.preventDefault();
             });
             $(entry.control).on('input change', sync);
         }
