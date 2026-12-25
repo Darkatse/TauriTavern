@@ -5,6 +5,7 @@ import { createChatDomAdapter } from '../../adapters/chat-surface/chat-dom-adapt
 import { createChatScrollAdapter } from '../../adapters/chat-surface/chat-scroll-adapter.js';
 import { installFrontendSourceHandoff } from '../../adapters/chat-surface/frontend-source-handoff.js';
 import { createTanStackVirtualAdapter } from '../../adapters/chat-surface/tanstack-virtual-adapter.js';
+import { installOffscreenChatImageRelease } from './offscreen-images.js';
 import { DYNAMIC_THEME_CHANGED_EVENT } from '../dynamic-theme/constants.js';
 import { createBoundedChatSurface } from './bounded-chat-surface.js';
 import { createChatSurfaceController } from './chat-surface-controller.js';
@@ -51,6 +52,7 @@ export function installChatSurfaceRuntime({
         throw new TypeError('ChatSurface install requires a root element and materialization preparer');
     }
     installFrontendSourceHandoff(root);
+    const offscreenImages = installOffscreenChatImageRelease(root);
 
     /** @type {ReturnType<typeof createChatSurfaceController> | null} */
     let controller = null;
@@ -292,6 +294,7 @@ export function installChatSurfaceRuntime({
         render,
         rerenderMessage,
         resetEpoch,
+        getOffscreenImageParkedCount: offscreenImages.getParkedCount,
         scroll: activeController.scroll,
         setProjectionHeld,
     });
