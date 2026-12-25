@@ -29,6 +29,7 @@ export function installOffscreenChatImageRelease(root) {
         const state = states.get(image);
         if (!state) return;
 
+        /** @param {Element} element @param {Map<string, string | null>} attributes */
         const restoreAttribute = (element, attributes) => {
             for (const [name, value] of attributes) {
                 // A renderer or extension may replace an image source while it
@@ -101,7 +102,7 @@ export function installOffscreenChatImageRelease(root) {
     /** @param {Node} node */
     function scan(node) {
         if (!(node instanceof Element)) return;
-        const images = [...(node.matches('img') ? [node] : []), ...node.querySelectorAll('img')];
+        const images = [...(node instanceof HTMLImageElement ? [node] : []), ...node.querySelectorAll('img')];
         for (const image of images) {
             if (image.closest('.mes')?.parentElement !== root || states.has(image)) continue;
             if (visibility.get(image) === false) release(image);
@@ -119,7 +120,7 @@ export function installOffscreenChatImageRelease(root) {
         for (const record of records) {
             for (const node of record.removedNodes) {
                 if (!(node instanceof Element)) continue;
-                const images = [...(node.matches('img') ? [node] : []), ...node.querySelectorAll('img')];
+                const images = [...(node instanceof HTMLImageElement ? [node] : []), ...node.querySelectorAll('img')];
                 for (const image of images) {
                     if (root.contains(image)) continue;
                     restore(image);
