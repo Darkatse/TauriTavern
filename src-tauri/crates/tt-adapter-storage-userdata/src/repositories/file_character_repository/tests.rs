@@ -1,5 +1,5 @@
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use std::io::Cursor;
+use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -7,6 +7,7 @@ use async_trait::async_trait;
 use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
 use serde_json::{Value, json};
 use tokio::fs;
+use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 use crate::png_card_metadata::{
     is_png_bytes, read_character_data_from_png, read_text_chunks_from_png,
@@ -97,6 +98,7 @@ async fn repository_for_root(root: &Path) -> FileCharacterRepository {
     FileCharacterRepository::with_chat_repository(
         characters_dir,
         chats_dir,
+        root.join("user/images"),
         default_avatar,
         Arc::new(PngAvatarImages),
         chat_aliases,
@@ -1511,4 +1513,206 @@ async fn writes_reject_an_unreadable_card_before_changing_files() {
     );
     assert!(!temp.path().join("characters").join("Bob.png").exists());
     assert!(chat_dir.exists());
+}
+
+type PackedAsset<'a> = (&'a str, &'a str, &'a str, &'a str, Option<&'a [u8]>);
+
+fn charx(assets: &[PackedAsset<'_>]) -> Vec<u8> {
+    let mut card = character_card("Alice", "packed");
+    card["data"]["assets"] = assets
+        .iter()
+        .map(|(kind, name, ext, entry, _)| {
+            json!({ "type": kind, "name": name, "ext": ext, "uri": format!("embeded://{entry}") })
+        })
+        .collect();
+
+    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+    let mut add = |name: &str, bytes: &[u8]| {
+        writer.start_file(name, options).expect("start entry");
+        writer.write_all(bytes).expect("write entry");
+    };
+    for (_, _, _, entry, content) in assets {
+        if let Some(content) = content {
+            add(entry, content);
+        }
+    }
+    add("card.json", card.to_string().as_bytes());
+    writer.finish().expect("finish archive").into_inner()
+}
+
+fn stored_files(root: &Path) -> Vec<String> {
+    fn walk(directory: &Path, root: &Path, files: &mut Vec<String>) {
+        for entry in std::fs::read_dir(directory).into_iter().flatten() {
+            let path = entry.expect("read entry").path();
+            if path.is_dir() {
+                walk(&path, root, files);
+            } else {
+                let path = path.strip_prefix(root).expect("path in root");
+                files.push(path.to_str().expect("UTF-8 path").replace('\\', "/"));
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(&root.join("characters"), root, &mut files);
+    walk(&root.join("user/images"), root, &mut files);
+    files.sort();
+    files
+}
+
+#[tokio::test]
+async fn charx_import_stores_each_file_where_it_is_shown() {
+    let temp = tempfile::tempdir().expect("create temp dir");
+    let repository = repository_for_root(temp.path()).await;
+    let sprites = temp.path().join("characters/Alice");
+    std::fs::create_dir_all(&sprites).expect("create sprite folder");
+    std::fs::write(sprites.join("sad.gif"), b"old").expect("write old sprite");
+
+    let avatar = build_distinct_png();
+    let mut archive = b"\xff\xd8 a JPEG in front of the archive \xff\xd9".to_vec();
+    archive.extend(charx(&[
+        ("icon", "other", "png", "icon/other.png", Some(b"other")),
+        ("icon", "main", "png", "icon/main.png", Some(&avatar)),
+        ("emotion", "기쁨", "png", "emotion/기쁨.png", Some(b"joy")),
+        (
+            "emotion",
+            "Happy Face.png",
+            "png",
+            "emotion/1.png",
+            Some(b"1"),
+        ),
+        ("emotion", "happy face", "png", "emotion/2.png", Some(b"2")),
+        (
+            "emotion",
+            "sad",
+            "unknown",
+            "emotion/sad.webp",
+            Some(b"sad"),
+        ),
+        (
+            "background",
+            "Rainy Night",
+            "jpg",
+            "night.jpg",
+            Some(b"night"),
+        ),
+        ("x-risu-asset", "雨夜", "webp", "雨夜.webp", Some(b"rain")),
+        (
+            "x-risu-asset",
+            "../?",
+            "png",
+            "unnamed.png",
+            Some(b"unnamed"),
+        ),
+        ("x-risu-asset", "clip", "mp4", "clip.mp4", Some(b"clip")),
+        ("x-risu-asset", "theme", "mp3", "theme.mp3", Some(b"theme")),
+        ("x-risu-asset", "missing", "png", "missing.png", None),
+    ]));
+    let import_path = temp.path().join("upload.charx");
+    std::fs::write(&import_path, archive).expect("write archive");
+
+    let imported = repository
+        .import_character(&import_path, None)
+        .await
+        .expect("import archive");
+
+    assert_eq!(imported.first_mes, "packed");
+    assert_eq!(
+        stored_files(temp.path()),
+        [
+            "characters/Alice.png",
+            "characters/Alice/backgrounds/rainy_night.jpg",
+            "characters/Alice/happy-face-1.png",
+            "characters/Alice/happy-face.png",
+            "characters/Alice/sad.webp",
+            "characters/Alice/기쁨.png",
+            "user/images/Alice/clip.mp4",
+            "user/images/Alice/misc-8.png",
+            "user/images/Alice/雨夜.webp",
+        ]
+    );
+    let stored = std::fs::read(temp.path().join("characters/Alice.png")).expect("read card");
+    assert_eq!(
+        image::load_from_memory(&stored).expect("decode card"),
+        image::load_from_memory(&avatar).expect("decode avatar")
+    );
+}
+
+#[tokio::test]
+async fn card_files_are_replaced_and_deleted_with_their_card() {
+    let temp = tempfile::tempdir().expect("create temp dir");
+    let repository = repository_for_root(temp.path()).await;
+    let import_path = temp.path().join("upload.charx");
+
+    std::fs::write(
+        &import_path,
+        charx(&[
+            ("emotion", "joy", "png", "joy.png", Some(b"first joy")),
+            ("emotion", "sad", "png", "sad.png", Some(b"sad")),
+            ("background", "night", "png", "night.png", Some(b"night")),
+            ("x-risu-asset", "old", "png", "old.png", Some(b"old")),
+        ]),
+    )
+    .expect("write first archive");
+    repository
+        .import_character(&import_path, None)
+        .await
+        .expect("import first archive");
+    let sprites = temp.path().join("characters/Alice");
+    let gallery = temp.path().join("user/images/Alice");
+    std::fs::write(gallery.join("new.jpg"), b"own").expect("write own picture");
+    std::fs::rename(sprites.join("sad.png"), sprites.join("sad.gif")).expect("change format");
+    let before = stored_files(temp.path());
+
+    let second = charx(&[
+        ("icon", "main", "avif", "main.avif", Some(b"no decoder")),
+        ("emotion", "joy", "webp", "joy.webp", Some(b"second joy")),
+        (
+            "x-risu-asset",
+            "new",
+            "png",
+            "new.png",
+            Some(b"new picture"),
+        ),
+    ]);
+    let mut damaged = second.clone();
+    let content = second
+        .windows(11)
+        .position(|bytes| bytes == b"new picture")
+        .expect("find entry content");
+    damaged[content] ^= 1;
+    std::fs::write(&import_path, damaged).expect("write damaged archive");
+    repository
+        .replace_character(&import_path, "Alice", "")
+        .await
+        .expect_err("a damaged archive must be rejected");
+    assert_eq!(stored_files(temp.path()), before);
+
+    std::fs::write(&import_path, second).expect("write second archive");
+    repository
+        .replace_character(&import_path, "Alice", "")
+        .await
+        .expect("replace from second archive");
+    let replaced = [
+        "characters/Alice.png",
+        "characters/Alice/joy.webp",
+        "user/images/Alice/new.jpg",
+        "user/images/Alice/new.png",
+    ];
+    assert_eq!(stored_files(temp.path()), replaced);
+
+    let copy = repository.duplicate("Alice").await.expect("duplicate");
+    repository
+        .delete(&copy.get_file_name(), true)
+        .await
+        .expect("delete duplicate");
+    assert_eq!(stored_files(temp.path()), replaced);
+
+    std::fs::rename(sprites.join("joy.webp"), sprites.join("joy.png")).expect("change format");
+    repository
+        .delete("Alice", true)
+        .await
+        .expect("delete character");
+    assert_eq!(stored_files(temp.path()), ["user/images/Alice/new.jpg"]);
+    assert!(!sprites.exists());
 }

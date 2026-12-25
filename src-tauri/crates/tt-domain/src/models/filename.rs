@@ -1,6 +1,6 @@
 pub const MAX_SANITIZED_FILENAME_BYTES: usize = 255;
 
-pub(crate) fn truncate_utf8_bytes(value: &str, max_bytes: usize) -> &str {
+pub fn truncate_utf8_bytes(value: &str, max_bytes: usize) -> &str {
     if value.len() <= max_bytes {
         return value;
     }

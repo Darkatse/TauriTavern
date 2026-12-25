@@ -8,7 +8,7 @@ import { streamResponse } from '../../http-utils.js';
  * @typedef {{ path: string; name: string; kind: 'character' | 'lorebook' }} StagedUrlContent
  */
 
-const CONTENT_TYPES = { png: 'image/png', json: 'application/json' };
+const CONTENT_TYPES = { png: 'image/png', json: 'application/json', charx: 'application/zip' };
 
 /**
  * @param {TauriMainContext['safeInvoke']} safeInvoke
@@ -41,7 +41,7 @@ export async function takeUrlContent({ safeInvoke, adoptStagedFile, createByteSt
     try {
         const rid = await safeInvoke('open_staged_file', { path });
         const bytes = await streamResponse(createByteStream(rid)).arrayBuffer();
-        const format = /** @type {'png' | 'json'} */ (path.slice(path.lastIndexOf('.') + 1));
+        const format = /** @type {keyof typeof CONTENT_TYPES} */ (path.slice(path.lastIndexOf('.') + 1));
         return { bytes, type: CONTENT_TYPES[format] };
     } finally {
         await staged.cleanup();

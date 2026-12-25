@@ -2,7 +2,7 @@
 
 import { createAbortError } from '../../kernel/abort-error.js';
 import { createRandomId } from '../../kernel/random-id.js';
-import { formatAssistantErrorText, getUserFacingErrorMessage } from './ai-error-presenter.js';
+import { buildLegacyErrorPayload } from './ai-error-presenter.js';
 
 /**
  * @typedef {import('../../context/types.js').TauriInvokeFn} TauriInvokeFn
@@ -47,27 +47,6 @@ function encodeSseDataFrame(text) {
     const lines = text.split(/\r\n|\r|\n/g);
     const framed = lines.map((line) => `data: ${line}\n`).join('');
     return `${framed}\n`;
-}
-
-/**
- * Serves one already-built error chunk as a finished SSE stream.
- * @param {unknown} chunk
- * @returns {Response}
- */
-export function createErrorStreamResponse(chunk) {
-    const encoder = new TextEncoder();
-    const readable = new ReadableStream({
-        start(controller) {
-            controller.enqueue(encoder.encode(encodeSseDataFrame(JSON.stringify(chunk))));
-            controller.enqueue(encoder.encode(encodeSseDataFrame('[DONE]')));
-            controller.close();
-        },
-    });
-
-    return new Response(readable, {
-        status: 200,
-        headers: STREAM_RESPONSE_HEADERS,
-    });
 }
 
 /**
@@ -129,14 +108,11 @@ export async function consumeGenerationStream({ safeInvoke, streamId, onEvent, i
 /**
  * Starts a Rust stream session and serves it as SSE. `start(streamId)` must resolve before a
  * streaming `Response` is returned so pre-stream errors and cancellations flow through `generate`'s
- * error path. `errorChunk(assistantText)` wraps a formatted failure for that family, while a
- * `quiet` stream fails the readable body directly.
+ * error path. A later failure is the last event, because erroring the body would drop unread text.
  *
  * @param {{
  *   safeInvoke: TauriInvokeFn;
  *   start: (streamId: string) => Promise<unknown>;
- *   errorChunk: (assistantText: string) => unknown;
- *   quiet: boolean;
  *   signal?: AbortSignal | null | undefined;
  *   lifecycle: GenerationStreamLifecycle;
  * }} params
@@ -145,8 +121,6 @@ export async function consumeGenerationStream({ safeInvoke, streamId, onEvent, i
 export async function serveGenerationStream({
     safeInvoke,
     start,
-    errorChunk,
-    quiet,
     signal,
     lifecycle,
 }) {
@@ -214,17 +188,13 @@ export async function serveGenerationStream({
      * @param {{
      *   cancelUpstream?: boolean;
      *   appendDone?: boolean;
-     *   errorPayload?: unknown;
-     *   streamError?: Error | null;
-     *   failureMessage?: string;
+     *   errorPayload?: ReturnType<typeof buildLegacyErrorPayload> | null;
      * }} [options]
      */
     const closeStream = async ({
         cancelUpstream = false,
         appendDone = false,
         errorPayload = null,
-        streamError = null,
-        failureMessage = '',
     } = {}) => {
         if (isClosed) {
             return;
@@ -250,11 +220,7 @@ export async function serveGenerationStream({
 
         if (controllerRef) {
             try {
-                if (streamError) {
-                    controllerRef.error(streamError);
-                } else {
-                    controllerRef.close();
-                }
+                controllerRef.close();
             } catch {
                 // stream already closed
             }
@@ -267,33 +233,15 @@ export async function serveGenerationStream({
 
         await closeSession();
 
-        const isSuccessfulCompletion = sawDone && !cancelUpstream && !errorPayload && !streamError;
-        const shouldNotifyFailure = !isSuccessfulCompletion
-            && !cancelUpstream
-            && Boolean(failureMessage || errorPayload || streamError);
         lifecycle.finish({
-            success: isSuccessfulCompletion,
-            errorMessage: failureMessage,
-            notifyFailure: shouldNotifyFailure,
+            success: sawDone && !cancelUpstream && !errorPayload,
+            errorMessage: errorPayload?.error.message,
+            notifyFailure: !cancelUpstream && Boolean(errorPayload),
         });
     };
 
     /** @param {unknown} error */
-    const failStream = (error) => {
-        const failureMessage = getUserFacingErrorMessage(error);
-        if (quiet) {
-            return closeStream({
-                streamError: new Error(failureMessage),
-                failureMessage,
-            });
-        }
-
-        return closeStream({
-            appendDone: true,
-            errorPayload: errorChunk(formatAssistantErrorText(failureMessage)),
-            failureMessage,
-        });
-    };
+    const failStream = (error) => closeStream({ errorPayload: buildLegacyErrorPayload(error) });
 
     /** @param {GenerationStreamEvent} event */
     const onStreamEvent = (event) => {

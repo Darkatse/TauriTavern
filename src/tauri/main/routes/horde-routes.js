@@ -3,14 +3,6 @@
 import { copyGenerationPayload } from '../services/ai/generation-sessions.js';
 
 /**
- * A finished Horde status whose generation is `text`, so a failure reads as the reply.
- * @param {string} text
- */
-function buildErrorStatus(text) {
-    return { done: true, generations: [{ text }] };
-}
-
-/**
  * @param {string} data
  * @returns {string}
  */
@@ -61,7 +53,6 @@ export function registerHordeRoutes(router, context, { jsonResponse }, generatio
             signal: init?.signal,
             chunkText: extractGenerationText,
             startStream: (streamId) => context.safeInvoke('start_horde_text_stream', { streamId, dto: payload }),
-            errorChunk: buildErrorStatus,
             label: 'Horde',
         });
     });

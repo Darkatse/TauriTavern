@@ -59,7 +59,7 @@ iOS 的 Share Sheet 交接文件本身，接收方按文件名命名，不采用
 | Skill 目录选取（桌面） | `pick_skill_import_directories` |
 | 数据目录（桌面） | `pick_data_root` |
 
-`<input type="file">` 与拖放沿用原有入口。新增的导入导出功能接入上述入口。
+`<input type="file">` 与拖放沿用原有入口，内容经页面写入暂存。Android 的角色卡导入按钮例外，使用 `pickFiles`：文件框认不出 CHARX，大归档经页面传输也很慢。新增的导入导出功能接入上述入口。
 
 ## 5. 已知限制
 

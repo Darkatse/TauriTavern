@@ -9,13 +9,9 @@ import { estimateTokenCount } from '../../brokers/token-count-broker.js';
 import { createAbortError, isAbortError } from '../../kernel/abort-error.js';
 import { createRandomId } from '../../kernel/random-id.js';
 import { jsonResponse } from '../../http-utils.js';
-import { isCommandCancelled } from '../../../../scripts/util/command-error-utils.js';
+import { commandErrorStatus, isCommandCancelled } from '../../../../scripts/util/command-error-utils.js';
 import { createSystemNotificationService } from '../notifications/system-notification-service.js';
-import {
-    buildLegacyErrorPayload,
-    formatAssistantErrorText,
-    getUserFacingErrorMessage,
-} from './ai-error-presenter.js';
+import { buildLegacyErrorPayload, getUserFacingErrorMessage } from './ai-error-presenter.js';
 import { createGenerationLifecycleService } from './generation-lifecycle-service.js';
 import {
     getGenerationNotificationTexts,
@@ -23,7 +19,7 @@ import {
     shouldNotifyCompletion,
 } from './generation-notifications.js';
 import { createGenerationStatusBridge } from './generation-status-bridge.js';
-import { createErrorStreamResponse, serveGenerationStream } from './generation-stream.js';
+import { serveGenerationStream } from './generation-stream.js';
 
 /**
  * @typedef {import('../../context/types.js').TauriInvokeCommand} TauriInvokeCommand
@@ -45,8 +41,7 @@ export function copyGenerationPayload(value) {
 }
 
 /**
- * A quiet generation, such as a summary, runs for the page itself and fails with an error response
- * instead of an assistant reply.
+ * A quiet generation, such as a summary, runs for the page itself and is not announced to the user.
  * @param {Record<string, unknown>} payload
  * @returns {boolean}
  */
@@ -136,19 +131,15 @@ export function createGenerationSessions(context) {
     }
 
     /**
-     * Serves a generate route; a family without `nonStream` always streams. A failure becomes an
-     * assistant reply, except for a quiet request: that answers `502 { error: { message } }` (or
-     * `nonStream.quietErrorResponse`) before a stream starts, and fails the stream once streaming.
+     * Serves a generate route; a family without `nonStream` always streams.
      * @param {{
      *   payload: Record<string, unknown>;
      *   signal?: AbortSignal | null | undefined;
      *   chunkText: (data: string) => string;
      *   startStream: (streamId: string) => Promise<unknown>;
-     *   errorChunk: (assistantText: string) => unknown;
      *   nonStream?: {
      *     run: () => Promise<unknown>;
-     *     errorCompletion: (assistantText: string) => unknown;
-     *     quietErrorResponse?: ((error: unknown, errorMessage: string) => Response) | undefined;
+     *     errorResponse?: ((error: unknown, errorMessage: string) => Response) | undefined;
      *   } | undefined;
      *   label: string;
      * }} params
@@ -158,13 +149,11 @@ export function createGenerationSessions(context) {
         signal,
         chunkText,
         startStream,
-        errorChunk,
         nonStream,
         label,
     }) {
         const nonStreamForm = payload.stream ? undefined : nonStream;
-        const quiet = isQuietRequest(payload);
-        const lifecycle = lifecycles.createLifecycle({ quiet, chunkText });
+        const lifecycle = lifecycles.createLifecycle({ quiet: isQuietRequest(payload), chunkText });
         lifecycle.begin();
 
         try {
@@ -172,8 +161,6 @@ export function createGenerationSessions(context) {
                 return await serveGenerationStream({
                     safeInvoke: context.safeInvoke,
                     start: startStream,
-                    errorChunk,
-                    quiet,
                     signal,
                     lifecycle,
                 });
@@ -193,16 +180,9 @@ export function createGenerationSessions(context) {
             }
 
             console.error(`${label} generation failed:`, error);
-            if (quiet) {
-                return nonStreamForm?.quietErrorResponse
-                    ? nonStreamForm.quietErrorResponse(error, errorMessage)
-                    : jsonResponse(buildLegacyErrorPayload(error), 502);
-            }
-
-            const assistantText = formatAssistantErrorText(errorMessage);
-            return nonStreamForm
-                ? jsonResponse(nonStreamForm.errorCompletion(assistantText))
-                : createErrorStreamResponse(errorChunk(assistantText));
+            return nonStreamForm?.errorResponse
+                ? nonStreamForm.errorResponse(error, errorMessage)
+                : jsonResponse(buildLegacyErrorPayload(error), commandErrorStatus(error));
         }
     }
 

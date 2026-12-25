@@ -140,6 +140,7 @@ async fn character_service_with_world_repository(
     let character_repository = Arc::new(FileCharacterRepository::with_chat_repository(
         default_user.join("characters"),
         default_user.join("chats"),
+        default_user.join("user/images"),
         default_avatar,
         Arc::new(tt_adapter_media::MediaAvatarImageProcessor),
         aliases,

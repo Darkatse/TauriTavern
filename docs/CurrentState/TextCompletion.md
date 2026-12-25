@@ -27,7 +27,7 @@
 
 生成与聊天补全共用生成运行时（流会话、取消、后台租约、完成通知）与 [LLM API 日志](LoggingObservability.md)。
 
-出错的呈现见[前端宿主契约](../FrontendHostContract.md#43-路由表public)的生成路由；quiet 的非流式请求失败时返回上游的 `{ error: true, status, response }`。
+出错的呈现见[前端宿主契约](../FrontendHostContract.md#43-路由表public)的生成路由。
 
 取消时运行时丢弃生成。KoboldCpp 在连接断开后仍会生成完这一轮，所以已开始的生成被取消时另发 `POST /api/extra/abort`。
 

@@ -4,6 +4,7 @@ use serde_json::value::RawValue;
 use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::path::Path;
+use std::string::FromUtf8Error;
 
 use tokio::fs;
 
@@ -20,10 +21,17 @@ use tt_domain::models::chat::{
 use tt_domain::models::filename::sanitize_filename;
 
 use super::FileCharacterRepository;
+use crate::zipkit::{MediaArchive, run_blocking};
 
 struct ImportedCharacterCard {
     character: Character,
     card: JsonDocument,
+}
+
+enum CardCarrier {
+    Png(Vec<u8>),
+    Json,
+    Charx(MediaArchive),
 }
 
 #[derive(Clone, Copy)]
@@ -574,7 +582,7 @@ impl FileCharacterRepository {
             })
     }
 
-    async fn persist_character_card_json(
+    pub(super) async fn persist_character_card_json(
         &self,
         file_stem: &str,
         base_image_data: &[u8],
@@ -598,54 +606,38 @@ impl FileCharacterRepository {
         self.with_file_facts(character, &target_path).await
     }
 
-    async fn import_from_png_file(
-        &self,
-        source_path: &Path,
-        file_data: &[u8],
-        mode: CharacterImportMode<'_>,
-    ) -> Result<Character, DomainError> {
-        let card_json = read_character_data_from_png(file_data)?;
-        let ImportedCharacterCard {
-            mut character,
-            mut card,
-        } = self.parse_imported_character_json(&card_json)?;
-        let file_stem = self.prepare_imported_character(&mut character, source_path, mode)?;
-        Self::prepare_imported_card(&mut card, &character, mode)?;
-
-        self.persist_character_card_json(&file_stem, file_data, &card.to_string())
-            .await
-    }
-
-    async fn import_from_json_file(
-        &self,
-        source_path: &Path,
-        file_data: Vec<u8>,
-        mode: CharacterImportMode<'_>,
-    ) -> Result<Character, DomainError> {
-        let card_json = String::from_utf8(file_data).map_err(|e| {
-            DomainError::InvalidData(format!("Failed to decode JSON character file: {}", e))
-        })?;
-        let ImportedCharacterCard {
-            mut character,
-            mut card,
-        } = self.parse_imported_character_json(&card_json)?;
-        let file_stem = self.prepare_imported_character(&mut character, source_path, mode)?;
-        Self::prepare_imported_card(&mut card, &character, mode)?;
-
-        let default_avatar = self.read_default_avatar().await?;
-        self.persist_character_card_json(&file_stem, &default_avatar, &card.to_string())
-            .await
-    }
-
     pub(super) async fn import_character_file(
         &self,
         file_path: &Path,
         mode: CharacterImportMode<'_>,
     ) -> Result<Character, DomainError> {
-        let file_data = fs::read(file_path).await.map_err(|error| {
-            tracing::error!("Failed to read character import file: {}", error);
-            DomainError::InternalError(format!("Failed to read character import file: {}", error))
-        })?;
+        let (card_json, carrier) = Self::read_card_file(file_path).await?;
+        let ImportedCharacterCard {
+            mut character,
+            mut card,
+        } = self.parse_imported_character_json(&card_json)?;
+        let file_stem = self.prepare_imported_character(&mut character, file_path, mode)?;
+        Self::prepare_imported_card(&mut card, &character, mode)?;
+
+        let image = match carrier {
+            CardCarrier::Png(image) => image,
+            CardCarrier::Json => self.read_default_avatar().await?,
+            CardCarrier::Charx(archive) => {
+                return self
+                    .import_packed_card(archive, &file_stem, &character.name, &card)
+                    .await;
+            }
+        };
+        self.persist_character_card_json(&file_stem, &image, &card.to_string())
+            .await
+    }
+
+    async fn read_card_file(file_path: &Path) -> Result<(String, CardCarrier), DomainError> {
+        let read_error =
+            |error| DomainError::file_io("Read character", file_path.display().to_string(), error);
+        let invalid_text = |error: FromUtf8Error| {
+            DomainError::InvalidData(format!("Character card is not UTF-8 text: {error}"))
+        };
 
         match file_path
             .extension()
@@ -654,8 +646,29 @@ impl FileCharacterRepository {
             .to_ascii_lowercase()
             .as_str()
         {
-            "png" => self.import_from_png_file(file_path, &file_data, mode).await,
-            "json" => self.import_from_json_file(file_path, file_data, mode).await,
+            "png" => {
+                let image = fs::read(file_path).await.map_err(read_error)?;
+                let card_json = read_character_data_from_png(&image)?;
+                Ok((card_json, CardCarrier::Png(image)))
+            }
+            "json" => {
+                let card_json = fs::read(file_path).await.map_err(read_error)?;
+                let card_json = String::from_utf8(card_json).map_err(invalid_text)?;
+                Ok((card_json, CardCarrier::Json))
+            }
+            "charx" => {
+                let path = file_path.to_path_buf();
+                let (card_json, archive) = run_blocking(move || {
+                    let mut archive = MediaArchive::open(&path)?;
+                    let index = archive.index_of("card.json").ok_or_else(|| {
+                        DomainError::InvalidData("The archive has no card.json".to_string())
+                    })?;
+                    Ok((archive.read(index)?, archive))
+                })
+                .await?;
+                let card_json = String::from_utf8(card_json).map_err(invalid_text)?;
+                Ok((card_json, CardCarrier::Charx(archive)))
+            }
             extension => Err(DomainError::InvalidData(format!(
                 "Unsupported file format: {}",
                 extension

@@ -101,7 +101,7 @@ impl ContentService {
                     .or_else(|| extension_for_file_name(&served))
                     .ok_or_else(|| {
                         ApplicationError::ValidationError(format!(
-                            "Only PNG and JSON files can be imported: {served}"
+                            "Only PNG, JSON and CHARX files can be imported: {served}"
                         ))
                     })?;
                 Ok(DownloadedContent {
@@ -131,7 +131,7 @@ impl ContentService {
 
 pub struct DownloadedContent {
     pub kind: ContentKind,
-    /// `png` or `json`: the file format.
+    /// `png`, `json` or `charx`: the file format.
     pub extension: &'static str,
     pub name: String,
 }
@@ -142,6 +142,8 @@ fn extension_for_content_type(content_type: &str) -> Option<&'static str> {
         Some("png")
     } else if essence.eq_ignore_ascii_case("application/json") {
         Some("json")
+    } else if essence.eq_ignore_ascii_case("application/charx") {
+        Some("charx")
     } else {
         None
     }
@@ -156,6 +158,7 @@ fn extension_for_file_name(name: &str) -> Option<&'static str> {
     {
         "png" => Some("png"),
         "json" => Some("json"),
+        "charx" => Some("charx"),
         _ => None,
     }
 }
@@ -291,6 +294,13 @@ mod tests {
                 Some("application/octet-stream"),
                 None,
                 ("png", "Alice.png"),
+            ),
+            (
+                "https://example.com/Alice.charx",
+                None,
+                Some("application/zip"),
+                None,
+                ("charx", "Alice.charx"),
             ),
         ] {
             let (extension, name) = download(url, label, content_type, disposition)

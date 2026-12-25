@@ -5,20 +5,6 @@ import { commandErrorResponse } from '../../../scripts/util/command-error-utils.
 import { copyGenerationPayload } from '../services/ai/generation-sessions.js';
 
 /**
- * @param {string} text
- */
-function buildErrorChunk(text) {
-    return { choices: [{ index: 0, text }] };
-}
-
-/**
- * @param {string} text
- */
-function buildErrorCompletion(text) {
-    return { choices: [{ index: 0, text, finish_reason: 'stop' }] };
-}
-
-/**
  * @param {string} data
  * @returns {string}
  */
@@ -30,7 +16,7 @@ function extractChunkText(data) {
 
 /**
  * Upstream's `/api/backends/text-completions/*`. Status and props failures are not JSON, so the page
- * reports no connection; generation failures follow the chat completion routes.
+ * reports no connection.
  *
  * @param {any} router
  * @param {{ safeInvoke: (command: import('../context/types.js').TauriInvokeCommand, args?: any) => Promise<any> }} context
@@ -84,11 +70,9 @@ export function registerTextCompletionRoutes(router, context, { jsonResponse }, 
             signal: init?.signal,
             chunkText: extractChunkText,
             startStream: (streamId) => context.safeInvoke('start_text_completion_stream', { ...args, streamId }),
-            errorChunk: buildErrorChunk,
             nonStream: {
                 run: () => generation.request({ command: 'generate_text_completion', args, signal: init?.signal }),
-                errorCompletion: buildErrorCompletion,
-                quietErrorResponse: (error, errorMessage) => jsonResponse({
+                errorResponse: (error, errorMessage) => jsonResponse({
                     error: true,
                     status: commandErrorResponse(error).status,
                     response: errorMessage,

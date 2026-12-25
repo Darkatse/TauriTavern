@@ -132,3 +132,62 @@ test('Web Host stream reads replay an unacknowledged cursor and cancellation rel
     expect((await blocked).status).toBe('cancelled');
     await cancelled.promise;
 });
+
+test('an API error becomes a marked reply, and the generation still fails for its caller', async () => {
+    const { window, fixture, main, load } = await openSession();
+    const toasts = [];
+    window.toastr.error = message => toasts.push(message);
+    const { eventSource, event_types } = await load('scripts/events.js');
+    const { oai_settings } = await load('scripts/openai.js');
+    window.jQuery('#api_button_openai').triggerHandler('click');
+    await expect.poll(() => main.online_status).not.toBe('no_connection');
+
+    const handle = fixture.backend.handle.bind(fixture.backend);
+    const events = chunks => ({ status: 200, headers: { 'content-type': 'text/event-stream' }, body: new ReadableStream({
+        start(controller) {
+            for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(chunk)}\n\n`));
+            controller.close();
+        },
+    }) });
+    const rejected = { status: 401, headers: {}, body: 'invalid key' };
+    const interrupted = () => events([{ choices: [{ delta: { content: 'Partial' }, index: 0 }] }, { error: { message: 'connection lost' } }]);
+    let answer = null;
+    fixture.backend.handle = request => answer && request.url === '/api/backends/chat-completions/generate' ? answer() : handle(request);
+    const received = [];
+    eventSource.on(event_types.MESSAGE_RECEIVED, id => received.push(main.chat[id].extra.api_error?.message));
+    const reply = () => main.chat.at(-1);
+
+    oai_settings.stream_openai = false;
+    answer = () => rejected;
+    window.jQuery('#send_textarea').val('Hello');
+    await expect(main.sendTextareaMessage()).rejects.toThrow('invalid key');
+    await main.waitForGenerationIdle();
+    expect(reply().mes).toBe(`[API Error]\n${reply().extra.api_error.message}`);
+    expect(received).toEqual([reply().extra.api_error.message]);
+    expect(fixture.chatFiles.get('review-chat')).toContain('"api_error"');
+
+    oai_settings.stream_openai = true;
+    answer = interrupted;
+    await main.swipe_right();
+    expect(reply().swipes).toHaveLength(2);
+    expect(reply().mes).toBe('Partial\n\n[API Error]\nconnection lost');
+    expect(reply().swipe_info.map(swipe => swipe.extra.api_error.message)).toEqual([received[0], 'connection lost']);
+
+    answer = null;
+    await main.swipe_right();
+    expect(reply().mes).toBe('A replayed reply.');
+    expect(reply().extra.api_error).toBeUndefined();
+
+    answer = () => rejected;
+    await expect(main.Generate('continue')).rejects.toThrow('invalid key');
+    expect(reply().mes).toMatch(/^A replayed reply\.\n\n\[API Error\]\n/);
+    expect(reply().extra.api_error.message).toContain('invalid key');
+    expect(toasts).toEqual([]);
+
+    window.jQuery('#send_textarea').val('My draft');
+    const count = main.chat.length;
+    await expect(main.Generate('impersonate')).rejects.toThrow('invalid key');
+    expect(main.chat).toHaveLength(count);
+    expect(window.jQuery('#send_textarea').val()).toBe('My draft');
+    expect(toasts).toEqual([expect.stringContaining('invalid key')]);
+});

@@ -45,7 +45,7 @@ impl PickKind {
 
     pub fn extensions(self) -> &'static [&'static str] {
         match self {
-            Self::CharacterCard => &["json", "png"],
+            Self::CharacterCard => &["json", "png", "charx"],
             Self::SkillArchive => &["zip", "ttskill"],
             Self::DataArchive => &["zip", "tar", "gz", "tgz"],
         }
@@ -54,7 +54,13 @@ impl PickKind {
     #[cfg(target_os = "android")]
     fn mime_types(self) -> &'static [&'static str] {
         match self {
-            Self::CharacterCard => &["application/json", "image/png", "application/octet-stream"],
+            Self::CharacterCard => &[
+                "application/json",
+                "image/png",
+                "application/zip",
+                "application/x-zip-compressed",
+                "application/octet-stream",
+            ],
             Self::SkillArchive => &[
                 "application/zip",
                 "application/x-zip-compressed",
@@ -74,7 +80,7 @@ impl PickKind {
     #[cfg(target_os = "ios")]
     fn content_types(self) -> &'static [&'static str] {
         match self {
-            Self::CharacterCard => &["public.json", "public.png"],
+            Self::CharacterCard => &["public.json", "public.png", "public.data"],
             Self::SkillArchive => &[
                 "public.zip-archive",
                 "com.pkware.zip-archive",

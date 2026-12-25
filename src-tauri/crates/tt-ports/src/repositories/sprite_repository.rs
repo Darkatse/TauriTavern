@@ -1,9 +1,10 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use tt_contracts::client_asset_paths::validate_path_segment;
 use tt_domain::errors::DomainError;
+use tt_domain::models::filename::sanitize_filename;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpriteSet {
@@ -12,7 +13,7 @@ pub struct SpriteSet {
 
 impl SpriteSet {
     pub fn parse(value: &str) -> Result<Self, DomainError> {
-        let segments = value.split('/').map(str::to_string).collect::<Vec<_>>();
+        let segments = value.split('/').map(sanitize_filename).collect::<Vec<_>>();
 
         if !(1..=2).contains(&segments.len())
             || segments
@@ -29,6 +30,10 @@ impl SpriteSet {
 
     pub fn segments(&self) -> &[String] {
         &self.segments
+    }
+
+    pub fn relative_path(&self) -> PathBuf {
+        self.segments.iter().collect()
     }
 }
 
@@ -78,11 +83,17 @@ mod tests {
     use super::SpriteSet;
 
     #[test]
-    fn sprite_set_accepts_one_optional_subfolder() {
-        assert!(SpriteSet::parse("Alice").is_ok());
-        assert!(SpriteSet::parse("Alice/formal").is_ok());
-        assert!(SpriteSet::parse("Alice/formal/extra").is_err());
-        assert!(SpriteSet::parse("../Alice").is_err());
-        assert!(SpriteSet::parse("Alice\\formal").is_err());
+    fn sprite_set_is_a_sanitized_name_with_one_optional_subfolder() {
+        for (name, segments) in [
+            ("Alice", vec!["Alice"]),
+            ("Alice/formal", vec!["Alice", "formal"]),
+            ("Who?", vec!["Who"]),
+            ("Alice\\formal", vec!["Aliceformal"]),
+        ] {
+            assert_eq!(SpriteSet::parse(name).unwrap().segments(), segments);
+        }
+        for name in ["", "Alice/", "../Alice", "Alice/formal/extra"] {
+            assert!(SpriteSet::parse(name).is_err(), "{name}");
+        }
     }
 }

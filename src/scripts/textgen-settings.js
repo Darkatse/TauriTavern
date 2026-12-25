@@ -31,6 +31,7 @@ import { textCompletionTypes } from '../tauri/main/adapters/st/host-availability
 import { applySavedModelProviders, getCurrentDreamGenModelTokenizer, getCurrentOpenRouterModelTokenizer, loadAphroditeModels, loadDreamGenModels, loadFeatherlessModels, loadGenericModels, loadInfermaticAIModels, loadLlamaCppModels, loadMancerModels, loadOllamaModels, loadOpenRouterModels, loadTabbyModels, loadTogetherAIModels, loadVllmModels, updateModelProvidersWarning } from './textgen-models.js';
 import { ENCODE_TOKENIZERS, TEXTGEN_TOKENIZERS, TOKENIZER_SUPPORTED_KEY, getTextTokens, getTokenizerBestMatch, tokenizers } from './tokenizers.js';
 import { AbortReason } from './util/AbortReason.js';
+import { GenerationError } from './util/generation-error.js';
 import { onlyUnique, arraysEqual, isObject } from './utils.js';
 
 export const textgen_types = {
@@ -1247,7 +1248,7 @@ function setSettingByName(setting, value, adjustments) {
  * @returns {Promise<(function(): AsyncGenerator<{swipes: [], text: string, toolCalls: [], logprobs: {token: string, topLogprobs: Candidate[]}|null}, void, *>)|*>}
  * @throws {Error} - If the response status is not OK, or from within the generator
  */
-export async function generateTextGenWithStreaming(generate_data, signal) {
+export async function generateTextGenWithStreaming(generate_data, signal, { showErrors = true } = {}) {
     generate_data.stream = true;
 
     const response = await fetch('/api/backends/text-completions/generate', {
@@ -1260,8 +1261,8 @@ export async function generateTextGenWithStreaming(generate_data, signal) {
     });
 
     if (!response.ok) {
-        tryParseStreamingError(response, await response.text());
-        throw new Error(`Got response status ${response.status}`);
+        tryParseStreamingError(response, await response.text(), { showErrors });
+        throw new GenerationError(`Got response status ${response.status}`);
     }
 
     const eventStream = getEventSourceStream();
@@ -1280,7 +1281,7 @@ export async function generateTextGenWithStreaming(generate_data, signal) {
             if (done) return;
             if (value.data === '[DONE]') return;
 
-            tryParseStreamingError(response, value.data);
+            tryParseStreamingError(response, value.data, { showErrors });
 
             let data = JSON.parse(value.data);
 
@@ -1386,10 +1387,11 @@ export function parseTabbyLogprobs(data) {
  * Parses errors in streaming responses and displays them in toastr.
  * @param {Response} response - Response from the server.
  * @param {string} decoded - Decoded response body.
+ * @param {{ showErrors: boolean }} options
  * @returns {void} Nothing.
- * @throws {Error} If the response contains an error message, throws Error with the message.
+ * @throws {GenerationError} If the response contains an error message, throws GenerationError with the message.
  */
-function tryParseStreamingError(response, decoded) {
+function tryParseStreamingError(response, decoded, { showErrors }) {
     let data = {};
 
     try {
@@ -1401,8 +1403,8 @@ function tryParseStreamingError(response, decoded) {
     const message = data?.error?.message || data?.error || data?.message || data?.detail;
 
     if (message) {
-        toastr.error(message, 'Text Completion API');
-        throw new Error(message);
+        showErrors && toastr.error(message, 'Text Completion API');
+        throw new GenerationError(message, data.error);
     }
 }
 
