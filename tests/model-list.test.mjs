@@ -44,7 +44,7 @@ test('a saved model ID survives a new model in its channel, and never stands for
     await list.selectModel('modelTarget:relay:beta');
 
     settings.modelTargets = [channel('relay', 'Relay', ['beta', 'gamma'])];
-    await assert.rejects(list.selectModel(id), /Model not found/);
+    await assert.rejects(list.selectModel(id), /models\.not_found:/);
     assert.ok(list.listModels().some(entry => entry.id === 'modelTarget:relay:beta'));
     assert.deepEqual(selected, ['modelTarget:relay:beta']);
 });

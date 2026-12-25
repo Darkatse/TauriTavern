@@ -4,7 +4,7 @@ import { modelTargetLabel, modelTargetModels } from './agent/model-target-llm-co
 
 /**
  * The saved models, as `api.models` offers them (docs/API/Models.md). Connection Manager owns the
- * data and applies a selection; every model menu, first-party or not, reads this list.
+ * data and applies a selection. Agents bind to channels only, through `listSavedModelTargets()`.
  *
  * @typedef {import('./agent/model-target-llm-connection.js').AgentModelTarget} ModelTarget
  * @typedef {Record<string, any> & { id: string; mode: string; name?: string; api?: string; model?: string }} ConnectionProfile
@@ -27,7 +27,7 @@ const listeners = new Set();
 
 function requireManager() {
     if (!manager) {
-        throw new Error('api.models: Connection Manager is not available');
+        throw new Error('models.unavailable: Connection Manager is not available');
     }
     return manager;
 }
@@ -126,6 +126,14 @@ export function currentModel() {
     return selected && describe(selected);
 }
 
+const SUPERSEDED = 'models.superseded:';
+
+/** What a selection rejects with once a later one took its place. Nothing failed. */
+export const supersededError = () => new Error(`${SUPERSEDED} another selection replaced this one`);
+
+/** @param {unknown} error */
+export const isSuperseded = error => error instanceof Error && error.message.startsWith(SUPERSEDED);
+
 /**
  * Selects an entry for the app, as its menus do, or none.
  * @param {string | null} id
@@ -134,7 +142,7 @@ export function currentModel() {
 export async function selectModel(id) {
     const { settings, select } = requireManager();
     if (id !== null && !resolveModel(settings(), id)) {
-        throw new Error(`Model not found: ${id}`);
+        throw new Error(`models.not_found: ${id}`);
     }
     await select(id);
 }

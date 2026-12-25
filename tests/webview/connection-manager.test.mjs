@@ -8,12 +8,14 @@ const { document, jQuery: $ } = window;
 const hosts = await load('tauri/main/adapters/st/host-availability.js');
 hosts.chatCompletionSources.install('all');
 hosts.textCompletionTypes.install('all');
-const { initOpenAI, oai_settings: live } = await load('scripts/openai.js');
+const { editAdditionalParameters, getAdditionalParametersForSource, initOpenAI, oai_settings: live } = await load('scripts/openai.js');
 const { extension_settings } = await load('scripts/extensions.js');
+const { SlashCommandParser } = await load('scripts/slash-commands/SlashCommandParser.js');
 const { Popup } = await load('scripts/popup.js');
 const { currentModel, listModels, selectModel } = await load('scripts/tauritavern/model-list.js');
 (await load('scripts/slash-commands.js')).initDefaultSlashCommands();
-await (await load('scripts/secrets.js')).initSecrets();
+const secrets = await load('scripts/secrets.js');
+await secrets.initSecrets();
 initOpenAI();
 $('#main_api').val('openai');
 changeMainAPI('openai');
@@ -46,6 +48,7 @@ const channel = (name, model) => ({
     id: name, kind: 'tauritavern.modelTarget', schemaVersion: 1, name, mode: 'cc', api: 'custom',
     'custom-api-format': 'openai_compat', 'api-url': `http://${name}.test/v1`, model,
 });
+const run = async (command, value = '') => (await SlashCommandParser.commands[command].callback({ timeout: '0' }, value));
 const click = id => document.getElementById(id).click();
 const offered = () => listModels().map(({ channel, model }) => `${channel.name}/${model}`);
 const boxes = () => [...document.querySelectorAll('.tt-channel-model > .text_pole')];
@@ -106,16 +109,55 @@ test('edits made while an earlier one is being stored are kept', async () => {
 });
 
 test('selecting none stops the profile being applied', async () => {
-    manager.profiles.push({ id: 'p', name: 'P', mode: 'cc', api: 'custom', 'custom-api-format': 'openai_compat', 'api-url': 'http://profile.test/v1', model: 'm', exclude: [] });
+    manager.profiles.push(profile('p'));
     const applied = selectModel('p');
     const cleared = selectModel(null);
-    await expect(applied).rejects.toThrow();
+    await expect(applied).rejects.toThrow('models.superseded:');
     await cleared;
     expect(live.custom_url).toBe('http://one.test/v1');
     expect(currentModel()).toBeNull();
 });
 
-test('a profile whose key is gone is not reported as applied', async () => {
-    manager.profiles.push({ id: 'p', name: 'P', mode: 'cc', api: 'custom', model: 'm', 'secret-id': 'gone', exclude: [] });
-    await expect(selectModel('p')).rejects.toThrow('secret-id');
+const profile = (id, more) => ({ id, name: id.toUpperCase(), mode: 'cc', api: 'custom', 'custom-api-format': 'openai_compat', 'api-url': `http://${id}.test/v1`, model: 'm', exclude: [], ...more });
+
+test('a profile whose key is gone does not go on with another one', async () => {
+    manager.profiles.push(profile('p', { 'secret-id': 'gone' }));
+    await selectModel('p');
+    secrets.secret_state.api_key_custom = [{ id: 'other', active: true }];
+    await expect(selectModel('p')).rejects.toThrow('The key saved with "P"');
+
+    // Saving it again without any key forgets the one it had.
+    delete secrets.secret_state.api_key_custom;
+    await run('profile-update');
+    expect(manager.profiles[0]).not.toHaveProperty('secret-id');
+});
+
+test('edited Additional Parameters stay with the item they were entered for', async () => {
+    manager.profiles.push(profile('p'), profile('q'));
+    const headers = () => getAdditionalParametersForSource(live).include_headers;
+    await selectModel('p');
+    for (const edited of ['X-Key: first', 'X-Key: second']) {
+        await editAdditionalParameters({ include_headers: edited });
+        await selectModel('q');
+        expect(headers()).toBe('');
+        await selectModel('p');
+        expect(headers()).toBe(edited);
+    }
+});
+
+test('scripts can store what /profile returns and switch back to it', async () => {
+    manager.profiles.push(profile('p'));
+    const channelId = currentModel().id;
+    expect(await run('profile')).toBe(channelId);
+    expect(manager.selectedProfile).toBeNull();
+    expect(await run('profile', 'P')).toBe('P');
+    expect(manager.selectedProfile).toBe('p');
+    expect(await run('profile', channelId)).toBe(channelId);
+    expect(currentModel().id).toBe(channelId);
+    expect(JSON.parse(await run('profile-get'))).toMatchObject({ id: channelId, model: 'a' });
+    expect(await run('profile', '<None>')).toBe('<None>');
+    await expect.poll(currentModel).toBeNull();
+
+    expect(await run('profile-create', 'New')).toBe('New');
+    expect(currentModel()).toMatchObject({ name: 'New', channel: null });
 });

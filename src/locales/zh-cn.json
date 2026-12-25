@@ -4910,6 +4910,7 @@
     "The connections were not changed": "连接没有改动",
     "Another channel was selected before the list was saved.": "列表还没保存，就切换到了别的渠道。",
     "New model connection": "新建渠道",
+    "The key saved with \"${0}\" could not be used. Choose one and save the connection again.": "「${0}」保存的密钥无法使用。请重新选择密钥并保存连接。",
     "Could not switch to \"${0}\"": "无法切换到「${0}」",
     "Could not apply everything this item saves": "没能完整应用这个条目",
     "Model Connection": "渠道",

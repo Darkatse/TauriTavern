@@ -4,6 +4,7 @@ import { CONNECT_API_MAP, createModelIcon, getRequestHeaders, substituteParams }
 import { extension_settings, openThirdPartyExtensionMenu } from '../extensions.js';
 import { t } from '../i18n.js';
 import { applyAdditionalParametersToRequest, oai_settings, POLLINATIONS_ENDPOINT, proxies, ZAI_ENDPOINT } from '../openai.js';
+import { SECRET_KEYS, secret_state } from '../secrets.js';
 import { asConnectionProfile, channelProfiles, resolveModel, subscribeModels } from '../tauritavern/model-list.js';
 import { textgen_types, textgenerationwebui_settings } from '../textgen-settings.js';
 import { getTokenCountAsync } from '../tokenizers.js';
@@ -297,12 +298,11 @@ function getApiEndpointKey(apiMap) {
 }
 
 /**
- * What a saved Custom endpoint adds to its requests. Without a record the request says nothing about it.
- * @param {string} source Chat completion source
+ * The Additional Parameters a saved connection adds to its requests. Without a record the request says nothing about them.
  * @param {import('./connection-manager/index.js').ConnectionProfile} profile
  */
-function getEndpointParameters(source, { adapterHints }) {
-    if (source !== 'custom' || adapterHints?.customIncludeHeaders === undefined) {
+function getEndpointParameters({ adapterHints }) {
+    if (adapterHints?.customIncludeHeaders === undefined) {
         return {};
     }
     const substitute = (/** @type {string} */ value) => substituteParams(value ?? '');
@@ -313,6 +313,9 @@ function getEndpointParameters(source, { adapterHints }) {
         custom_claude_prompt_caching: adapterHints.claudePromptCaching === 'enabled',
     };
 }
+
+const isServiceAccount = (/** @type {string | undefined} */ secretId) => Boolean(
+    secretId && secret_state[SECRET_KEYS.VERTEXAI_SERVICE_ACCOUNT]?.some(({ id }) => id === secretId));
 
 /**
  * It uses the profiles to send a generate request to the API.
@@ -381,6 +384,8 @@ export class ConnectionManagerRequestService {
                         secret_id: profile['secret-id'],
                         custom_url: profile['api-url'],
                         vertexai_region: profile['api-url'],
+                        // The backend looks the key up by mode, and takes Express without one.
+                        vertexai_auth_mode: isServiceAccount(profile['secret-id']) ? 'full' : undefined,
                         zai_endpoint: profile['api-url'],
                         siliconflow_endpoint: profile['api-url'],
                         minimax_endpoint: profile['api-url'],
@@ -389,7 +394,7 @@ export class ConnectionManagerRequestService {
                         reverse_proxy: proxyPreset?.url,
                         proxy_password: proxyPreset?.password,
                         custom_prompt_post_processing: profile['prompt-post-processing'],
-                        ...getEndpointParameters(selectedApiMap.source, profile),
+                        ...getEndpointParameters(profile),
                         ...overridePayload,
                     }, {
                         presetName: includePreset ? profile.preset : undefined,

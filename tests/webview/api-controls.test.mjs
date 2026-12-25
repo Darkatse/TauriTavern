@@ -180,6 +180,7 @@ test('extensions send requests with a saved model and their menus follow its cha
     if (Object.keys(CONNECT_API_MAP).length === 0) initDefaultSlashCommands();
     const { ConnectionManagerRequestService } = await load('scripts/extensions/shared.js');
     const { extension_settings } = await load('scripts/extensions.js');
+    const { secret_state } = await load('scripts/secrets.js');
     const { notifyModelsChanged } = await load('scripts/tauritavern/model-list.js');
     const previousFetch = window.fetch;
     const previousSettings = extension_settings.connectionManager;
@@ -214,9 +215,16 @@ test('extensions send requests with a saved model and their menus follow its cha
             chat_completion_source: 'custom', model: 'beta', custom_url: 'https://relay.example/v1', secret_id: 'relay-key',
             custom_prompt_post_processing: 'merge', custom_include_headers: 'X-Route: relay',
         });
+
+        // Also other sources, and with the credential the channel was saved with.
+        Object.assign(relay, { api: 'vertexai', 'api-url': 'global', 'custom-api-format': undefined, secretRef: { key: 'vertexai_service_account_json', id: 'account' } });
+        secret_state.vertexai_service_account_json = [{ id: 'account', active: true }];
+        await ConnectionManagerRequestService.sendRequest('modelTarget:relay:beta', [{ role: 'user', content: 'Hi' }], 16);
+        expect(sent).toMatchObject({ chat_completion_source: 'vertexai', vertexai_auth_mode: 'full', secret_id: 'account', custom_include_headers: 'X-Route: relay' });
     } finally {
         window.fetch = previousFetch;
         extension_settings.connectionManager = previousSettings;
+        delete secret_state.vertexai_service_account_json;
         menu.remove();
     }
 });

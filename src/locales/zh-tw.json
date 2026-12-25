@@ -5423,6 +5423,7 @@
     "The connections were not changed": "連線沒有變更",
     "Another channel was selected before the list was saved.": "清單還沒儲存，就切換到了別的渠道。",
     "New model connection": "新增渠道",
+    "The key saved with \"${0}\" could not be used. Choose one and save the connection again.": "「${0}」儲存的金鑰無法使用。請重新選擇金鑰並儲存連線。",
     "Could not switch to \"${0}\"": "無法切換到「${0}」",
     "Could not apply everything this item saves": "無法完整套用這個項目",
     "Model Connection": "渠道",

@@ -1,17 +1,18 @@
 import { afterAll, beforeEach, expect, test } from '@rstest/core';
 import { createFrontend } from '../helpers/frontend.mjs';
 
-const { window, load, startHost, close } = await createFrontend();
+const { window, load: loadModule, startHost, close } = await createFrontend();
 await startHost();
-const { changeMainAPI, eventSource, event_types } = await load('script.js');
+const { changeMainAPI, eventSource, event_types } = await loadModule('script.js');
 const { document, jQuery: $ } = window;
-const hosts = await load('tauri/main/adapters/st/host-availability.js');
+const hosts = await loadModule('tauri/main/adapters/st/host-availability.js');
 hosts.chatCompletionSources.install('all');
 hosts.textCompletionTypes.install('all');
-const { initOpenAI, oai_settings: live } = await load('scripts/openai.js');
-const slashCommands = await load('scripts/slash-commands.js');
+const { initOpenAI, oai_settings: live } = await loadModule('scripts/openai.js');
+const { Popup } = await loadModule('scripts/popup.js');
+const slashCommands = await loadModule('scripts/slash-commands.js');
 slashCommands.initDefaultSlashCommands();
-const { installChannelModels } = await load('scripts/extensions/connection-manager/channel-models.js');
+const { installChannelModels } = await loadModule('scripts/extensions/connection-manager/channel-models.js');
 initOpenAI();
 Object.assign(live, { chat_completion_source: 'custom', custom_url: 'http://localhost:5001/v1' });
 $('#main_api').val('openai');
@@ -25,12 +26,13 @@ let saving;
 const list = installChannelModels({
     useModel: async model => setModel(model),
     onModelInUse: model => { reported = model; },
-    saveModels: async (models) => {
-        if (accepts) stored.push(models);
-        await saving;
-        return accepts;
-    },
-    onSourceChanged: () => list.load([]),
+    onSourceChanged: () => list.load([], null),
+});
+/** Shows a saved list whose changes are stored. */
+const load = models => list.load(models, async (edited) => {
+    if (accepts) stored.push(edited);
+    await saving;
+    return accepts;
 });
 afterAll(close);
 
@@ -50,7 +52,7 @@ beforeEach(() => {
     stored = [];
     saving = null;
     setModel('a');
-    list.load([]);
+    list.load([], null);
 });
 
 test('filling the last box adds an empty one without changing the model in use', () => {
@@ -73,10 +75,10 @@ test('filling the last box adds an empty one without changing the model in use',
 test('a model set elsewhere replaces a lone draft and joins a saved list', () => {
     setModel('x');
     expect(list.read()).toEqual(['x']);
-    list.load(['x']);
+    load(['x']);
     setModel('y');
     expect(list.read()).toEqual(['x', 'y']);
-    list.load(['x', 'y']);
+    load(['x', 'y']);
     setModel('z');
     expect(list.read()).toEqual(['x', 'y', 'z']);
     expect(reported).toBe('z');
@@ -103,7 +105,7 @@ test('an endpoint that sends no list does not offer the models of the one before
     const pullAll = document.querySelector('.tt-channel-toolbar button');
     pullAll.click();
     await expect.poll(values).toEqual(['a', 'c', '']);
-    list.load(['a']);
+    load(['a']);
     answers = false;
     pullAll.click();
     await expect.poll(() => document.querySelector('#tt_channel_models > small').textContent).toContain('No models received');
@@ -115,7 +117,7 @@ test('an endpoint that sends no list does not offer the models of the one before
     const answering = window.fetch;
     window.fetch = (url, options) => { asked += String(url).includes('/chat-completions/status'); return answering(url, options); };
     const reopenPicker = async () => {
-        list.load(['a']);
+        load(['a']);
         part(0, 'button')[0].click();
         await expect.poll(() => document.querySelector('.tt-channel-picker')).not.toBeNull();
     };
@@ -154,13 +156,17 @@ test('a model is tested with its own name while another one stays in use', async
 
 test('what the user changes is stored at once, and a list that is not taken stays a draft', async () => {
     const hint = () => document.querySelector('#tt_channel_models > small').textContent;
+    type(1, 'draft');
+    expect(stored).toEqual([]);
+    await expect.poll(hint).toContain('Save above');
+    load(['a']);
     type(1, 'b');
     await expect.poll(() => stored).toEqual([['a', 'b']]);
     part(0, 'button')[2].click();
     await expect.poll(() => stored.at(-1)).toEqual(['b']);
 
     // A model set elsewhere is not an edit of the list.
-    list.load(['a', 'b']);
+    load(['a', 'b']);
     stored = [];
     setModel('z');
     expect(stored).toEqual([]);
@@ -170,11 +176,33 @@ test('what the user changes is stored at once, and a list that is not taken stay
     await expect.poll(hint).toContain('Save above');
     accepts = true;
     type(boxes().length - 1, 'd');
-    await expect.poll(() => stored).toEqual([['a', 'b', 'z', 'c', 'd']]);
+    // Nor is it stored with one, until the user saves the connection or takes it over.
+    await expect.poll(() => stored).toEqual([['a', 'b', 'c', 'd']]);
+    expect(list.read()).toEqual(['a', 'b', 'z', 'c', 'd']);
+    document.querySelector('.tt-channel-toolbar .fa-trash-can').closest('button').click();
+    await Popup.util.popups[0].completeAffirmative();
+    await expect.poll(() => stored.at(-1)).toEqual(['z']);
+});
+
+test('the models are offered right after a new key was entered', async () => {
+    const real = window.fetch;
+    let secrets = {};
+    window.fetch = async (url, options) => {
+        if (url === '/api/secrets/write') {
+            secrets = { api_key_custom: [{ id: 'new', value: '***', label: '', active: true }] };
+            return window.Response.json({ id: 'new' });
+        }
+        if (url === '/api/secrets/read') return window.Response.json(secrets);
+        return String(url).includes('/chat-completions/status') ? window.Response.json({ data: [{ id: 'c' }] }) : real(url, options);
+    };
+    $('#api_key_custom').val('entered');
+    document.querySelector('.tt-channel-toolbar button').click();
+    await expect.poll(values).toEqual(['a', 'c', '']);
+    window.fetch = real;
 });
 
 test('undoing an edit while it is being saved is stored too', async () => {
-    list.load(['a']);
+    load(['a']);
     let finish;
     saving = new Promise((resolve) => { finish = resolve; });
     type(1, 'b');
@@ -184,14 +212,14 @@ test('undoing an edit while it is being saved is stored too', async () => {
 
     // Nor does an edit get lost when another channel is shown before that save ends.
     type(1, 'c');
-    list.load(['x']);
+    load(['x']);
     await expect.poll(() => stored.at(-1)).toEqual(['a', 'c']);
 
     // Nor does that save, when it fails, touch the list shown by then.
     accepts = false;
-    list.load(['a']);
+    load(['a']);
     type(1, 'b');
-    list.load(['a', 'b']);
+    load(['a', 'b']);
     finish();
     await saving;
     await new Promise((resolve) => { setTimeout(resolve); });
@@ -201,7 +229,7 @@ test('undoing an edit while it is being saved is stored too', async () => {
 });
 
 test('after two saves in a row fail, the edits are still unsaved', async () => {
-    list.load(['a']);
+    load(['a']);
     let finish;
     saving = new Promise((resolve) => { finish = resolve; });
     accepts = false;

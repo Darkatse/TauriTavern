@@ -68,6 +68,7 @@ const REVERSE_PROXY_SOURCES = new Set([
     'moonshot',
     'zai',
     'xai',
+    'mistralai',
 ]);
 
 /**

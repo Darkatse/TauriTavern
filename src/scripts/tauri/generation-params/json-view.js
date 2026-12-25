@@ -27,6 +27,20 @@ export function serializeParams(items, custom) {
 }
 
 /**
+ * @param {string} text
+ * @returns {{ value: Record<string, unknown> } | { error: { kind: 'syntax', detail: string } }}
+ */
+export function parseObject(text) {
+    try {
+        const value = JSON.parse(text);
+        if (typeof value === 'object' && value !== null && !Array.isArray(value)) return { value };
+        return { error: { kind: 'syntax', detail: 'expected an object' } };
+    } catch (error) {
+        return { error: { kind: 'syntax', detail: error instanceof Error ? error.message : String(error) } };
+    }
+}
+
+/**
  * A catalog key with a value its control cannot hold is a custom parameter too: the text is the
  * final word, and the provider judges the value.
  *
@@ -41,16 +55,9 @@ export function serializeParams(items, custom) {
 export function parseParams(text, schema, current = {}, before = '{}') {
     /** @type {ParseError[]} */
     const errors = [];
-    /** @type {unknown} */
-    let parsed;
-    try {
-        parsed = JSON.parse(text);
-    } catch (error) {
-        return { values: new Map(), removed: [], custom: {}, errors: [{ kind: 'syntax', detail: error instanceof Error ? error.message : String(error) }] };
-    }
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-        return { values: new Map(), removed: [], custom: {}, errors: [{ kind: 'syntax', detail: 'expected an object' }] };
-    }
+    const result = parseObject(text);
+    if ('error' in result) return { values: new Map(), removed: [], custom: {}, errors: [result.error] };
+    const parsed = result.value;
 
     const shown = JSON.parse(before);
     const values = new Map();

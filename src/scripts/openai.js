@@ -921,7 +921,7 @@ function getAdditionalParametersStore(settings = oai_settings) {
     return settings.additional_parameters_by_source;
 }
 
-function getAdditionalParametersSourceKey(settings = oai_settings) {
+export function getAdditionalParametersSourceKey(settings = oai_settings) {
     if (settings.chat_completion_source !== chat_completion_sources.CUSTOM) {
         return settings.chat_completion_source || chat_completion_sources.OPENAI;
     }

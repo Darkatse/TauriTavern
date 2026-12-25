@@ -23,7 +23,15 @@ eventSource.on(event_types.APP_READY, () => {
 
 `ready` 只保证接口存在；清单由 Connection Manager 提供，在 `APP_READY` 之后读取（该事件过后再注册也会收到）。Connection Manager 停用时，`list`、`current` 与 `select` 抛出错误，不要当作清单为空。
 
-`listener` 可能在没有变化时调用，也可能在切换完成之前调用，因此每次重新读取。`select` 遇到不存在的 ID、未能完整应用或被更晚的选择取代时 reject；此时选中项可能已经改变，用 `current()` 确认。
+`listener` 可能在没有变化时调用，也可能在切换完成之前调用，因此每次重新读取。`select` 未能完整应用时 reject，此时选中项可能已经改变，用 `current()` 确认。
+
+需要区分的错误以固定的代码开头：
+
+| `error.message` 开头 | 含义 |
+| --- | --- |
+| `models.unavailable:` | Connection Manager 停用 |
+| `models.not_found:` | ID 不存在，选中项不变 |
+| `models.superseded:` | 更晚的选择取代了这一次，无需提示用户 |
 
 ## 条目
 
@@ -57,9 +65,11 @@ const start = await service.sendRequest(saved.id, messages, 512, { stream: true,
 for await (const { text } of start()) show(text); // text 是到目前为止的全文
 ```
 
-- 请求使用条目自己的地址、密钥、反代、提示词后处理与 Custom 端点附加参数。渠道不带预设，采样参数由第五个参数 `overridePayload` 传入。
+- 请求使用条目自己的地址、密钥、反代、提示词后处理与附加参数（请求头、附加与排除 body）。旧条目没有记录附加参数时，请求里不带。渠道不带预设，采样参数由第五个参数 `overridePayload` 传入。
 - 可以发送请求的条目以 `getSupportedProfiles()` 为准：`list()` 还包含 KoboldAI Classic、NovelAI 等该服务不支持的条目。`handleDropdown()` 只列出支持的条目，并随清单更新。
-- 已经使用这个服务的扩展无需修改。直接读取 `extensionSettings.connectionManager` 的 `profiles` 或 `selectedProfile` 的扩展只能看到连接配置，改用 `list()` 与 `current()`。
+- Azure OpenAI、Workers AI、AWS Bedrock 等来源的部分必填项（如地址、账户 ID、区域）不属于条目，保存在预设里。用这些来源时，在 `overridePayload` 中自行提供。
+- 已经使用这个服务的扩展无需修改。直接读取 `extensionSettings.connectionManager` 的 `profiles` 或 `selectedProfile` 的扩展只能看到连接配置；选中渠道模型时 `selectedProfile` 为 `null`。改用 `list()` 与 `current()`。
+- 斜杠命令 `/profile`、`/profile-get` 与 `/profile-genstream` 也接受渠道模型的 ID 与名称；选中渠道模型时，`/profile` 返回它的 ID。
 
 ## 读取模型的配置
 

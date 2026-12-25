@@ -9,7 +9,7 @@ const $ = window.jQuery;
 const openai = await load('scripts/openai.js');
 const { initPresetManager } = await load('scripts/preset-manager.js');
 const { Popup } = await load('scripts/popup.js');
-const { applyRequestHints, getCustomEndpoint, ownsUnrecordedHints, recordRequestHints } = await load('scripts/extensions/connection-manager/request-hints.js');
+const { applyRequestHints, claimRequestHints, getCustomEndpoint } = await load('scripts/extensions/connection-manager/request-hints.js');
 const live = openai.oai_settings;
 openai.initOpenAI();
 await initPresetManager();
@@ -97,13 +97,39 @@ test('custom headers stay with their endpoint', () => {
 
     enter(a);
     expect(headers()).toBe('Authorization: TEST-ONLY');
-    expect(ownsUnrecordedHints(b)).toBe(false);
-    expect(ownsUnrecordedHints(a)).toBe(true);
-    recordRequestHints(a);
+    expect(claimRequestHints([a, b], a)).toBe(true);
+    expect(b.adapterHints).toBeUndefined();
     enter(b);
     expect(headers()).toBe('');
     enter(a);
     expect(headers()).toBe('Authorization: TEST-ONLY');
+});
+
+test('items saved by an earlier version take over the parameters that are surely theirs', () => {
+    Object.assign(live, {
+        chat_completion_source: 'openai', custom_api_format: 'openai_compat', custom_url: 'http://a.test/v1',
+        additional_parameters_by_source: {
+            openai: { include_body: 'seed: 1' },
+            custom: { include_headers: 'X-Key: a' },
+            custom_claude_messages: { include_headers: 'X-Key: claude' },
+        },
+    });
+    const saved = (api, url, format, more) => ({ name: url, kind: 'tauritavern.modelTarget', mode: 'cc', api, 'api-url': url, 'custom-api-format': format, ...more });
+    const a = saved('custom', 'http://a.test/v1', 'openai_compat');
+    const b = saved('custom', 'http://b.test/v1', 'openai_compat');
+    const claude = saved('custom', 'http://claude.test', 'claude_messages');
+    const openaiChannel = saved('openai');
+    const profile = { name: 'P', mode: 'cc', api: 'openai' };
+    const recorded = saved('custom', 'http://a.test/v1', 'openai_compat', { adapterHints: { customIncludeHeaders: 'own' } });
+    const items = [a, b, claude, openaiChannel, profile, recorded];
+    expect(claimRequestHints(items, openaiChannel)).toBe(true);
+    expect(a.adapterHints.customIncludeHeaders).toBe('X-Key: a');
+    expect(b.adapterHints).toBeUndefined();
+    expect(claude.adapterHints.customIncludeHeaders).toBe('X-Key: claude');
+    expect(openaiChannel.adapterHints.customIncludeBody).toBe('seed: 1');
+    expect(profile.adapterHints).toBeUndefined();
+    expect(recorded.adapterHints.customIncludeHeaders).toBe('own');
+    expect(claimRequestHints(items, openaiChannel)).toBe(false);
 });
 
 test('the limits of a model do not outlast it, and never reach the preset', async () => {

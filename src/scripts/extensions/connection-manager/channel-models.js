@@ -25,13 +25,15 @@ async function fetchOfferedModels() {
     return [...new Set(usable.length > 0 ? usable : received)];
 }
 
-/** What the offered models depend on: all connection settings but those about models. */
-function connectionKey() {
-    const settings = Object.entries(settingsToUpdate)
+/** All connection settings but those about models. */
+function connectionSettings() {
+    return JSON.stringify(Object.entries(settingsToUpdate)
         .filter(([key, [, , , isConnection]]) => isConnection && !key.includes('model'))
-        .map(([, [, setting]]) => oai_settings[setting]);
-    return JSON.stringify([settings, getActiveSecretId()]);
+        .map(([, [, setting]]) => oai_settings[setting]));
 }
+
+/** What the offered models depend on. */
+const connectionKey = () => JSON.stringify([connectionSettings(), getActiveSecretId()]);
 
 /**
  * @param {string} icon Font Awesome name without `fa-`
@@ -57,24 +59,25 @@ function hideCustomModelFields() {
     }
 }
 
+/** @typedef {(models: string[]) => Promise<boolean>} SaveModels Stores a list; whether it did */
+
 /**
  * The model list of the API panel, at the place of the source's model control. Each model has its
  * own box; filling the last one adds an empty box below. A box's magnifier picks from the models
  * the connection offers, its paper plane sends that model a test message, and its radio button
  * selects the model in use.
  *
- * What the user changes in the list goes to `saveModels` at once. A list it does not take is a draft
- * until a Connection Manager item is saved, like the rest of the panel.
+ * What the user changes in the list is stored at once. A list that is not taken is a draft until a
+ * Connection Manager item is saved, like the rest of the panel.
  * @param {object} options
  * @param {(model: string) => Promise<unknown>} options.useModel Puts a model in use
  * @param {(model: string) => void} options.onModelInUse Called with the model in use, wherever it was set
- * @param {(models: string[]) => Promise<boolean>} options.saveModels Stores the list; whether it did
  * @param {() => void} options.onSourceChanged Called when another source is selected, to `load` its list
- * @returns {{ load: (models: string[]) => void, read: () => string[], current: () => string }} `load`
- *   shows a saved list, or only the model in use when it is empty; `read` returns the list and
- *   `current` the model in use
+ * @returns {{ load: (models: string[], save: SaveModels | null) => void, read: () => string[], current: () => string }}
+ *   `load` shows a saved list and where its changes go, or without one only the model in use; `read`
+ *   returns the list and `current` the model in use
  */
-export function installChannelModels({ useModel, onModelInUse, saveModels, onSourceChanged }) {
+export function installChannelModels({ useModel, onModelInUse, onSourceChanged }) {
     const block = document.createElement('div');
     block.id = 'tt_channel_models';
     const toolbar = document.createElement('div');
@@ -104,18 +107,22 @@ export function installChannelModels({ useModel, onModelInUse, saveModels, onSou
     let offeredBy = '';
     /** @type {HTMLInputElement | null} */
     let picking = null;
-    let saved = '';
-    /** The list the last completed save or load left in the settings. */
-    let stored = '';
+    /** Where changes go: the saved connection the list belongs to, or nowhere. @type {SaveModels | null} */
+    let saveModels = null;
+    /** The list as last handed to `saveModels`, or loaded. */
+    let submitted = '';
+    /** The list known to be stored. */
+    let confirmed = '';
     /** Counts the lists shown, so that a save that ends later leaves the next one alone. */
     let loads = 0;
-    /** Whether the list belongs to a saved connection, rather than showing only the model in use. */
-    let isSavedList = false;
+    /** Rows of models set elsewhere, which the user did not put in the list. @type {Set<HTMLInputElement>} */
+    const visiting = new Set();
 
     const boxes = () => [.../** @type {NodeListOf<HTMLInputElement>} */ (list.querySelectorAll('.tt-channel-model > .text_pole'))];
     const radioOf = (/** @type {HTMLInputElement} */ box) => /** @type {HTMLInputElement} */ (box.parentElement.querySelector('input[type="radio"]'));
     const inUse = () => boxes().find(box => radioOf(box).checked);
-    const read = () => [...new Set(boxes().map(box => box.value.trim()).filter(Boolean))];
+    const modelsOf = (/** @type {HTMLInputElement[]} */ from) => [...new Set(from.map(box => box.value.trim()).filter(Boolean))];
+    const read = () => modelsOf(boxes());
     const liveModel = () => String(oai_settings[getChatCompletionModelControl(oai_settings.chat_completion_source)?.settingKey] ?? '');
 
     function closePicker() {
@@ -146,14 +153,15 @@ export function installChannelModels({ useModel, onModelInUse, saveModels, onSou
 
     /** @returns {Promise<boolean>} Whether the connection offers any */
     async function loadOffered() {
-        const connection = connectionKey();
+        const settings = connectionSettings();
         status.textContent = t`Loading models…`;
         const models = await fetchOfferedModels();
+        renderStatus();
         // The panel shows another connection by now.
-        if (connectionKey() !== connection) return false;
+        if (connectionSettings() !== settings) return false;
         offered = models;
-        offeredBy = connection;
-        keepEmptyBox();
+        // Connecting stores a key just entered, which makes it the active one.
+        offeredBy = connectionKey();
         if (offered.length === 0) status.textContent = t`No models received. Check the connection, or enter a model ID.`;
         return offered.length > 0;
     }
@@ -177,6 +185,7 @@ export function installChannelModels({ useModel, onModelInUse, saveModels, onSou
             await drop(box);
             return;
         }
+        visiting.delete(box);
         keepEmptyBox();
         if (!inUse() || inUse() === box) await use(box);
         await save();
@@ -195,13 +204,13 @@ export function installChannelModels({ useModel, onModelInUse, saveModels, onSou
 
     /** Stores what the user changed. */
     async function save() {
-        const models = read();
+        const models = modelsOf(boxes().filter(box => !visiting.has(box)));
         const shown = loads;
         const text = models.join('\n');
         // An emptied list is still being edited.
-        if (models.length === 0 || text === saved) return;
+        if (!saveModels || models.length === 0 || text === submitted) return;
         // From here on, so that undoing a change that is still being saved counts as a change.
-        saved = text;
+        submitted = text;
         let isSaved = false;
         try {
             isSaved = await saveModels(models);
@@ -212,11 +221,11 @@ export function installChannelModels({ useModel, onModelInUse, saveModels, onSou
         if (shown !== loads) return;
         if (!isSaved) {
             // Unless a later edit took its place. The edit before may have failed too.
-            if (saved === text) saved = stored;
+            if (submitted === text) submitted = confirmed;
             return;
         }
-        stored = text;
-        keepEmptyBox();
+        confirmed = text;
+        renderStatus();
         if (!status.textContent) status.textContent = t`Model list saved.`;
     }
 
@@ -317,7 +326,12 @@ export function installChannelModels({ useModel, onModelInUse, saveModels, onSou
     function keepEmptyBox() {
         const last = boxes().at(-1);
         if (!last || last.value.trim()) addBox();
-        status.textContent = read().join('\n') === saved ? '' : t`Save above, or create a connection with "+", to keep this model list.`;
+        renderStatus();
+    }
+
+    /** Says whether anything in the list is not stored. */
+    function renderStatus() {
+        status.textContent = read().join('\n') === submitted ? '' : t`Save above, or create a connection with "+", to keep this model list.`;
     }
 
     /** Follows a model set elsewhere: it joins the list, or replaces a lone model that nothing saved. */
@@ -329,8 +343,9 @@ export function installChannelModels({ useModel, onModelInUse, saveModels, onSou
         const filled = boxes().filter(box => box.value.trim());
         let box = filled.find(other => other.value.trim() === model);
         if (!box) {
-            box = filled.length === 1 && !isSavedList ? filled[0] : boxes().find(other => !other.value.trim()) ?? addBox();
+            box = filled.length === 1 && !saveModels ? filled[0] : boxes().find(other => !other.value.trim()) ?? addBox();
             setModel(box, model);
+            visiting.add(box);
         }
         keepEmptyBox();
         radioOf(box).checked = true;
@@ -344,19 +359,20 @@ export function installChannelModels({ useModel, onModelInUse, saveModels, onSou
         syncModelInUse();
     }
 
-    function load(/** @type {string[]} */ models) {
+    function load(/** @type {string[]} */ models, /** @type {SaveModels | null} */ save) {
         loads++;
-        isSavedList = models.length > 0;
+        saveModels = save;
+        visiting.clear();
         // Another model of the same channel: nothing to rebuild.
-        if (isSavedList && read().join('\n') === models.join('\n')) {
+        if (saveModels && read().join('\n') === models.join('\n')) {
             closePicker();
             syncModelInUse();
         } else {
             fill(models);
         }
-        saved = read().join('\n');
-        stored = saved;
-        keepEmptyBox();
+        submitted = (saveModels ? models : read()).join('\n');
+        confirmed = submitted;
+        renderStatus();
     }
 
     /** Moves the list to the current source's model control. */
@@ -385,7 +401,7 @@ export function installChannelModels({ useModel, onModelInUse, saveModels, onSou
     });
     toolbar.append(heading, pullAll, iconButton('trash-can', t`Remove all but the model in use`, async () => {
         if (read().length > 1 && !await Popup.show.confirm(t`Keep only the model in use?`, t`The other models are removed from the list.`)) return;
-        fill([]);
+        fill([liveModel()].filter(Boolean));
         await save();
     }));
 

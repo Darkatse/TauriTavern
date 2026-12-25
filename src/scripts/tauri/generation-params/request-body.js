@@ -11,7 +11,7 @@
  * @typedef {{ kind: 'syntax', detail: string } | { kind: 'locked', key: string }} BodyError
  */
 
-import { isValid } from './json-view.js';
+import { isValid, parseObject } from './json-view.js';
 
 /** Fields the app itself depends on. They have their own controls. */
 const LOCKED_KEYS = new Set(['model', 'stream']);
@@ -99,20 +99,14 @@ export function diffBody(text, baseline, placeholders, changes, formFields) {
     const form = new Map();
     /** @type {BodyError[]} */
     const errors = [];
-    const result = () => ({ custom, excluded: [...excluded], form, errors });
+    const outcome = () => ({ custom, excluded: [...excluded], form, errors });
 
-    /** @type {any} */
-    let edited;
-    try {
-        edited = JSON.parse(text);
-    } catch (error) {
-        errors.push({ kind: 'syntax', detail: error instanceof Error ? error.message : String(error) });
-        return result();
+    const parsed = parseObject(text);
+    if ('error' in parsed) {
+        errors.push(parsed.error);
+        return outcome();
     }
-    if (typeof edited !== 'object' || edited === null || Array.isArray(edited)) {
-        errors.push({ kind: 'syntax', detail: 'expected an object' });
-        return result();
-    }
+    const edited = parsed.value;
 
     const shown = buildShownBody(baseline, placeholders, changes);
     for (const key of new Set([...Object.keys(shown), ...Object.keys(edited)])) {
@@ -154,5 +148,5 @@ export function diffBody(text, baseline, placeholders, changes, formFields) {
             }
         }
     }
-    return result();
+    return outcome();
 }
