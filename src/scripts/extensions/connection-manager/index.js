@@ -1454,7 +1454,8 @@ export async function init() {
      */
     async function saveChannelModels(/** @type {string[]} */ models) {
         const channel = listedChannel;
-        if (!channel) return false;
+        // With no channel selected, the list of the last one stays as a draft.
+        if (!channel || !getSelectedItem()) return false;
         const shown = /** @type {LlmModelTarget} */ ({ mode: channel.mode });
         await readModelTargetRoute(shown);
         if (listedChannel !== channel || getSelectedItem()?.item !== channel) {

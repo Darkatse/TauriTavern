@@ -103,6 +103,8 @@ export function installChannelModels({ useModel, onModelInUse, saveModels, onSou
     /** @type {HTMLInputElement | null} */
     let picking = null;
     let saved = '';
+    /** The list the last completed save or load left in the settings. */
+    let stored = '';
     /** Counts the lists shown, so that a save that ends later leaves the next one alone. */
     let loads = 0;
     /** Whether the list belongs to a saved connection, rather than showing only the model in use. */
@@ -192,11 +194,10 @@ export function installChannelModels({ useModel, onModelInUse, saveModels, onSou
     /** Stores what the user changed. */
     async function save() {
         const models = read();
-        const before = saved;
         const shown = loads;
         const text = models.join('\n');
         // An emptied list is still being edited.
-        if (models.length === 0 || text === before) return;
+        if (models.length === 0 || text === saved) return;
         // From here on, so that undoing a change that is still being saved counts as a change.
         saved = text;
         let isSaved = false;
@@ -208,10 +209,11 @@ export function installChannelModels({ useModel, onModelInUse, saveModels, onSou
         }
         if (shown !== loads) return;
         if (!isSaved) {
-            // Unless a later edit took its place.
-            if (saved === text) saved = before;
+            // Unless a later edit took its place. The edit before may have failed too.
+            if (saved === text) saved = stored;
             return;
         }
+        stored = text;
         keepEmptyBox();
         if (!status.textContent) status.textContent = t`Model list saved.`;
     }
@@ -351,6 +353,7 @@ export function installChannelModels({ useModel, onModelInUse, saveModels, onSou
             fill(models);
         }
         saved = read().join('\n');
+        stored = saved;
         keepEmptyBox();
     }
 

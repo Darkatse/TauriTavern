@@ -182,3 +182,18 @@ test('undoing an edit while it is being saved is stored too', async () => {
     part(1, '.tt-channel-remove')[0].click();
     await expect.poll(() => stored.at(-1)).toEqual(['a']);
 });
+
+test('after two saves in a row fail, the edits are still unsaved', async () => {
+    list.load(['a']);
+    let finish;
+    saving = new Promise((resolve) => { finish = resolve; });
+    accepts = false;
+    type(1, 'b');
+    type(2, 'c');
+    finish();
+    await saving;
+    await new Promise((resolve) => { setTimeout(resolve); });
+    accepts = true;
+    part(2, '.tt-channel-remove')[0].click();
+    await expect.poll(() => stored.at(-1)).toEqual(['a', 'b']);
+});
