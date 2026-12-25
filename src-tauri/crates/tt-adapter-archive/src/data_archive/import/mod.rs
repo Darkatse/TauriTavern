@@ -75,10 +75,7 @@ pub(crate) fn run_import_data_archive(
     report_progress("normalizing", 90.0, "Normalizing archive layout");
     extract::normalize_staged_archive(&staged_archive, &layout, &normalized_root, is_cancelled)?;
     drop(staged_archive);
-    prepare_user_data(
-        &normalized_root.join(IMPORT_TARGET_USER_HANDLE),
-        &data_root.join(IMPORT_TARGET_USER_HANDLE),
-    )?;
+    prepare_user_data(&normalized_root, data_root)?;
 
     report_progress("applying", 92.0, "Merging data directory");
     ensure_not_cancelled(is_cancelled)?;

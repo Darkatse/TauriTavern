@@ -190,10 +190,11 @@ impl AgentRuntimeService {
             .resolve_session_profile(dto.profile, self.tool_registry.catalog())
             .await?;
         let effective_skills = self.resolve_session_skills(&profile).await?;
-        let request = admit_prompt_snapshot(&dto.prompt_snapshot, &profile.context)?;
+        let mut prompt_snapshot = dto.prompt_snapshot;
+        let request = admit_prompt_snapshot(&mut prompt_snapshot, &profile.context)?;
         let mut assembly_request = dto.prompt_assembly_request;
         let prompt_snapshot = attach_frozen_run_input_snapshot(
-            dto.prompt_snapshot,
+            prompt_snapshot,
             Some(std::mem::take(
                 &mut assembly_request.frozen_run_input_snapshot,
             )),

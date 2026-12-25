@@ -269,8 +269,8 @@ impl AgentRuntimeService {
 
         match host_result {
             Ok(result) => {
-                let admitted = match admit_prompt_snapshot(&result.prompt_snapshot, &context_policy)
-                {
+                let mut prompt_snapshot = result.prompt_snapshot;
+                let admitted = match admit_prompt_snapshot(&mut prompt_snapshot, &context_policy) {
                     Ok(request) => request,
                     Err(error) => {
                         self.event(
@@ -298,13 +298,11 @@ impl AgentRuntimeService {
                     .await?
                     .write_text(
                         &snapshot_path,
-                        &serde_json::to_string_pretty(&result.prompt_snapshot).map_err(
-                            |error| {
-                                ApplicationError::InternalError(format!(
-                                    "agent.prompt_assembly_snapshot_serialize_failed: {error}"
-                                ))
-                            },
-                        )?,
+                        &serde_json::to_string_pretty(&prompt_snapshot).map_err(|error| {
+                            ApplicationError::InternalError(format!(
+                                "agent.prompt_assembly_snapshot_serialize_failed: {error}"
+                            ))
+                        })?,
                         WorkspaceWriteGuard::Unchecked,
                     )
                     .await?;

@@ -100,16 +100,17 @@ pub(super) fn append_runtime_catalogs_text(
 }
 
 pub(super) fn admit_prompt_snapshot(
-    prompt_snapshot: &Value,
+    prompt_snapshot: &mut Value,
     context_policy: &AgentContextPolicy,
 ) -> Result<AgentPromptRequest, ApplicationError> {
-    let request = request_from_prompt_snapshot(prompt_snapshot)?;
+    let request = take_prompt_request(prompt_snapshot)?;
     validate_prompt_snapshot_context_policy(prompt_snapshot, context_policy)?;
     Ok(request)
 }
 
-pub(super) fn request_from_prompt_snapshot(
-    prompt_snapshot: &Value,
+/// Takes the messages out of the snapshot; a Run stores what is left.
+pub(super) fn take_prompt_request(
+    prompt_snapshot: &mut Value,
 ) -> Result<AgentPromptRequest, ApplicationError> {
     let (mut payload, messages) = if let Some(parameters) =
         prompt_snapshot.get("generationParameters")
@@ -122,8 +123,11 @@ pub(super) fn request_from_prompt_snapshot(
         if payload.contains_key("messages") || payload.contains_key("prompt") {
             return Err(ApplicationError::ValidationError("agent.duplicate_prompt_messages: generationParameters must not contain messages or prompt".into()));
         }
-        let messages = match prompt_snapshot.get("messages") {
-            Some(Value::Array(messages)) => messages.clone(),
+        let messages = match prompt_snapshot
+            .as_object_mut()
+            .and_then(|snapshot| snapshot.remove("messages"))
+        {
+            Some(Value::Array(messages)) => messages,
             Some(_) => {
                 return Err(ApplicationError::ValidationError(
                     "agent.invalid_prompt_messages: messages must be an array".into(),
@@ -137,13 +141,13 @@ pub(super) fn request_from_prompt_snapshot(
         };
         (payload, messages)
     } else {
-        let mut payload = find_payload_object(prompt_snapshot).ok_or_else(|| {
+        let payload = find_payload_object(prompt_snapshot).ok_or_else(|| {
             ApplicationError::ValidationError(
                 "agent.invalid_prompt_snapshot: expected a prompt snapshot".into(),
             )
         })?;
-        let messages = messages_from_payload(&mut payload)?;
-        (payload, messages)
+        let messages = messages_from_payload(payload)?;
+        (payload.clone(), messages)
     };
     let messages = prompt_messages(messages)?;
     if payload.contains_key("tool_choice") {
@@ -284,25 +288,23 @@ pub(super) fn request_summary(request: &AgentModelRequest) -> Value {
     })
 }
 
-fn find_payload_object(value: &Value) -> Option<Map<String, Value>> {
-    let object = value.as_object()?;
-
-    for key in [
+fn find_payload_object(value: &mut Value) -> Option<&mut Map<String, Value>> {
+    let object = value.as_object_mut()?;
+    let nested = [
         "chatCompletionPayload",
         "chat_completion_payload",
         "generateData",
         "generate_data",
-    ] {
-        if let Some(payload) = object.get(key).and_then(Value::as_object) {
-            return Some(payload.clone());
+    ]
+    .into_iter()
+    .find(|key| object.get(*key).is_some_and(Value::is_object));
+
+    match nested {
+        Some(key) => object.get_mut(key).and_then(Value::as_object_mut),
+        None => {
+            (object.contains_key("messages") || object.contains_key("prompt")).then_some(object)
         }
     }
-
-    if object.contains_key("messages") || object.contains_key("prompt") {
-        return Some(object.clone());
-    }
-
-    None
 }
 
 fn messages_from_payload(payload: &mut Map<String, Value>) -> Result<Vec<Value>, ApplicationError> {
@@ -414,7 +416,7 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        STABLE_CHAT_ID_FIELD, prepare_agent_tool_request, request_from_prompt_snapshot,
+        STABLE_CHAT_ID_FIELD, prepare_agent_tool_request, take_prompt_request,
         validate_prompt_snapshot_context_policy,
     };
     use tt_domain::models::agent::profile::ResolvedAgentProfile;
@@ -422,13 +424,13 @@ mod tests {
 
     #[test]
     fn rejects_external_tool_choice_even_when_null() {
-        let prompt_snapshot = json!({
+        let error = take_prompt_request(&mut json!({
             "chatCompletionPayload": {
                 "messages": [{ "role": "user", "content": "hello" }],
                 "tool_choice": null
             }
-        });
-        let error = request_from_prompt_snapshot(&prompt_snapshot).expect_err("tool_choice fails");
+        }))
+        .expect_err("tool_choice fails");
         assert!(
             error
                 .to_string()
@@ -438,7 +440,7 @@ mod tests {
 
     #[test]
     fn responses_websocket_mode_is_an_explicit_agent_transport() {
-        let request = request_from_prompt_snapshot(&json!({
+        let request = take_prompt_request(&mut json!({
             "chatCompletionPayload": {
                 "chat_completion_source": "custom",
                 "custom_api_format": "openai_responses",
@@ -466,7 +468,7 @@ mod tests {
 
     #[test]
     fn agent_requests_carry_the_run_chat_identity() {
-        let request = request_from_prompt_snapshot(&json!({
+        let request = take_prompt_request(&mut json!({
             "chatCompletionPayload": {
                 "chat_completion_source": "opencode",
                 "messages": [{ "role": "user", "content": "hello" }]
@@ -489,7 +491,7 @@ mod tests {
 
     #[test]
     fn responses_websocket_mode_rejects_other_provider_formats() {
-        let request = request_from_prompt_snapshot(&json!({
+        let request = take_prompt_request(&mut json!({
             "chatCompletionPayload": {
                 "chat_completion_source": "custom",
                 "custom_api_format": "openai_compat",
@@ -517,7 +519,7 @@ mod tests {
 
     #[test]
     fn internal_agent_prompt_marker_is_rejected() {
-        let error = request_from_prompt_snapshot(&json!({
+        let error = take_prompt_request(&mut json!({
             "chatCompletionPayload": {
                 "messages": [
                     agent_system_marker(),

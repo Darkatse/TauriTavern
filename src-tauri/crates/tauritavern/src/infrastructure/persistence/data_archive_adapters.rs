@@ -8,8 +8,10 @@ use tauri::Manager;
 use uuid::Uuid;
 
 use crate::infrastructure::paths::RuntimePaths;
+use tt_adapter_media::persona_cards::migrate_personas;
 use tt_adapter_storage_core::file_system::DataDirectory;
 use tt_adapter_storage_core::validate_user_settings_blocking;
+use tt_adapter_storage_userdata::migrate_agent_prompt_snapshots;
 use tt_domain::errors::DomainError;
 use tt_ports::data_archive::{
     DataArchiveFileGateway, DataRootInitializer, ExportArchiveExecutionRequest,
@@ -20,11 +22,14 @@ const EXPORT_RETENTION: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Runs on an archive's staged files: settings the app could not load never replace the target's.
 pub(crate) fn prepare_imported_user_data(
-    user_root: &Path,
-    target_user_root: &Path,
+    staged_root: &Path,
+    target_root: &Path,
 ) -> Result<(), DomainError> {
-    validate_user_settings_blocking(user_root)?;
-    tt_adapter_media::persona_cards::migrate_personas(user_root, target_user_root)
+    let staged = DataDirectory::new(staged_root.to_path_buf());
+    let target = DataDirectory::new(target_root.to_path_buf());
+    validate_user_settings_blocking(staged.default_user())?;
+    migrate_personas(staged.default_user(), target.default_user())?;
+    migrate_agent_prompt_snapshots(staged.agent_workspaces())
 }
 
 pub(crate) struct TauriDataArchiveFileGateway {

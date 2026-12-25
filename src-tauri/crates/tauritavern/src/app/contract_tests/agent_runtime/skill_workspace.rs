@@ -173,14 +173,21 @@ async fn agent_runtime_parent_and_child_read_their_own_skill_binding() {
         assert!(!content.contains(other), "{content}");
     }
 
-    let original = read_workspace_json(
+    let root = read_workspace_json(
         &fixture.agent_repository,
         &run.id,
         "input/prompt_snapshot.json",
     )
     .await;
-    assert_eq!(
-        original["chatCompletionPayload"]["messages"][0]["content"],
-        "Follow the writer's rules."
-    );
+    assert!(root["chatCompletionPayload"].get("messages").is_none());
+    assert!(root["frozenRunInputSnapshot"].is_object());
+    let child_id = requests[1].provider_state["invocationId"].as_str().unwrap();
+    let child = read_workspace_json(
+        &fixture.agent_repository,
+        &run.id,
+        &format!("input/invocations/{child_id}/prompt_snapshot.json"),
+    )
+    .await;
+    assert!(child.get("messages").is_none());
+    assert!(child["generationParameters"].is_object());
 }

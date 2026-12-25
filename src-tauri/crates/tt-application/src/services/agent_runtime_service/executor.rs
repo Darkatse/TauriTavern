@@ -201,11 +201,11 @@ impl AgentRuntimeService {
     pub async fn execute_agent_loop_run_inner(
         self: &Arc<Self>,
         run_id: &str,
-        prompt_snapshot: Value,
+        mut prompt_snapshot: Value,
         resolved_profile: ResolvedAgentProfile,
         cancel: &mut AgentCancelReceiver,
     ) -> Result<(), ApplicationError> {
-        let request = super::prompt_snapshot::request_from_prompt_snapshot(&prompt_snapshot)?;
+        let request = super::prompt_snapshot::take_prompt_request(&mut prompt_snapshot)?;
         let mut state = RunExecutionState::default();
         let run = self.run_repository.load_run(run_id).await?;
         let effective_skills = match &run.target {

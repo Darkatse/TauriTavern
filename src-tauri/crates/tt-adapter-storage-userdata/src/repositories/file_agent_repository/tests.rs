@@ -1571,4 +1571,5 @@ async fn persistent_workspace_commits_parallel_branch_states() {
 
 mod workspace_fs;
 
+mod prompt_snapshot_migration;
 mod session;

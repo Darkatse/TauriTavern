@@ -32,7 +32,9 @@ use tt_adapter_storage_userdata::FileAgentProfileRepository;
 use tt_adapter_storage_userdata::FileAgentRepository;
 use tt_adapter_storage_userdata::FileCharacterRepository;
 use tt_adapter_storage_userdata::FileWorldInfoRepository;
-use tt_adapter_storage_userdata::{FileSkillRepository, FileSpriteRepository};
+use tt_adapter_storage_userdata::{
+    FileSkillRepository, FileSpriteRepository, migrate_agent_prompt_snapshots,
+};
 use tt_adapter_tokenization::MiktikTokenizerRepository;
 use tt_adapter_vector::{CandleLocalEmbeddingRepository, RedbVectorRepository};
 use tt_domain::errors::DomainError;
@@ -172,8 +174,14 @@ pub(in crate::app::composition) async fn prepare_user_data(
     // Materialize settings sections before background sync can scan the data directory.
     settings_repository.load_user_settings().await?;
     let user_root = data_directory.default_user().to_path_buf();
+    let agent_workspaces = data_directory.agent_workspaces().to_path_buf();
     tokio::task::spawn_blocking(move || {
-        tt_adapter_media::persona_cards::migrate_personas(&user_root, &user_root)
+        tt_adapter_media::persona_cards::migrate_personas(&user_root, &user_root)?;
+        // Old snapshots still read, so a failure waits for the next start.
+        if let Err(error) = migrate_agent_prompt_snapshots(&agent_workspaces) {
+            tracing::warn!(%error, "Agent prompt snapshots were not migrated");
+        }
+        Ok(())
     })
     .await
     .map_err(|error| DomainError::InternalError(error.to_string()))?
@@ -336,7 +344,7 @@ pub(super) async fn build(
     );
 
     let file_agent_repository = Arc::new(FileAgentRepository::new(
-        data_root.join("_tauritavern").join("agent-workspaces"),
+        data_directory.agent_workspaces().to_path_buf(),
     ));
     let agent_run_repository: Arc<dyn AgentRunRepository> = file_agent_repository.clone();
     let agent_session_repository: Arc<dyn AgentSessionRepository> = file_agent_repository.clone();

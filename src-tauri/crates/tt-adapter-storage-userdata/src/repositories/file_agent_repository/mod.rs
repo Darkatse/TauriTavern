@@ -4,6 +4,7 @@ mod invocation_store;
 mod lifecycle_store;
 mod paths;
 mod persistent_store;
+mod prompt_snapshot_migration;
 mod records;
 mod run_prune_store;
 mod run_record;
@@ -21,6 +22,7 @@ use std::sync::Weak;
 
 use tokio::sync::{Mutex, RwLock};
 
+pub use prompt_snapshot_migration::migrate_agent_prompt_snapshots;
 use records::Records;
 
 pub struct FileAgentRepository {

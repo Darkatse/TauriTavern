@@ -13,6 +13,7 @@ pub struct DataDirectory {
     root: PathBuf,
     default_user: PathBuf,
     tauritavern: PathBuf,
+    agent_workspaces: PathBuf,
     extension_sources: PathBuf,
     local_extension_sources: PathBuf,
     global_extension_sources: PathBuf,
@@ -32,6 +33,7 @@ impl DataDirectory {
     pub fn new(root: PathBuf) -> Self {
         let default_user = root.join("default-user");
         let tauritavern = root.join("_tauritavern");
+        let agent_workspaces = tauritavern.join("agent-workspaces");
         let extension_sources = tauritavern.join("extension-sources");
         let local_extension_sources = extension_sources.join("local");
         let global_extension_sources = extension_sources.join("global");
@@ -51,6 +53,7 @@ impl DataDirectory {
             root,
             default_user,
             tauritavern,
+            agent_workspaces,
             extension_sources,
             local_extension_sources,
             global_extension_sources,
@@ -142,6 +145,10 @@ impl DataDirectory {
     /// Get the data root directory
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    pub fn agent_workspaces(&self) -> &Path {
+        &self.agent_workspaces
     }
 
     /// Get the extension source state root directory
