@@ -146,13 +146,7 @@ impl CharacterRepository for FileCharacterRepository {
     }
 
     async fn delete(&self, name: &str, delete_chats: bool) -> Result<(), DomainError> {
-        let file_path = self.get_character_path(name);
-        if !file_path.exists() {
-            return Err(DomainError::NotFound(format!(
-                "Character not found: {}",
-                name
-            )));
-        }
+        let file_path = self.existing_character_path(name)?;
         let chat_dir = if delete_chats {
             match self.resolve_chat_directory(name).await {
                 Ok(path) => Some(path),
@@ -213,14 +207,7 @@ impl CharacterRepository for FileCharacterRepository {
         avatar_path: Option<&Path>,
         crop: Option<ImageCrop>,
     ) -> Result<(), DomainError> {
-        let file_path = self.get_character_path(name);
-
-        if !file_path.exists() {
-            return Err(DomainError::NotFound(format!(
-                "Character not found: {}",
-                name
-            )));
-        }
+        let file_path = self.existing_character_path(name)?;
 
         let card_json = Arc::new(card_json);
         let image = if let Some(avatar_path) = avatar_path {
@@ -245,13 +232,7 @@ impl CharacterRepository for FileCharacterRepository {
     async fn rename(&self, old_name: &str, new_name: &str) -> Result<String, DomainError> {
         self.ensure_directory_exists().await?;
 
-        let old_path = self.get_character_path(old_name);
-        if !old_path.exists() {
-            return Err(DomainError::NotFound(format!(
-                "Character not found: {}",
-                old_name
-            )));
-        }
+        let old_path = self.existing_character_path(old_name)?;
 
         let new_name = new_name.trim();
         let target_file_stem = self.resolve_renamed_file_stem(new_name, old_name)?;
@@ -305,13 +286,7 @@ impl CharacterRepository for FileCharacterRepository {
         self.ensure_directory_exists().await?;
 
         let source_file_stem = Self::normalize_character_file_stem(name)?;
-        let source_path = self.get_character_path(&source_file_stem);
-        if !source_path.exists() {
-            return Err(DomainError::NotFound(format!(
-                "Character not found: {}",
-                source_file_stem
-            )));
-        }
+        let source_path = self.existing_character_path(&source_file_stem)?;
 
         let target_file_stem = self.next_duplicate_file_stem(&source_file_stem)?;
         let target_path = self.get_character_path(&target_file_stem);
@@ -352,12 +327,7 @@ impl CharacterRepository for FileCharacterRepository {
                 "Character storage identity is invalid".to_string(),
             ));
         }
-        if !self.get_character_path(name).exists() {
-            return Err(DomainError::NotFound(format!(
-                "Character not found: {}",
-                name
-            )));
-        }
+        self.existing_character_path(name)?;
 
         self.import_character_file(
             file_path,
@@ -370,15 +340,7 @@ impl CharacterRepository for FileCharacterRepository {
     }
 
     async fn read_character_card_json(&self, name: &str) -> Result<String, DomainError> {
-        let file_path = self.get_character_path(name);
-        if !file_path.exists() {
-            return Err(DomainError::NotFound(format!(
-                "Character not found: {}",
-                name
-            )));
-        }
-
-        read_character_data_from_png_file(&file_path).await
+        read_character_data_from_png_file(&self.existing_character_path(name)?).await
     }
 
     async fn export_character_png_bytes(
@@ -386,13 +348,7 @@ impl CharacterRepository for FileCharacterRepository {
         name: &str,
         card_json: String,
     ) -> Result<Vec<u8>, DomainError> {
-        let file_path = self.get_character_path(name);
-        if !file_path.exists() {
-            return Err(DomainError::NotFound(format!(
-                "Character not found: {}",
-                name
-            )));
-        }
+        let file_path = self.existing_character_path(name)?;
 
         run_blocking(move || {
             let mut png = Vec::new();

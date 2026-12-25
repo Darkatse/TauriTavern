@@ -152,6 +152,16 @@ impl FileCharacterRepository {
         self.characters_dir.join(format!("{}.png", name))
     }
 
+    pub(super) fn existing_character_path(&self, name: &str) -> Result<PathBuf, DomainError> {
+        let path = self.get_character_path(name);
+        if !path.exists() {
+            return Err(DomainError::NotFound(format!(
+                "Character not found: {name}"
+            )));
+        }
+        Ok(path)
+    }
+
     pub(crate) fn chat_directory_for(chats_dir: &Path, name: &str) -> PathBuf {
         chats_dir.join(name)
     }
