@@ -43,6 +43,7 @@ export function createInAppAgentController({ agent, selection }: { agent: Agent;
     };
     const listeners = new Set<() => void>();
     const drafts = new Map<string | null, string>();
+    let sentDraft: TauriTavernAgentSessionRunHandle | null = null;
     const responses = new Map<string, TauriTavernAgentRunLiveResponse>();
     let disposed = false;
     let selectionEpoch = 0;
@@ -67,6 +68,10 @@ export function createInAppAgentController({ agent, selection }: { agent: Agent;
     function remember(): void {
         // A preference failure is visible, but cannot undo a created Session or a send.
         try { selection.save(snapshot.sessionId); } catch (error) { reportError(error); }
+    }
+    function releaseDraft(): void {
+        if (!sentDraft) return;
+        drafts.delete(sentDraft.sessionId); sentDraft = null;
     }
     function upsertSession(session: TauriTavernAgentSession): void {
         const sessions = snapshot.sessions.filter(item => item.id !== session.id).concat(session);
@@ -159,7 +164,10 @@ export function createInAppAgentController({ agent, selection }: { agent: Agent;
             incoming = mergeMessages(incoming, page.messages); cursor = page.nextBeforeSeq;
         }
         const reachesBack = (incoming[0]?.seq ?? Infinity) < (snapshot.messages[0]?.seq ?? Infinity);
-        publish({ messages: mergeMessages(snapshot.messages, incoming), ...(reachesBack ? { nextBeforeSeq: cursor } : {}) });
+        const messages = mergeMessages(snapshot.messages, incoming);
+        // In the same update, so the text is never in both places or in neither.
+        if (messages.some(entry => entry.runId === sentDraft?.runId)) releaseDraft();
+        publish({ messages, ...(reachesBack ? { nextBeforeSeq: cursor } : {}) });
         const latest = snapshot.messages.at(-1);
         const observedAt = snapshot.run?.createdAt;
         // A run that saved no message, such as a compaction that failed, stays current until a newer message.
@@ -239,7 +247,7 @@ export function createInAppAgentController({ agent, selection }: { agent: Agent;
             if (snapshot.sessionId === sessionId) await refresh();
             return handle;
         } catch (error) { reportError(error); throw error; }
-        finally { publish({ startingSessionId: undefined }); }
+        finally { releaseDraft(); publish({ startingSessionId: undefined }); }
     }
     function assertSendable(text: string): void {
         assertOpen();
@@ -308,9 +316,8 @@ export function createInAppAgentController({ agent, selection }: { agent: Agent;
             assertSendable(text);
             drafts.set(snapshot.sessionId, text);
             return start(async sessionId => {
-                const handle = await agent.sessions.send({ sessionId, text });
-                drafts.delete(sessionId); publish({});
-                return handle;
+                sentDraft = await agent.sessions.send({ sessionId, text });
+                return sentDraft;
             });
         },
         async editMessage(seq: number, text: string) {

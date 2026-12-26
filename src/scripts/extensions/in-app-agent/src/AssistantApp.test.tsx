@@ -141,6 +141,26 @@ test('one message is edited in place and sent from there; Escape leaves the edit
     drawer.dispose();
 });
 
+test('a sent text flies from the composer into its bubble, and only one of them is ever visible', async () => {
+    document.body.innerHTML = '<div id="advanced-formatting-button" class="drawer"><div class="drawer-toggle"><div class="drawer-icon"></div></div><div id="AdvancedFormatting" class="drawer-content openDrawer"></div></div>';
+    const drawer = installAssistantDrawer(drawers);
+    const h = harness();
+    h.publish({ draft: 'A question', startingSessionId: 'session' });
+    render(<AssistantApp controller={h.controller} actions={h.actions} drawer={drawer} />, { container: drawer.mount });
+    const field = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message the app assistant' }).getBoundingClientRect();
+    act(() => h.publish({ draft: '', messages: [
+        { seq: 1, runId: 'run', createdAt: '', message: { role: 'user', providerMetadata: null, parts: [{ type: 'text', text: 'A question' }] } },
+    ] }));
+    const bubble = drawer.mount.querySelector<HTMLElement>('[data-message-seq="1"] > .ttia-user-text')!;
+    const flight = drawer.mount.querySelector<HTMLElement>('.ttia-flight')!;
+    expect(flight.textContent).toBe('A question');
+    expect(flight.getBoundingClientRect().bottom).toBeGreaterThan(field.top);
+    expect(getComputedStyle(bubble).visibility).toBe('hidden');
+    await waitFor(() => expect(drawer.mount.querySelector('.ttia-flight')).toBeNull());
+    expect(getComputedStyle(bubble).visibility).toBe('visible');
+    drawer.dispose();
+});
+
 test('forks are listed under their conversation, and the oldest one leads after it is deleted', () => {
     const h = harness();
     const session = (id: string, title: string, day: number, forkedFrom: string | null): TauriTavernAgentSession =>
@@ -161,15 +181,15 @@ test('reasoning precedes the answer and stays expanded when history replaces the
     const h = harness();
     const response: TauriTavernAgentRunLiveResponse = { invocationId: 'root', invocationExitPolicy: 'reply_allowed', round: 1, attempt: 1, text: 'Answer', reasoning: 'Evidence', toolIds: [] };
     h.publish({ run: { runId: 'run', active: true, status: 'calling_model' }, responses: [response] });
-    const view = render(<Transcript snapshot={h.snapshot} controller={h.controller} actions={h.actions} modelReady visible />);
+    const view = render(<Transcript snapshot={h.snapshot} controller={h.controller} actions={h.actions} composer={{ current: null }} modelReady visible />);
     fireEvent.click(screen.getByRole('button', { name: 'Thinking…' }));
     h.publish({ responses: [], messages: [{ seq: 2, runId: 'run', createdAt: '', origin: { invocationId: 'root', round: 1 },
         message: { role: 'assistant', providerMetadata: null, parts: [{ type: 'text', text: 'Answer' }, { type: 'reasoning', text: 'Evidence', provider_metadata: null }] } }] });
-    view.rerender(<Transcript snapshot={h.snapshot} controller={h.controller} actions={h.actions} modelReady visible />);
+    view.rerender(<Transcript snapshot={h.snapshot} controller={h.controller} actions={h.actions} composer={{ current: null }} modelReady visible />);
     expect(screen.getByRole('button', { name: 'Thought process' }).getAttribute('aria-expanded')).toBe('true');
     expect(screen.getByRole('button', { name: 'Thought process' }).compareDocumentPosition(screen.getByText('Answer')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     view.unmount();
-    render(<Transcript snapshot={h.snapshot} controller={h.controller} actions={h.actions} modelReady visible />);
+    render(<Transcript snapshot={h.snapshot} controller={h.controller} actions={h.actions} composer={{ current: null }} modelReady visible />);
     expect(screen.getByRole('button', { name: 'Thought process' }).compareDocumentPosition(screen.getByText('Answer')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
@@ -217,7 +237,7 @@ test('run bars keep answers visible and let older replies reopen reasoning even 
         entry(5, 'run', 'assistant', [call], '2026-09-22T10:00:05Z'),
         entry(6, 'run', 'assistant', [{ type: 'reasoning', text: 'Evidence', provider_metadata: null }, { type: 'text', text: 'Final answer' }], '2026-09-22T10:03:18Z'),
     ] });
-    render(<Transcript snapshot={h.snapshot} controller={h.controller} actions={h.actions} modelReady visible />);
+    render(<Transcript snapshot={h.snapshot} controller={h.controller} actions={h.actions} composer={{ current: null }} modelReady visible />);
     const bars = screen.getAllByRole('button', { name: /Worked for/ });
     expect(bars.length).toBe(2);
     expect(bars[0]?.getAttribute('aria-expanded')).toBe('false');
@@ -247,7 +267,7 @@ test('reused provider call IDs keep each round’s result with its own call', ()
     const call = { type: 'toolCall' as const, call: { callId: 'tool_call_0', toolId: 'extension/in-app-agent:app.evaluate', arguments: { code: 'return 1' }, providerMetadata: {} } };
     const result = (content: string) => ({ type: 'toolResult' as const, result: { callId: 'tool_call_0', toolId: call.call.toolId, content, structured: null, isError: false, resourceRefs: [] } });
     h.publish({ messages: [entry(1, 1, call), entry(2, 1, result('first result')), entry(3, 2, call), entry(4, 2, result('second result'))] });
-    render(<Transcript snapshot={h.snapshot} controller={h.controller} actions={h.actions} modelReady visible />);
+    render(<Transcript snapshot={h.snapshot} controller={h.controller} actions={h.actions} composer={{ current: null }} modelReady visible />);
     const [first, second] = screen.getAllByRole('article');
     if (!first || !second) throw new Error('Expected both model rounds');
     fireEvent.click(within(first).getByRole('button', { name: /Run page script/ }));
@@ -257,12 +277,15 @@ test('reused provider call IDs keep each round’s result with its own call', ()
     expect(within(second).getByText('second result')).toBeTruthy();
 });
 
-function renderTranscript(h: ReturnType<typeof harness>) {
+const textEntry = (seq: number, runId: string, role: 'user' | 'assistant', text: string): TauriTavernAgentSessionMessage => ({
+    seq, runId, createdAt: '', message: { role, providerMetadata: null, parts: [{ type: 'text', text }] },
+});
+function renderTranscript(h: ReturnType<typeof harness>, composer: HTMLTextAreaElement | null = null) {
     const container = document.createElement('div');
     container.className = 'ttia-root ttia-history-area';
     container.style.height = '240px';
     document.body.append(container);
-    const ui = () => <Transcript snapshot={h.snapshot} controller={h.controller} actions={h.actions} modelReady visible />;
+    const ui = () => <Transcript snapshot={h.snapshot} controller={h.controller} actions={h.actions} composer={{ current: composer }} modelReady visible />;
     const view = render(ui(), { container });
     return { root: screen.getByRole('region', { name: 'Conversation' }), container: view.container, rerender: () => view.rerender(ui()) };
 }
@@ -306,15 +329,12 @@ test('paging skips collapsed rows, preserves the visible anchor, and never follo
 
 test('an edited message is followed although its seq is not new', () => {
     const h = harness();
-    const entry = (seq: number, runId: string, role: 'user' | 'assistant', text: string): TauriTavernAgentSessionMessage => ({
-        seq, runId, createdAt: '', message: { role, providerMetadata: null, parts: [{ type: 'text', text }] },
-    });
-    h.publish({ messages: [entry(1, 'run', 'user', 'Question'), entry(2, 'run', 'assistant', 'Long answer. '.repeat(400))] });
+    h.publish({ messages: [textEntry(1, 'run', 'user', 'Question'), textEntry(2, 'run', 'assistant', 'Long answer. '.repeat(400))] });
     const view = renderTranscript(h);
     view.root.scrollTop = 0;
     fireEvent.scroll(view.root);
     expect(screen.getByRole('button', { name: 'Back to latest' })).toBeTruthy();
-    h.publish({ messages: [entry(1, 'edit', 'user', 'Better question')] });
+    h.publish({ messages: [textEntry(1, 'edit', 'user', 'Better question')] });
     view.rerender();
     expect(screen.queryByRole('button', { name: 'Back to latest' })).toBeNull();
 });
@@ -445,4 +465,31 @@ test('cancelling settings releases an unconfirmed Skill import and saving waits 
     fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
     await waitFor(() => expect(saveProfile).toHaveBeenCalledWith(expect.objectContaining({ skills: { visible: ['*'], deny: [] } })));
     drawer.dispose();
+});
+
+test('a sent message slides a long conversation from where it was to its end', async () => {
+    const h = harness();
+    const held = Array.from({ length: 8 }, (_, run) => [textEntry(run * 2 + 1, `run-${run}`, 'user', 'Question'), textEntry(run * 2 + 2, `run-${run}`, 'assistant', 'Answer')]).flat();
+    h.publish({ messages: held, startingSessionId: 'session' });
+    const { root, container, rerender } = renderTranscript(h, document.body.appendChild(document.createElement('textarea')));
+    const reply = container.querySelector('[data-message-seq="16"]')!;
+    const before = reply.getBoundingClientRect().bottom;
+    h.publish({ messages: [...held, textEntry(17, 'next', 'user', 'Next question')] });
+    rerender();
+    expect(Math.abs(reply.getBoundingClientRect().bottom - before)).toBeLessThan(1);
+    await waitFor(() => expect(container.querySelector('.ttia-flight')).toBeNull());
+    expect(root.scrollHeight - root.clientHeight - root.scrollTop).toBeLessThan(1);
+    expect(reply.getBoundingClientRect().bottom).toBeLessThan(before - 10);
+});
+
+test('typing in a tall editor leaves the conversation at its end', () => {
+    const h = harness();
+    const text = 'One\nTwo\nThree\nFour\nFive';
+    h.publish({ messages: [textEntry(1, 'run', 'assistant', 'Long answer. '.repeat(400)), textEntry(2, 'last', 'user', text)] });
+    const { root } = renderTranscript(h);
+    const expectAtEnd = () => expect(root.scrollHeight - root.clientHeight - root.scrollTop).toBeLessThan(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    expectAtEnd();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Edit' }), { target: { value: `${text}!` } });
+    expectAtEnd();
 });

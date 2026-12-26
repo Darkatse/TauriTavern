@@ -21,7 +21,7 @@
 
 分支从某条回复之后或整个会话建立，建立后切换过去。历史列表把同一来源的会话归为一组，按组内最近使用的会话排序；组内最早的在上，其余缩进一层。标题过长时截断正文，保留分支编号。
 
-受理成功才清除源草稿；发送结果不确定时保留会话与草稿，核对后端状态，不自动重发。取消须等待后端终态，不回滚已发生的操作。
+受理成功才清除源草稿，并与消息的出现放在同一次更新；发送结果不确定时保留会话与草稿，核对后端状态，不自动重发。取消须等待后端终态，不回滚已发生的操作。
 
 历史、进度和预览各有一个来源：
 
@@ -64,4 +64,4 @@ iframe 默认只展示入口，使用其 ref 作为 root 进入；`snapshot({})`
 
 ## 维护入口
 
-源码位于 [in-app-agent/src](../../src/scripts/extensions/in-app-agent/src)：`index.ts`、`drawer.ts` 负责接入；`controller.ts`、`session-state.ts` 负责会话状态；`host.ts` 适配公共 API 与页面能力；`ComposerMenu.tsx` 统一输入框菜单交互。界面分层见 [First-party UI](FirstPartyUI.md)，验证入口见 [Agent 测试](../Agent/TestingStrategy.md)。
+源码位于 [in-app-agent/src](../../src/scripts/extensions/in-app-agent/src)：`index.ts`、`drawer.ts` 负责接入；`controller.ts`、`session-state.ts` 负责会话状态；`host.ts` 适配公共 API 与页面能力；`ComposerMenu.tsx` 统一输入框菜单交互；`motion.ts` 负责消息在输入框、气泡与编辑框之间的动画。界面分层见 [First-party UI](FirstPartyUI.md)，验证入口见 [Agent 测试](../Agent/TestingStrategy.md)。

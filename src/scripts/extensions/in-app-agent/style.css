@@ -109,8 +109,10 @@
 .ttia-suggestions button:hover > i:last-child { opacity: .6; transform: none; }
 .ttia-suggestions button > span:not(.ttia-tile) { min-width: 0; }
 .ttia-history-wrap { position: relative; flex: 1; min-height: 0; }
-.ttia-history { height: 100%; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-gutter: stable; }
-.ttia-messages { display: flex; flex-direction: column; gap: 22px; padding: 24px 20px 28px; min-height: 100%; }
+.ttia-history { height: 100%; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-gutter: stable; overflow-anchor: none; }
+/* Keeps the slide of the list out of the scroll range. */
+.ttia-history-content { min-height: 100%; contain: paint; }
+.ttia-messages { display: flex; flex-direction: column; gap: 22px; padding: 24px 20px 28px; }
 .ttia-messages [data-new="true"] { animation: ttia-rise 280ms var(--ttia-ease) backwards; }
 .ttia-run { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .ttia-run-work { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows var(--ttia-d-med) var(--ttia-ease), opacity var(--ttia-d-fast); }
@@ -121,7 +123,7 @@
     width: 100%; min-height: 28px; padding: 3px 4px; gap: 8px; justify-content: flex-start;
     font-size: .78em; color: var(--ttia-muted); border-radius: 7px;
 }
-.ttia-run > .ttia-user + .ttia-run-bar { margin-top: -4px; }
+.ttia-run > :is(.ttia-user, .ttia-user-editor) + .ttia-run-bar { margin-top: -4px; }
 .ttia-root .ttia-run-bar:hover:not(:disabled) { background: transparent; color: var(--ttia-ink); }
 .ttia-root .ttia-run-bar:active:not(:disabled) { transform: none; }
 .ttia-run-bar > i { width: 10px; flex: 0 0 10px; font-size: .68em; transition: transform var(--ttia-d-med) var(--ttia-ease); }
@@ -141,6 +143,8 @@
     border: 1px solid color-mix(in srgb, var(--ttia-ink) 6%, transparent); border-radius: 16px 16px 5px 16px;
     padding: 9px 14px; box-shadow: var(--ttia-shadow);
 }
+.ttia-flight { position: absolute; z-index: 1; display: grid; justify-content: start; align-content: start; max-width: none; overflow: hidden; pointer-events: none; contain: layout style; }
+.ttia-flight > span { grid-area: 1/1; }
 .ttia-reply { min-width: 0; line-height: 1.72; }
 .ttia-reply > :not(:first-child) { margin-top: 10px; }
 .ttia-markdown { overflow-wrap: anywhere; }
@@ -225,7 +229,12 @@
 .ttia-composer { position: relative; z-index: 0; border: 1px solid color-mix(in srgb, var(--ttia-ink) 10%, transparent); background: var(--ttia-field); border-radius: 17px; padding: 12px 12px 9px; box-shadow: 0 1px 3px color-mix(in srgb, var(--SmartThemeShadowColor) 15%, transparent), inset 0 1px 0 color-mix(in srgb, var(--ttia-ink) 3%, transparent); transition: border-color var(--ttia-d-fast), box-shadow var(--ttia-d-fast); }
 .ttia-composer.has-status { padding-top: 0; }
 .ttia-composer:focus-within { border-color: color-mix(in srgb, var(--ttia-ink) 30%, transparent); box-shadow: 0 0 0 3.5px color-mix(in srgb, var(--ttia-ink) 4.5%, transparent), var(--ttia-shadow-lift); }
-.ttia-root .ttia-composer textarea { background: transparent; border: 0; outline: 0; padding: 0 2px; resize: none; min-height: 2.4em; max-height: min(10em, 24vh); font-size: 1em; line-height: 1.55; border-radius: 0; display: block; }
+/* The composer and the editor keep the bubble's line height, and the editor its width and insets, so no text jumps between them. */
+.ttia-input { position: relative; overflow: hidden; line-height: 1.6; }
+.ttia-input > div { visibility: hidden; min-height: 2.4em; max-height: min(10em, 24vh); padding: 0 2px; white-space: pre-wrap; overflow-wrap: break-word; }
+.ttia-root .ttia-input > textarea { position: absolute; inset: 0; height: 100%; padding: 0 2px; resize: none; background: transparent; border: 0; border-radius: 0; outline: 0; line-height: inherit; }
+.ttia-user-editor { align-self: flex-end; width: 86%; padding: 9px 12px; }
+.ttia-user-editor .ttia-input > div { min-height: 0; max-height: 60vh; }
 .ttia-root textarea::placeholder { color: var(--ttia-muted) !important; opacity: .8; }
 .ttia-composer-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 8px; }
 .ttia-root .ttia-send { width: 32px; height: 32px; padding: 0; flex-shrink: 0; border-radius: 9px; background: var(--ttia-ink); color: var(--ttia-surface); font-size: 14.5px; transition: background-color var(--ttia-d-fast), color var(--ttia-d-fast), transform var(--ttia-d-fast) var(--ttia-ease), opacity var(--ttia-d-fast); }
@@ -416,6 +425,9 @@
 #advanced-formatting-button .drawer-icon[data-tt-assistant-activity] { position: relative; }
 
 /* ---------- motion ---------- */
+.reduced-motion .ttia-root *, .reduced-motion .ttia-root *::before, .reduced-motion .ttia-root *::after, .reduced-motion #advanced-formatting-button .drawer-icon::after {
+    animation-duration: 0s !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: 0s !important; transition-delay: 0s !important;
+}
 @keyframes ttia-breathe { 0%, 100% { opacity: .45; transform: scale(.85); } 50% { opacity: 1; transform: scale(1); } }
 /* Entrances fill backwards only: a held end state would override later styles. */
 @keyframes ttia-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
@@ -456,5 +468,5 @@
     .ttia-emblem { display: none; }
     .ttia-welcome { padding-block: 14px; justify-content: flex-start; }
     .ttia-suggestions { margin-top: 10px; }
-    .ttia-root .ttia-composer textarea { min-height: 1.55em; max-height: 4.5em; }
+    .ttia-input > div { min-height: 1.6em; max-height: 4.8em; }
 }

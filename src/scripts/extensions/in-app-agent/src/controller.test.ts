@@ -94,6 +94,43 @@ test('Session stays lazy and an uncertain send keeps its identity and draft with
     controller.dispose();
 });
 
+test('a draft gives way to its message in one update, and stays gone when the message cannot be read', async () => {
+    const { controller, state, agent } = harness('session');
+    await controller.initialize();
+    controller.setDraft('question');
+    const places = new Set<string>();
+    const unsubscribe = controller.subscribe(() => {
+        const { draft, messages } = controller.getSnapshot();
+        places.add(`${draft ? 'draft' : ''}${messages.length ? 'message' : ''}`);
+    });
+    await controller.send();
+    unsubscribe();
+    expect([...places]).toEqual(['draft', 'message']);
+
+    state.active = null;
+    const done = event(2, 'run_completed');
+    state.events.push(done);
+    state.event?.(done);
+    await controller.refresh();
+    controller.setDraft('next question');
+    const read = agent.sessions.read;
+    const send = agent.sessions.send;
+    agent.sessions.send = async input => {
+        const handle = await send(input);
+        agent.sessions.read = () => Promise.reject(new Error('history is unreadable'));
+        return handle;
+    };
+    const ended = new Set<string>();
+    controller.subscribe(() => {
+        const { draft, startingSessionId } = controller.getSnapshot();
+        if (startingSessionId === undefined) ended.add(draft);
+    });
+    await expect(controller.send()).rejects.toThrow('history is unreadable');
+    expect([...ended]).toEqual(['']);
+    agent.sessions.read = read;
+    controller.dispose();
+});
+
 test('canonical origin replaces previews in either delivery order; terminal refresh stops both subscriptions', async () => {
     const { controller, state, agent } = harness();
     await controller.initialize();

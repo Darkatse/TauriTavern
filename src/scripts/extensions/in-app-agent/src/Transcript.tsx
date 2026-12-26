@@ -1,8 +1,10 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { isIdle, type AssistantSnapshot } from './controller';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import type { AssistantSnapshot } from './controller';
 import type { AssistantActions, AssistantController } from './host';
-import { CopyButton, Disclosure, ErrorNotice, Icon, Markdown, formatDuration, formatTick, isSubmitKey, useNow } from './components';
+import { CopyButton, Disclosure, ErrorNotice, Icon, Markdown, formatDuration, formatTick, useNow } from './components';
 import { tr, type MessageKey } from './i18n';
+import { sendFlight, slide } from './motion';
+import { UserMessage, type MessageBoxes } from './UserMessage';
 
 type Part = TauriTavernAgentModelContentPart;
 type Call = Extract<Part, { type: 'toolCall' }>['call'];
@@ -274,65 +276,10 @@ const AssistantMessage = memo(function AssistantMessage({ parts, hideReasoning =
     </article>;
 });
 
-function MessageEditor({ entry, text, modelReady, controller, actions, onClose }: {
-    entry: TauriTavernAgentSessionMessage; text: string; modelReady: boolean; controller: AssistantController; actions: AssistantActions; onClose: () => void;
-}) {
-    const snapshot = useSyncExternalStore(listener => controller.subscribe(listener), controller.getSnapshot);
-    const [draft, setDraft] = useState(text);
-    const input = useRef<HTMLTextAreaElement>(null);
-    const canSend = isIdle(snapshot) && modelReady && Boolean(draft.trim());
-    useEffect(() => {
-        input.current?.focus({ preventScroll: true });
-        input.current?.setSelectionRange(text.length, text.length);
-    }, [text]);
-    useLayoutEffect(() => {
-        if (!input.current) return;
-        input.current.style.height = 'auto';
-        input.current.style.height = `${input.current.scrollHeight}px`;
-    }, [draft]);
-    function submit() {
-        // Once sent, a new Run takes this message's place; until then the edit stays open.
-        if (canSend) void controller.editMessage(entry.seq, draft).catch(() => { /* The controller reports the failure. */ });
-    }
-    return <form className="ttia-composer ttia-user-editor" data-message-seq={entry.seq} onSubmit={event => { event.preventDefault(); submit(); }}>
-        <textarea ref={input} rows={1} aria-label={tr('editMessage')} value={draft} readOnly={snapshot.startingSessionId !== undefined}
-            onChange={event => setDraft(event.target.value)} onKeyDown={event => {
-                if (event.key === 'Escape' && !event.nativeEvent.isComposing) { event.preventDefault(); onClose(); }
-                if (isSubmitKey(event) && actions.shouldSendOnEnter()) { event.preventDefault(); submit(); }
-            }} />
-        <div className="ttia-composer-footer">
-            <button type="button" className="ttia-icon-button" aria-label={tr('cancel')} title={tr('cancel')} onClick={onClose}><Icon name="xmark" /></button>
-            <button type="submit" className="ttia-send" aria-label={tr('resend')} title={tr('resend')} disabled={!canSend}><Icon name="arrow-up" /></button>
-        </div>
-    </form>;
-}
-function UserMessage({ entry, isNew, modelReady, controller, actions, editing, onEditingChange }: {
-    entry: TauriTavernAgentSessionMessage; isNew: boolean; modelReady: boolean; controller: AssistantController; actions: AssistantActions;
-    editing: boolean; onEditingChange: (editing: boolean) => void;
-}) {
-    const text = entry.message.parts.filter(part => part.type === 'text').map(part => part.text).join('\n');
-    const edit = useRef<HTMLButtonElement>(null);
-    const closed = useRef(false);
-    useEffect(() => {
-        if (editing || !closed.current) return;
-        closed.current = false;
-        edit.current?.focus({ preventScroll: true });
-    }, [editing]);
-    if (editing) return <MessageEditor entry={entry} text={text} modelReady={modelReady} controller={controller} actions={actions}
-        onClose={() => { closed.current = true; onEditingChange(false); }} />;
-    return <div className="ttia-user" data-message-seq={entry.seq} data-new={isNew}>
-        <div className="ttia-user-text">{text}</div>
-        <div className="ttia-message-actions">
-            <CopyButton text={text} copy={actions.copy} />
-            <button type="button" ref={edit} className="ttia-icon-button" aria-label={tr('editMessage')} title={tr('editMessage')} onClick={() => onEditingChange(true)}><Icon name="pen" /></button>
-        </div>
-    </div>;
-}
-
 // Only the current run receives `current`; any other run renders again only when its records or expansion change.
-const RunView = memo(function RunView({ run, current, expanded, onToggle, editing, onEdit, initialSeq, sessionId, modelReady, controller, actions }: {
+const RunView = memo(function RunView({ run, current, expanded, onToggle, editing, onEdit, previousBoxes, initialSeq, sessionId, modelReady, controller, actions }: {
     run: RunRecords; current: CurrentRun | undefined; expanded: boolean; onToggle: (runId: string, expanded: boolean) => void;
-    editing: boolean; onEdit: (runId: string | null) => void; initialSeq: number;
+    editing: boolean; onEdit: (runId: string | null) => void; previousBoxes: RefObject<MessageBoxes>; initialSeq: number;
     sessionId: string; modelReady: boolean; controller: AssistantController; actions: AssistantActions;
 }) {
     const active = Boolean(current?.active);
@@ -351,7 +298,7 @@ const RunView = memo(function RunView({ run, current, expanded, onToggle, editin
             </div>;
         }
         if (message.role === 'user') return <UserMessage key={entry.seq} entry={entry} isNew={entry.seq > initialSeq} modelReady={modelReady}
-            controller={controller} actions={actions} editing={editing} onEditingChange={editing => onEdit(editing ? run.runId : null)} />;
+            controller={controller} actions={actions} previousBoxes={previousBoxes} editing={editing} onEditingChange={editing => onEdit(editing ? run.runId : null)} />;
         if (message.role === 'tool') {
             const orphaned = message.parts.filter(part => part.type === 'toolResult' && !run.paired.has(part.result));
             return orphaned.length ? <div key={entry.seq} data-message-seq={entry.seq}>{orphaned.map((part, index) => part.type === 'toolResult'
@@ -383,10 +330,12 @@ const RunView = memo(function RunView({ run, current, expanded, onToggle, editin
     </div>;
 });
 
-export function Transcript({ snapshot, modelReady, controller, actions, visible }: {
-    snapshot: AssistantSnapshot; modelReady: boolean; controller: AssistantController; actions: AssistantActions; visible: boolean;
+export function Transcript({ snapshot, modelReady, controller, actions, composer, visible }: {
+    snapshot: AssistantSnapshot; modelReady: boolean; controller: AssistantController; actions: AssistantActions;
+    composer: RefObject<HTMLTextAreaElement | null>; visible: boolean;
 }) {
     const scroller = useRef<HTMLDivElement>(null);
+    const list = useRef<HTMLDivElement>(null);
     const following = useRef(true);
     const [away, setAway] = useState(false);
     const [loadingOlder, setLoadingOlder] = useState(false);
@@ -396,10 +345,13 @@ export function Transcript({ snapshot, modelReady, controller, actions, visible 
     const anchor = useRef<{ seq: string; offset: number; firstSeq: number } | null>(null);
     const [expandOverride, setExpandOverride] = useState<ReadonlyMap<string, boolean>>(new Map());
     const [editingRunId, setEditingRunId] = useState<string | null>(null);
+    const previousBoxes = useRef<MessageBoxes>(new Map());
     const toggle = useCallback((runId: string, expanded: boolean) => setExpandOverride(prev => new Map(prev).set(runId, !expanded)), []);
     const derive = useMemo(() => createRunDerivation(), []);
     const held = useMemo(() => derive(snapshot.messages), [derive, snapshot.messages]);
     const { sessionId } = snapshot;
+    // A send whose receipt was lost shows its message, but its text stays in the composer.
+    const sending = snapshot.startingSessionId === sessionId && snapshot.draft === '';
     const current = currentRun(snapshot);
     const currentId = snapshot.run?.runId;
     // A run that has saved nothing yet shows while it has live responses.
@@ -407,10 +359,8 @@ export function Transcript({ snapshot, modelReady, controller, actions, visible 
     useLayoutEffect(() => {
         const root = scroller.current;
         if (!root || !visible) return;
-        const content = root.firstElementChild;
-        if (!content) return;
         const observer = new ResizeObserver(() => { if (following.current) root.scrollTop = root.scrollHeight; });
-        observer.observe(content);
+        observer.observe(list.current!);
         observer.observe(root);
         if (following.current) root.scrollTop = root.scrollHeight;
         return () => observer.disconnect();
@@ -420,16 +370,27 @@ export function Transcript({ snapshot, modelReady, controller, actions, visible 
         if (!root || !visible) return;
         // A sent message opens the last Run; an edited one takes over an earlier seq.
         const runId = snapshot.messages.at(-1)?.runId;
-        if (runId !== lastRunId.current && snapshot.messages.some(entry => entry.runId === runId && !entry.compaction && entry.message.role === 'user')) {
+        const sent = runId === lastRunId.current ? undefined
+            : snapshot.messages.find(entry => entry.runId === runId && !entry.compaction && entry.message.role === 'user');
+        lastRunId.current = runId;
+        if (sent) {
+            const bubble = root.querySelector<HTMLElement>(`[data-message-seq="${sent.seq}"] > .ttia-user-text`)!;
+            const editorBox = previousBoxes.current.get(sent.seq);
+            const start = root.scrollTop;
+            root.scrollTop = root.scrollHeight;
+            if (editorBox) slide(list.current!, editorBox.top - bubble.getBoundingClientRect().top);
+            else if (sending && composer.current && bubble.offsetHeight <= root.clientHeight) {
+                sendFlight({ stage: root.parentElement!, list: list.current!, bubble, field: composer.current, rise: following.current ? root.scrollTop - start : 0 });
+            }
             following.current = true; setAway(false); setEditingRunId(null);
         }
-        lastRunId.current = runId;
         if (anchor.current && (snapshot.messages[0]?.seq ?? Infinity) < anchor.current.firstSeq) {
             const item = root.querySelector<HTMLElement>(`[data-message-seq="${anchor.current.seq}"]`);
             if (item) root.scrollTop += item.getBoundingClientRect().top - root.getBoundingClientRect().top - anchor.current.offset;
             anchor.current = null;
         } else if (!anchor.current && following.current) root.scrollTop = root.scrollHeight;
-    }, [snapshot.messages, snapshot.responses, visible]);
+    }, [snapshot.messages, snapshot.responses, sending, composer, visible]);
+    useLayoutEffect(() => { previousBoxes.current.clear(); });
     async function loadOlder() {
         const root = scroller.current;
         // Collapsed content keeps its boxes until the collapse finishes; exclude it from paging anchors.
@@ -454,7 +415,7 @@ export function Transcript({ snapshot, modelReady, controller, actions, visible 
                 following.current = root.scrollHeight - root.clientHeight - root.scrollTop < 40;
                 setAway(!following.current);
             }}>
-            <div className="ttia-messages">
+            <div className="ttia-history-content"><div className="ttia-messages" ref={list}>
                 {snapshot.nextBeforeSeq !== null && <button type="button" className="ttia-older" disabled={loadingOlder || snapshot.busy}
                     onClick={() => { void loadOlder(); }}>{loadingOlder ? tr('loading') : tr('older')}</button>}
                 {pageError != null && <ErrorNotice error={pageError} retry={() => { void loadOlder(); }} />}
@@ -462,10 +423,10 @@ export function Transcript({ snapshot, modelReady, controller, actions, visible 
                     const isCurrent = run.runId === currentId;
                     return <RunView key={run.runId} run={run} current={isCurrent ? current : undefined} initialSeq={initialSeq}
                         sessionId={sessionId} modelReady={modelReady} controller={controller} actions={actions} onToggle={toggle}
-                        editing={run.runId === editingRunId} onEdit={setEditingRunId}
+                        editing={run.runId === editingRunId} onEdit={setEditingRunId} previousBoxes={previousBoxes}
                         expanded={expandOverride.get(run.runId) ?? ((isCurrent && Boolean(current?.active)) || index === runs.length - 1)} />;
                 })}
-            </div>
+            </div></div>
         </div>
         {away && <button type="button" className="ttia-latest" onClick={() => {
             following.current = true; setAway(false); scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: 'smooth' });
