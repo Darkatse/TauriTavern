@@ -183,6 +183,21 @@ function SettingsApp({
                     />
                 </SettingRow>
 
+                {capabilities.supportsIosMemoryOptions && (
+                    <SettingRow
+                        label={tr('Release offscreen chat images (iOS)')}
+                        helpTopic="iosOffscreenImageRelease"
+                        helpTitle={tr('Learn more')}
+                        onHelp={showHelp}
+                    >
+                        <ToggleSwitch
+                            checked={draft.iosOffscreenImageReleaseEnabled}
+                            ariaLabel={tr('Release offscreen chat images (iOS)')}
+                            onChange={checked => controller.updateDraft('iosOffscreenImageReleaseEnabled', checked)}
+                        />
+                    </SettingRow>
+                )}
+
                 <SettingRow
                     label={tr('CodeMirror Editor')}
                     helpTopic="codeMirrorEditor"

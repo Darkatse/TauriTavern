@@ -39,6 +39,13 @@ const HELP_TOPICS = {
             'Only affects display, not saving or exporting. Requires reload to apply.',
         ],
     },
+    iosOffscreenImageRelease: {
+        title: "Release offscreen chat images (iOS)",
+        lines: [
+            "Experimental, iOS only. Removes the src of decoded images in messages far outside the viewport and restores it when they come back, so WebKit can drop their bitmaps.",
+            "Extensions that read chat images while they are offscreen (screenshots, exports, galleries) will find them empty until they are scrolled back into view. Requires reload to apply.",
+        ],
+    },
     codeMirrorEditor: {
         title: 'CodeMirror Editor',
         lines: [

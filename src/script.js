@@ -29,6 +29,7 @@ import { installModalSelectionRelease } from './scripts/tauri/perf/modal-selecti
 import { ChatSurfaceForeignChildError, isAtChatEnd } from './tauri/main/adapters/chat-surface/chat-dom-adapter.js';
 import { assertRequiredChatSurfaceParticipants, ChatSurfaceMissingParticipantError } from './tauri/main/services/chat-surface/capability-gate.js';
 import { installChatSurfaceRuntime } from './tauri/main/services/chat-surface/install.js';
+import { installOffscreenChatImageRelease } from './tauri/main/services/chat-surface/offscreen-images.js';
 import {
     initializeChatVirtualization,
     isChatVirtualizationEnabled,
@@ -1200,6 +1201,9 @@ async function firstLoadInit() {
         initializeColdSwipes(tauriTavernSettings);
         initializeCodeMirrorEditor(tauriTavernSettings);
         initializeListThumbnails(tauriTavernSettings);
+        if (hostPlatform() === 'ios' && tauriTavernSettings.ios_offscreen_image_release_enabled === true) {
+            installOffscreenChatImageRelease(/** @type {HTMLElement} */ (chatElement[0]));
+        }
 
         const tokenResponse = await fetch('/csrf-token');
         if (!tokenResponse.ok) {

@@ -106,6 +106,7 @@ export function createTauriTavernSettingsState(settings) {
         embeddedRuntimeProfile,
         chatVirtualizationEnabled,
         coldSwipesEnabled: settings.cold_swipes_enabled,
+        iosOffscreenImageReleaseEnabled: settings.ios_offscreen_image_release_enabled === true,
         codeMirrorEditorEnabled,
         chatBackups: {
             automaticEnabled: chatBackups.automatic_enabled,

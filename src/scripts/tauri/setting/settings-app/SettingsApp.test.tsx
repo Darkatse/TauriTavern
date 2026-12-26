@@ -44,6 +44,7 @@ function createValues(overrides: ValuesOverrides = {}): SettingsValues {
         embeddedRuntimeProfile: 'off',
         chatVirtualizationEnabled: false,
         coldSwipesEnabled: false,
+        iosOffscreenImageReleaseEnabled: false,
         codeMirrorEditorEnabled: false,
         chatBackups: {
             automaticEnabled: true,
@@ -95,6 +96,7 @@ function createOptions(overrides: Partial<SettingsMountOptions> = {}): SettingsM
                 requestProxyAllowed: true,
                 lanSyncAllowed: true,
                 supportsCloseToTrayOnClose: true,
+                supportsIosMemoryOptions: false,
                 supportsDataRootSelection: true,
                 backgroundShowsProgressUi: false,
             },
@@ -248,6 +250,7 @@ test('iOS proxy repair path: an enabled proxy can be disabled but not re-enabled
         requestProxyAllowed: false,
         lanSyncAllowed: false,
         supportsCloseToTrayOnClose: false,
+        supportsIosMemoryOptions: false,
         supportsDataRootSelection: false,
         backgroundShowsProgressUi: false,
     };

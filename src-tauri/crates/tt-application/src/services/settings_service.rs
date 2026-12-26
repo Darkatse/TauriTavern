@@ -136,6 +136,10 @@ impl SettingsService {
             settings.cold_swipes_enabled = cold_swipes_enabled;
         }
 
+        if let Some(ios_offscreen_image_release_enabled) = dto.ios_offscreen_image_release_enabled {
+            settings.ios_offscreen_image_release_enabled = ios_offscreen_image_release_enabled;
+        }
+
         if let Some(chat_virtualization_enabled) = dto.chat_virtualization_enabled {
             settings.chat_virtualization_enabled = chat_virtualization_enabled;
         }
@@ -713,6 +717,7 @@ mod tests {
                 embedded_runtime_profile: None,
                 chat_virtualization_enabled: None,
                 cold_swipes_enabled: None,
+                ios_offscreen_image_release_enabled: None,
                 codemirror_editor_enabled: None,
                 chat_backups: Some(UpdateChatBackupSettingsDto {
                     automatic_enabled: Some(false),
@@ -786,6 +791,7 @@ mod tests {
             embedded_runtime_profile: None,
             chat_virtualization_enabled: None,
             cold_swipes_enabled: None,
+            ios_offscreen_image_release_enabled: None,
             codemirror_editor_enabled: None,
             close_to_tray_on_close: None,
             generation_notifications_enabled: None,
@@ -854,6 +860,7 @@ mod tests {
                 embedded_runtime_profile: None,
                 chat_virtualization_enabled: None,
                 cold_swipes_enabled: None,
+                ios_offscreen_image_release_enabled: None,
                 codemirror_editor_enabled: None,
                 close_to_tray_on_close: None,
                 generation_notifications_enabled: None,

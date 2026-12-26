@@ -31,6 +31,7 @@
     "close_to_tray_on_close": true,
     "codemirror_editor_enabled": true,
     "cold_swipes_enabled": false,
+    "ios_offscreen_image_release_enabled": false,
     "dev": {
       "frontend_console_capture": false,
       "llm_api_keep": 5
