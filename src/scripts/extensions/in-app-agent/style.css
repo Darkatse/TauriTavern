@@ -438,7 +438,7 @@
     .ttia-desktop-width { display: none; }
     .ttia-header { padding: 8px 10px 8px 14px; }
     .ttia-root .ttia-icon-button, .ttia-root .ttia-send { min-width: 42px; min-height: 42px; }
-    .ttia-message-actions { margin-inline: -14px; }
+    .ttia-root .ttia-message-actions .ttia-icon-button { min-width: 0; }
     .ttia-root .ttia-send { border-radius: 12px; }
     .ttia-root .ttia-chip { min-height: 38px; }
     .ttia-root .ttia-menu-item { min-height: 40px; }
