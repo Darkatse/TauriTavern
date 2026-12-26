@@ -81,15 +81,43 @@ test('offscreen chat images release their decoded source and restore it on retur
     root.scrollTop = root.scrollHeight;
     await until(() => image.hasAttribute('data-tt-image-parked'));
     const replacement = source.replace('red', 'blue');
+    image.style.width = '92px';
     image.src = replacement;
+    await until(() => !image.hasAttribute('src'));
     root.scrollTop = 0;
-    await until(() => !image.hasAttribute('data-tt-image-parked'));
+    await until(() => !image.hasAttribute('data-tt-image-parked') && image.naturalWidth > 0);
     expect(image.getAttribute('src')).toBe(replacement);
+    expect(image.style.width).toBe('92px');
     expect(image.hasAttribute('srcset')).toBe(false);
     expect(alternate.hasAttribute('srcset')).toBe(false);
 
     root.remove();
     release.dispose();
+});
+
+test('a batch of distant images keeps the row geometry from before any source was removed', async () => {
+    const root = document.createElement('div');
+    root.style.cssText = 'height:220px;width:320px;overflow-y:auto';
+    root.innerHTML = '<style>.tt-test-images img[src] + img { width: 115px; }</style>' +
+        '<div class="mes tt-test-images" style="padding-top:900px"><img><img></div>';
+    document.body.append(root);
+    const images = [...root.querySelectorAll('img')];
+    const source = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="60" height="50"/>');
+    for (const image of images) image.src = source;
+    await until(() => images.every(image => image.naturalWidth > 0));
+    const width = images[1].getBoundingClientRect().width;
+    expect(width).toBe(115);
+    const release = installOffscreenChatImageRelease(root, { ios: true });
+    try {
+        await until(() => release.getParkedCount() === 2);
+        expect(images[1].getBoundingClientRect().width).toBe(width);
+        root.scrollTop = root.scrollHeight;
+        await until(() => images.every(image => image.getAttribute('src') === source && image.naturalWidth > 0));
+        expect(images[1].getBoundingClientRect().width).toBe(width);
+    } finally {
+        release.dispose();
+        root.remove();
+    }
 });
 
 test('iOS releases distant images inside managed local frames, preserving the frame and plugin changes', async () => {

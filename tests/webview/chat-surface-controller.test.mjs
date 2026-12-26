@@ -207,6 +207,33 @@ test('committed projection validation catches root, mesid and content drift', ()
     }
 });
 
+test('loading earlier history leaves the retained message IDs and plugin decorations untouched', () => {
+    const messages = ['older', 'current', 'latest'].map(mes => ({ mes }));
+    const { controller, root, adapter } = createFixture({ messages, registry: createChatSurfaceParticipantRegistry() });
+    reconcile(controller, [1, 2]);
+    const current = controller.getMessageElement(1);
+    const display = current.querySelector('.mesIDDisplay');
+    const decoration = document.createElement('span');
+    decoration.textContent = display.textContent;
+    display.replaceChildren(decoration);
+    const nested = createMessageElement(42, { mes: 'nested' });
+    current.querySelector('.mes_text').append(nested);
+    const observer = new MutationObserver(() => {});
+    observer.observe(current, { attributeFilter: ['mesid'], childList: true, subtree: true });
+
+    controller.reconcileMounted({ includeMessageIds: [0] });
+
+    expect(observer.takeRecords()).toHaveLength(0);
+    observer.disconnect();
+    expect([...root.children].map(element => element.getAttribute('mesid'))).toEqual(['0', '1', '2']);
+    expect(controller.getMessageElement(1)).toBe(current);
+    expect(display.firstChild).toBe(decoration);
+    expect(nested.hasAttribute('data-tt-chat-end')).toBe(false);
+    controller.resetEpoch();
+    adapter.dispose();
+    root.remove();
+});
+
 test('DOM adapter batches projection writes and rejects unauthorized root mutations', async () => {
     const root = document.createElement('div');
     document.body.append(root);

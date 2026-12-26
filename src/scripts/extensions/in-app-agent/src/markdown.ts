@@ -5,7 +5,7 @@ export function createMarkdownRenderer(convert: (text: string) => string): (text
     let blocks: string[] = [];
     let html: string[] = [];
     return text => {
-        const next = splitMessageBlocks(text, []);
+        const next = splitMessageBlocks(text);
         html = next.map((block, index) => block === blocks[index] ? html[index]! : convert(block));
         blocks = next;
         return html.join('');

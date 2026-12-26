@@ -27,7 +27,8 @@ export {};
  * @property {() => boolean} [canHydrate] Whether a missing resource can be restored now; omitted for always-ready slots.
  * @property {() => void} [refresh] Refresh externally owned resource data without moving its DOM.
  * @property {(reason: string) => void} hydrate
- * @property {(reason: string) => void} dehydrate
+ * @property {() => number | undefined} [measureHeight] Read placeholder height before sibling DOM changes in this reconciliation.
+ * @property {(reason: string, measuredHeight?: number) => void} dehydrate
  * @property {() => void} [dispose]
  */
 

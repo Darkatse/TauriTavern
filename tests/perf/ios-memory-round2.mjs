@@ -16,12 +16,14 @@ const output = path.resolve(value('--output', '.cache/ios-round2/profile.json'))
 assert.ok(!existsSync(output), 'Evidence must never overwrite an earlier run');
 const idleMs = Number(value('--idle-ms', '8000'));
 const nativeImageLoading = args.includes('--native-image-loading');
+const chatRender = args.includes('--chat-render');
 const requestedImages = new Set();
 const worldInfoPerPage = Number(value('--world-info-per-page', '1000'));
 const origin = 'https://round2.invalid';
 const MiB = 1048576;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const median = values => values.length ? [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)] : null;
+const memoryTotalMiB = sample => sample.categories.reduce((n, category) => n + category.size, 0) / MiB;
 function webkitProcessSample() {
     if (process.platform !== 'win32') return [];
     const command = "Get-Process -Name WebKitWebProcess,WebKitGPUProcess -ErrorAction SilentlyContinue | Select-Object ProcessName,Id,CPU,WorkingSet64 | ConvertTo-Json -Compress";
@@ -69,7 +71,8 @@ const runtime = {
 assert.ok(['off', 'compat', 'aggressive'].includes(runtime.panel_runtime_profile));
 const count = Number(value('--messages', '120'));
 assert.ok(Number.isSafeInteger(count) && count > 0);
-Object.assign(settings.power_user, { auto_load_chat: false, chat_truncation: 1000, tokenizer: 0 });
+if (chatRender) assert.ok(count > 25 && !runtime.chat_virtualization_enabled, 'Use static chat with more than 25 messages');
+Object.assign(settings.power_user, { auto_load_chat: false, chat_truncation: chatRender ? 25 : 1000, tokenizer: 0 });
 const scripts = Array.from({ length: 8 }, (_, index) => {
     const resources = Array.from({ length: index < 4 ? 12 : 11 }, (_, n) => `const asset${n} = "data:image/png;base64,${png(32, index * 12 + n).toString('base64')}";`).join('\n');
     const target = Math.round((index < 4 ? 6.43e6 : 12.29e6) / 4);
@@ -99,7 +102,7 @@ const settingsText = JSON.stringify(settings);
 const inputs = { settingsBytes: Buffer.byteLength(settingsText), disabledScriptBytes: scripts.filter(s => !s.enabled).reduce((n, s) => n + Buffer.byteLength(s.content), 0),
     inlineResources: scripts.reduce((n, s) => n + (s.content.match(/data:image/g) || []).length, 0),
     chatBytes: Buffer.byteLength(chatText), messages: count, loreEntries: 1000, worldInfoPerPage,
-    chatVirtualizationEnabled: runtime.chat_virtualization_enabled, panelRuntime: runtime.panel_runtime_profile, nativeImageLoading,
+    chatVirtualizationEnabled: runtime.chat_virtualization_enabled, panelRuntime: runtime.panel_runtime_profile, nativeImageLoading, chatRender,
     settingsDigest: createHash('sha256').update(settingsText).digest('hex'), chatDigest: createHash('sha256').update(chatText).digest('hex') };
 
 const browser = await webkit.launch({ headless: true });
@@ -248,7 +251,7 @@ try {
         });
         const categoryTypes = ['javascript','jit','images','layers','page','other'];
         const categories = Object.fromEntries(categoryTypes.map(type => [type, +(median(memory.map(s => s.categories.find(c => c.type === type)?.size ?? 0)) / MiB).toFixed(3)]));
-        const total = memory.map(s => s.categories.reduce((n, c) => n + c.size, 0) / MiB);
+        const total = memory.map(memoryTotalMiB);
         // Heap snapshots serialize the complete heap through Inspector. Capture
         // JS heap and its induced process delta only after idle memory/CPU data.
         const heap = JSON.parse((await session.send('Heap.snapshot')).snapshotData);
@@ -275,43 +278,113 @@ try {
             uniqueChatImagesRequested: requestedImages.size, ...dom };
         stages.push(result); console.log(JSON.stringify(result)); return result;
     }
-    await snapshot('home');
+    if (!chatRender) await snapshot('home');
     await snapshot('chat', () => appFrame.evaluate(async nativeLoading => {
         const main = window.round2Main;
         await main.selectCharacterById(0, { chatFile: 'review-chat' });
         if (!nativeLoading) document.querySelectorAll('#chat .mes_text img').forEach(image => { image.loading = 'eager'; });
     }, nativeImageLoading));
-    await snapshot('world-info-default-page-25', () => appFrame.evaluate(async () => {
-        const { setTopLevelDrawerOpen } = await import('/scripts/drawers.js');
-        setTopLevelDrawerOpen(document.getElementById('WorldInfo'), true);
-        const world = await import('/scripts/world-info.js');
-        const { accountStorage } = await import('/scripts/util/AccountStorage.js');
-        accountStorage.setItem('WI_PerPage', '25');
-        await world.showWorldEditor('Review lore');
-    }));
-    await snapshot('world-info', () => appFrame.evaluate(async pageSize => {
-        const world = await import('/scripts/world-info.js');
-        const { accountStorage } = await import('/scripts/util/AccountStorage.js');
-        // Stress the supported large page setting without changing entry data.
-        accountStorage.setItem('WI_PerPage', String(pageSize));
-        await world.showWorldEditor('Review lore');
-    }, worldInfoPerPage));
-    await snapshot('panels-closed', () => appFrame.evaluate(async () => {
-        const { setTopLevelDrawerOpen } = await import('/scripts/drawers.js');
-        for (const id of ['WorldInfo','left-nav-panel','user-settings-block']) {
-            setTopLevelDrawerOpen(document.getElementById(id), true); setTopLevelDrawerOpen(document.getElementById(id), false);
-        }
-    }));
-    await snapshot('quick-reply-editor-open', () => appFrame.evaluate(async () => {
-        const { QuickReply } = await import('/scripts/extensions/quick-reply/src/QuickReply.js');
-        const editor = QuickReply.from({ id: 1, label: 'Offline test', message: '/echo offline' });
-        window.round2QuickReply = editor;
-        window.round2QuickReplyClosing = editor.showEditor();
-        await new Promise(resolve => {
-            const wait = () => editor.editorMessage ? resolve() : setTimeout(wait, 20);
-            wait();
+    let render;
+    if (chatRender) {
+        // Only count Inspector samples delivered during the operation. No GC or
+        // heap snapshot until after all pages and the preview have completed.
+        memory.length = 0;
+        render = await appFrame.evaluate(async () => {
+            const main = window.round2Main;
+            const root = document.getElementById('chat');
+            const mounted = () => [...root.children].filter(row => row.matches('.mes'));
+            const initial = mounted();
+            const loads = [];
+            while (root.querySelector('#show_more_messages')) {
+                const retained = mounted();
+                const changes = [];
+                const observer = new MutationObserver(records => changes.push(...records));
+                for (const row of retained) {
+                    observer.observe(row, { attributeFilter: ['mesid'] });
+                    observer.observe(row.querySelector('.mesIDDisplay'), { childList: true });
+                }
+                // Include the next paint so frame stalls can be distinguished from elapsed time.
+                const gaps = [];
+                let previous = await new Promise(resolve => requestAnimationFrame(resolve));
+                let frame;
+                const sample = now => {
+                    gaps.push(now - previous);
+                    previous = now;
+                    frame = requestAnimationFrame(sample);
+                };
+                frame = requestAnimationFrame(sample);
+                const start = performance.now();
+                await main.showMoreMessages(25);
+                const elapsed = performance.now() - start;
+                changes.push(...observer.takeRecords());
+                observer.disconnect();
+                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                cancelAnimationFrame(frame);
+                const total = mounted().length;
+                if (total <= retained.length) throw new Error('History did not advance');
+                loads.push({ total, ms: elapsed, longestFrameMs: Math.max(...gaps), retainedIdWrites: changes.length });
+            }
+            const rows = mounted();
+            const last = rows.at(-1);
+            const id = main.chat.length - 1;
+            const write = main.createStreamingMesTextWriter();
+            const samples = [];
+            let text = '';
+            // Time only the preview writer. No network, generation, layout wait or saved reply.
+            for (let i = 0; i < 160; i++) {
+                text += (i >= 80 && i % 8 === 0 ? '\n\n' : '') + 'Generated text with **emphasis** and an inline code sample. ';
+                const start = performance.now();
+                write(id, text);
+                samples.push(performance.now() - start);
+            }
+            const expected = document.createElement('div');
+            expected.innerHTML = main.messageFormatting(text, main.chat[id].name, false, false, id);
+            const previewMatches = last.querySelector('.mes_text').textContent === expected.textContent;
+            write.reset?.();
+            await main.finalizeMessageContent(id);
+            return { initial: initial.length, loads, samples, previewMatches,
+                retained: initial.every(row => row.parentElement === root),
+                ordered: rows.length === main.chat.length && rows.every((row, i) => row.getAttribute('mesid') === String(i)) };
         });
-    }));
+        render.memorySamples = memory.length;
+        render.sampledPeakMiB = memory.length ? +Math.max(...memory.map(memoryTotalMiB)).toFixed(3) : null;
+        console.log('render', JSON.stringify({ ...render, samples: undefined, previewMs: render.samples.reduce((sum, n) => sum + n, 0) }));
+        assert.equal(render.initial, 25);
+        assert.ok(render.retained && render.ordered && render.previewMatches);
+        await snapshot('history');
+    } else {
+        await snapshot('world-info-default-page-25', () => appFrame.evaluate(async () => {
+            const { setTopLevelDrawerOpen } = await import('/scripts/drawers.js');
+            setTopLevelDrawerOpen(document.getElementById('WorldInfo'), true);
+            const world = await import('/scripts/world-info.js');
+            const { accountStorage } = await import('/scripts/util/AccountStorage.js');
+            accountStorage.setItem('WI_PerPage', '25');
+            await world.showWorldEditor('Review lore');
+        }));
+        await snapshot('world-info', () => appFrame.evaluate(async pageSize => {
+            const world = await import('/scripts/world-info.js');
+            const { accountStorage } = await import('/scripts/util/AccountStorage.js');
+            // Stress the supported large page setting without changing entry data.
+            accountStorage.setItem('WI_PerPage', String(pageSize));
+            await world.showWorldEditor('Review lore');
+        }, worldInfoPerPage));
+        await snapshot('panels-closed', () => appFrame.evaluate(async () => {
+            const { setTopLevelDrawerOpen } = await import('/scripts/drawers.js');
+            for (const id of ['WorldInfo','left-nav-panel','user-settings-block']) {
+                setTopLevelDrawerOpen(document.getElementById(id), true); setTopLevelDrawerOpen(document.getElementById(id), false);
+            }
+        }));
+        await snapshot('quick-reply-editor-open', () => appFrame.evaluate(async () => {
+            const { QuickReply } = await import('/scripts/extensions/quick-reply/src/QuickReply.js');
+            const editor = QuickReply.from({ id: 1, label: 'Offline test', message: '/echo offline' });
+            window.round2QuickReply = editor;
+            window.round2QuickReplyClosing = editor.showEditor();
+            await new Promise(resolve => {
+                const wait = () => editor.editorMessage ? resolve() : setTimeout(wait, 20);
+                wait();
+            });
+        }));
+    }
     // Restore history and confirm the same persisted records remain available.
     const recovery = await appFrame.evaluate(async () => {
         const main = window.round2Main, chat = document.getElementById('chat');
@@ -330,12 +403,12 @@ try {
     assert.equal(recovery.firstImageSource, true, 'A parked distant chat image is restored when scrolled into view');
     assert.equal(recovery.firstImageWidth, 1024, 'The recovered image actually decoded');
     assert.ok(recovery.scriptBytes >= 18e6);
-    await appFrame.evaluate(async () => {
+    if (!chatRender) await appFrame.evaluate(async () => {
         window.round2QuickReply.editorPopup.completeCancelled();
         await window.round2QuickReplyClosing;
     });
     const report = { schema: 1, method: 'Windows desktop Playwright WebKit Inspector Memory/CPUProfiler/Heap v3. Heap size is the sum of shallow node sizes. Image pixel size is an estimate, separate from Inspector image allocation. CPU is single-process percent. All requests are fulfilled from generated fixtures or local files, or aborted.',
-        sourceRoot, version: browser.version(), head: execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(), inputs, stages, recovery,
+        sourceRoot, version: browser.version(), head: execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(), inputs, stages, render, recovery,
         errors, consoleDiagnostics: [...consoleDiagnostics].slice(0, 50), blockedOrigins: [...blocked], missingPaths: [...missing] };
     mkdirSync(path.dirname(output), { recursive: true }); writeFileSync(output, JSON.stringify(report,null,2));
     assert.deepEqual(errors, [], 'No unhandled browser exceptions');

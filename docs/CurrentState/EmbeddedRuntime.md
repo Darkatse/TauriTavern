@@ -45,7 +45,9 @@ manager 根据可见性、优先级和预算选择驻留页面。`isResident()` 
 | 离开可见范围 | `.tt-runtime-ghost` 保留高度 |
 | 页面已移除且源码不可用 | 当前块显示重新打开聊天的提示 |
 
-`hydrate()` 和 `dehydrate()` 同步执行 DOM 操作。软停车池按 profile 暂存可复用的 iframe 元素；`dispose()` 释放该 slot 持有的元素、源码缓存和 URL。
+`hydrate()` 和 `dehydrate()` 同步执行 DOM 操作。manager 在替换本批 iframe 前集中读取可回收页面的高度，避免相邻占位引起反复布局。软停车池按 profile 暂存可复用的 iframe 元素。`dispose()` 释放该 slot 持有的元素、源码缓存和 URL。
+
+iOS 的历史正文图和受管本地 iframe 内图片按同批可见性记录先测量、再回收。聊天头像保留地址供标签更新。插件在离屏期间替换的内联图片恢复时使用新地址，并保留插件设置的尺寸。
 
 ### 源码与冷恢复
 

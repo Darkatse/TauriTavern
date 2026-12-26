@@ -128,10 +128,13 @@ export function installChatSurfaceRuntime({
         const messageIds = entries.map(entry => entry.messageId);
         const contents = await prepareMaterializeOptions({ messages, messageIds });
         for (const { messageId, message } of entries) {
+            // Drop each formatted body as it becomes DOM, before waiting on async processors.
+            const options = contents.get(messageId);
+            contents.delete(messageId);
             const element = activeController.getMessageElement(messageId);
             // A display refresh never replaces an editor or a superseded message.
             if (getMessages()[messageId] !== message || !canRefresh(message, element)) continue;
-            activeController.updateContent(element, prepareContentTransaction(element, contents.get(messageId).messageHtml));
+            activeController.updateContent(element, prepareContentTransaction(element, options.messageHtml));
             refreshMessageDetails(element);
         }
         await contentPreparation.ready(messageIds);
@@ -197,11 +200,11 @@ export function installChatSurfaceRuntime({
     } = {}) {
         const managed = isBoundedView();
         const mountedBefore = activeController.getMountedMessageIds();
-        const replaceMessageIds = mountedBefore.filter(
-            messageId => messageId >= startIndex && messageId < messages.length,
-        );
 
         if (managed) {
+            const replaceMessageIds = mountedBefore.filter(
+                messageId => messageId >= startIndex && messageId < messages.length,
+            );
             const materializeOptionsByMessageId = await prepareMaterializeOptions({
                 messages,
                 messageIds: [...new Set([
@@ -215,6 +218,7 @@ export function installChatSurfaceRuntime({
             } else {
                 bounded.reconcile({ messages, replaceMessageIds, materializeOptionsByMessageId });
             }
+            materializeOptionsByMessageId.clear();
             await contentPreparation.ready(activeController.getMountedMessageIds());
             return Object.freeze({
                 bounded: true,
@@ -223,10 +227,9 @@ export function installChatSurfaceRuntime({
             });
         }
 
-        const mountedIds = activeController.getMountedMessageIds();
-        const nextIds = mountedIds.length === 0
+        const nextIds = mountedBefore.length === 0
             ? Array.from({ length: Math.max(0, messages.length - startIndex) }, (_value, index) => startIndex + index)
-            : mountedIds.filter(messageId => messageId < messages.length);
+            : mountedBefore.filter(messageId => messageId < messages.length);
         const replacements = nextIds.filter(messageId => messageId >= startIndex);
         const materializeOptionsByMessageId = await prepareMaterializeOptions({ messages, messageIds: replacements });
         prepareRuntimeAdmission(managed);
@@ -237,6 +240,7 @@ export function installChatSurfaceRuntime({
             frontendSourceHandoffEvent,
             materializeOptionsByMessageId,
         });
+        materializeOptionsByMessageId.clear();
         await contentPreparation.ready(activeController.getMountedMessageIds());
         return Object.freeze({
             bounded: false,

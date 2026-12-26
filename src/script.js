@@ -30,6 +30,7 @@ import { ChatSurfaceForeignChildError } from './tauri/main/adapters/chat-surface
 import { assertRequiredChatSurfaceParticipants, ChatSurfaceMissingParticipantError } from './tauri/main/services/chat-surface/capability-gate.js';
 import { IOS_CHAT_RUNTIME_LIMIT } from './tauri/main/kernel/chat-surface/virtualization-config.js';
 import { installChatSurfaceRuntime } from './tauri/main/services/chat-surface/install.js';
+import { contentVersion, matchesContentVersion } from './tauri/main/services/chat-surface/content-preparation.js';
 import {
     initializeChatVirtualization,
     isChatVirtualizationEnabled,
@@ -2149,39 +2150,64 @@ export async function replaceCurrentChat(avatar = characters[this_chid]?.avatar,
     }
 }
 
+// A surface reset may retain the same Show More button for a different chat.
+/** @type {{ pending: Promise<boolean> | null }} */
+let historyQueue = { pending: null };
+
 export async function showMoreMessages(messagesToLoad = null) {
     if (shouldUseBoundedChatSurface()) {
         throw new Error('Show More is unavailable while bounded ChatSurface is active');
     }
-    const mountedMessageIds = chatSurface.getMountedMessageIds();
-    const firstDisplayedMesId = mountedMessageIds[0];
-    let messageId = Number(firstDisplayedMesId);
-    let count = messagesToLoad || power_user.chat_truncation || Number.MAX_SAFE_INTEGER;
-
-    // If there are no messages displayed, or the message somehow has no mesid, we default to one higher than last message id,
-    // so the first "new" message being shown will be the last available message
-    if (isNaN(messageId)) {
-        messageId = getLastMessageId() + 1;
+    const button = document.getElementById('show_more_messages');
+    const queue = historyQueue;
+    while (queue.pending) {
+        await queue.pending;
+        if (queue !== historyQueue || (button && !button.isConnected)) return;
     }
+    queue.pending = mountHistoryPage(messagesToLoad, button, queue);
+    try {
+        if (!await queue.pending || queue !== historyQueue) return;
+    } finally {
+        queue.pending = null;
+    }
+    // A listener may itself request another page.
+    await eventSource.emit(event_types.MORE_MESSAGES_LOADED);
+}
 
-    console.debug('Inserting messages before', messageId, 'count', count, 'chat length', chat.length);
-    const prevHeight = getChatScrollHeight();
-    const showMoreButton = $('#show_more_messages');
-    const isButtonInView = isElementInViewport(showMoreButton[0]);
-
+async function mountHistoryPage(messagesToLoad, button, queue) {
+    const messageId = chatSurface.getMountedMessageIds()[0] ?? chat.length;
+    const count = messagesToLoad || power_user.chat_truncation || Number.MAX_SAFE_INTEGER;
     const firstId = clamp(messageId - count, 0, Infinity);
-    const nextIds = new Set(mountedMessageIds);
-    for (let id = firstId; id < messageId; id += 1) {
-        nextIds.add(id);
+    const ids = Array.from({ length: messageId - firstId }, (_, index) => firstId + index);
+    const depths = historyDepths(firstId);
+    let options;
+    // Use the same batched regex as opening a chat. Stateful display
+    // hooks still run body, bias and reasoning in row order during the atomic mount.
+    const hasHooks = () => Object.values(MessageFormatter.stage).some(stage => MessageFormatter.hasHooks(stage));
+    if (button && !hasHooks()) {
+        const length = chat.length;
+        const mediaAllowed = isExternalMediaAllowed();
+        const anchor = chatSurface.getMessageElement(messageId);
+        const current = () => queue === historyQueue && button.isConnected && chatSurface.getMessageElement(messageId) === anchor;
+        const canReuse = () => chat.length === length && !hasHooks() && isExternalMediaAllowed() === mediaAllowed;
+        const ordinary = ids.filter(id => chat[id].role !== 'tool' && !chat[id].extra?.tool_invocations);
+        const page = ordinary.map(id => ({ id, message: chat[id], version: contentVersion(chat[id]) }));
+        options = await prepareMessageContent({ messages: chat, messageIds: ordinary, current: () => current() && canReuse(), budgetMs: 32 });
+        if (!current() || (chatSurface.getMountedMessageIds()[0] ?? chat.length) !== messageId) return false;
+        // Never reuse HTML after a concurrent edit, reorder or change of regex depth.
+        if (depths !== historyDepths(firstId) || !canReuse()) options.clear();
+        for (const { id, message, version } of page) {
+            if (chat[id] !== message || message.extra?.tool_invocations || !matchesContentVersion(message, version)) options.delete(id);
+        }
     }
-    chatSurface.reconcileMounted({
-        includeMessageIds: [...nextIds].sort((left, right) => left - right),
-    });
+    const isButtonInView = button && isElementInViewport(button);
+    const prevHeight = isButtonInView ? getChatScrollHeight() : 0;
+    chatSurface.reconcileMounted({ includeMessageIds: ids, materializeOptionsByMessageId: options });
 
     refreshActiveSwipeButtons();
 
     if (firstId === 0) {
-        showMoreButton.remove();
+        button?.remove();
     }
 
     if (isButtonInView) {
@@ -2190,7 +2216,7 @@ export async function showMoreMessages(messagesToLoad = null) {
     }
 
     applyStylePins();
-    await eventSource.emit(event_types.MORE_MESSAGES_LOADED);
+    return true;
 }
 
 /**
@@ -2205,11 +2231,13 @@ export async function printMessages({ frontendSourceHandoffEvent = null } = {}) 
     let startIndex = 0;
     const count = power_user.chat_truncation || Number.MAX_SAFE_INTEGER;
 
-    if (shouldUseBoundedChatSurface()) {
+    if (shouldUseBoundedChatSurface() || chat.length <= count) {
         $('#show_more_messages').remove();
-    } else if (chat.length > count) {
+    } else {
         startIndex = chat.length - count;
-        chatElement.append('<div id="show_more_messages">Show more messages</div>');
+        if (!chatElement.children('#show_more_messages').length) {
+            chatElement.prepend('<div id="show_more_messages">Show more messages</div>');
+        }
     }
 
     await redisplayChat({ startIndex, fade: false, frontendSourceHandoffEvent: effectiveHandoffEvent });
@@ -2581,6 +2609,23 @@ function rebuildNonSystemDepthByMesId() {
     nonSystemDepthByMesId = depthByMesId;
 }
 
+// Hiding a later row changes the regex depth of older rows without changing
+// chat.length. Validate the affected suffix once per page, not per message.
+function historyDepths(firstId) {
+    const depths = nonSystemDepthByMesId;
+    if (depths?.length === chat.length) {
+        for (let id = firstId; id < chat.length; id++) {
+            if ((depths[id] < 0) !== Boolean(chat[id].is_system)) {
+                rebuildNonSystemDepthByMesId();
+                break;
+            }
+        }
+    } else {
+        rebuildNonSystemDepthByMesId();
+    }
+    return nonSystemDepthByMesId;
+}
+
 function getNonSystemDepth(messageId) {
     if (!Number.isInteger(messageId) || messageId < 0) {
         return undefined;
@@ -2810,7 +2855,7 @@ export function createStreamingMessageFormatter() {
         const blocks = !input ? []
             : MessageFormatter.hasHooks(MessageFormatter.stage.AFTER_REGEX) || MessageFormatter.hasHooks(MessageFormatter.stage.AFTER_MARKDOWN)
                 ? [text]
-                : splitMessageBlocks(text, getMessageFormattingSpans(text));
+                : splitMessageBlocks(text, getMessageFormattingSpans);
         /** @type {Map<string, string>} */
         const next = new Map();
         lastBlocks = blocks.map(block => {
@@ -2828,21 +2873,27 @@ export function createStreamingMessageFormatter() {
  * Creates the writer of one streaming message's preview. Each write formats a version of the message text with
  * {@link createStreamingMessageFormatter} and writes the blocks that changed into the message's `.mes_text` as
  * transient content. A message that is not mounted is not written.
- * @returns {(messageId: number, text: string) => void}
+ * @returns {((messageId: number, text: string) => void) & { reset: () => void }}
  */
 export function createStreamingMesTextWriter() {
-    const format = createStreamingMessageFormatter();
+    let format = null;
     const content = createBlockContent();
-    return (messageId, text) => {
+    const write = (messageId, text) => {
         const element = chatSurface.getMessageElement(messageId);
         if (!element) {
             return;
         }
+        format ??= createStreamingMessageFormatter();
         const { name, is_system, is_user } = chat[messageId];
         writeStreamingMesText(element, content, format(text, name, is_system, is_user, messageId), {
             fadeIn: power_user.stream_fade_in,
         });
     };
+    write.reset = () => {
+        content.reset();
+        format = null;
+    };
+    return write;
 }
 
 /**
@@ -3153,13 +3204,11 @@ export function appendMediaToMessage(mes, messageElement, scrollBehavior = SCROL
         }));
     }
 
-    const chatHeight = (hasMedia || hasFiles) ? getChatScrollHeight() : 0;
-    const scrollPosition = (hasMedia || hasFiles) ? getChatScrollTop() : 0;
+    const adjustScroll = (hasMedia || hasFiles) && scrollBehavior !== SCROLL_BEHAVIOR.NONE;
+    const chatHeight = adjustScroll && scrollBehavior !== SCROLL_BEHAVIOR.KEEP ? getChatScrollHeight() : 0;
+    const scrollPosition = adjustScroll ? getChatScrollTop() : 0;
     const doAdjustScroll = () => {
-        if (!hasMedia && !hasFiles) {
-            return;
-        }
-        if (scrollBehavior === SCROLL_BEHAVIOR.NONE) {
+        if (!adjustScroll) {
             return;
         }
         if (scrollBehavior === SCROLL_BEHAVIOR.KEEP) {
@@ -3472,11 +3521,11 @@ function getMessageTextHTML(message, { messageId = chat.indexOf(message) }) {
 
 /**
  * Batch formatting uses the same preparation and completion as messageFormatting.
- * Only regex execution is asynchronous; no partial formatting state escapes.
- * @param {{ messages: ChatMessage[]; messageIds: number[] }} input
+ * A superseded history request cannot publish partial formatting results.
+ * @param {{ messages: ChatMessage[]; messageIds: number[]; current?: () => boolean; budgetMs?: number }} input
  * @returns {Promise<Map<number, { messageHtml: string }>>}
  */
-async function prepareMessageContent({ messages, messageIds }) {
+async function prepareMessageContent({ messages, messageIds, current, budgetMs = 8 }) {
     const entries = messageIds.map(messageId => {
         const message = messages[messageId];
         const html = getToolMessageHTML(message, messageId);
@@ -3486,15 +3535,23 @@ async function prepareMessageContent({ messages, messageIds }) {
     const requests = entries.filter(entry => entry.input?.regex)
         .map(({ input }) => ({ rawString: input.text, ...input.regex }));
     const texts = await getRegexedStringBatchAsync(requests);
+    requests.length = 0;
+    if (current && !current()) return new Map();
     const results = new Map();
     let regexIndex = 0;
     let start = performance.now();
-    for (const { messageId, html, input } of entries) {
+    for (let index = 0; index < entries.length; index++) {
+        const { messageId, html, input } = entries[index];
+        const text = input?.regex ? texts[regexIndex] : input?.text;
         results.set(messageId, {
-            messageHtml: html ?? finishMessageFormatting(input, input?.regex ? texts[regexIndex++] : input?.text),
+            messageHtml: html ?? finishMessageFormatting(input, text),
         });
-        if (performance.now() - start > 8) {
+        // A replacement can expand a small input into a large body. Retain only its final HTML.
+        if (input?.regex) texts[regexIndex++] = '';
+        entries[index] = null;
+        if (index + 1 < entries.length && performance.now() - start > budgetMs) {
             await delay(0);
+            if (current && !current()) return new Map();
             start = performance.now();
         }
     }
@@ -4762,6 +4819,7 @@ class StreamingProcessor {
     async onErrorStreaming() {
         this.abortController.abort();
         this.isStopped = true;
+        this.reasoningHandler.releasePreview();
 
         this.markUIGenStopped();
 
@@ -4868,6 +4926,9 @@ class StreamingProcessor {
                 await this.onErrorStreaming();
             }
             return this.result;
+        } finally {
+            // Tool execution and saving can outlive the preview by minutes.
+            this.writeMesText.reset();
         }
 
         this.isFinished = true;
@@ -11365,6 +11426,8 @@ function reconcileMountedChatSurface(options = {}) {
 }
 
 export function resetChatSurfaceView({ includeAuxiliary = false } = {}) {
+    historyQueue = { pending: null };
+    nonSystemDepthByMesId = null;
     stylePinProjectionState = null;
     swipeableMessageId = null;
     return chatSurface.resetEpoch({ includeAuxiliary });

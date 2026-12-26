@@ -121,8 +121,7 @@ export function createManagedIframeSlot({
         source = null;
     };
 
-    const ensureSource = () => {
-        const iframe = findHostIframe(host);
+    const ensureSource = (iframe = findHostIframe(host)) => {
         if (!iframe) {
             if (source) return source;
             throw new Error(`createManagedIframeSlot(${id}): iframe is missing`);
@@ -259,7 +258,7 @@ export function createManagedIframeSlot({
     const hydrate = () => {
         if (disposed || !host.isConnected) return;
         const existing = findHostIframe(host);
-        const current = ensureSource();
+        const current = ensureSource(existing);
         if (existing) {
             dropParkedManagedIframe(id);
             removePlaceholders();
@@ -289,11 +288,11 @@ export function createManagedIframeSlot({
         removePlaceholders();
     };
 
-    /** @param {string} reason */
-    const dehydrate = (reason) => {
+    /** @param {string} reason @param {number} [measuredHeight] */
+    const dehydrate = (reason, measuredHeight) => {
         if (disposed) return;
         const iframe = findHostIframe(host);
-        const current = ensureSource();
+        const current = ensureSource(iframe);
         if (iframe) dropParkedManagedIframe(id);
         if (iframe && current.capture && current.capture.status !== 'ready') {
             // Keep the live page until we have enough source data to restore it.
@@ -312,7 +311,7 @@ export function createManagedIframeSlot({
             }
         }
 
-        const height = iframe ? measureIframeHeight(iframe) : lastMeasuredHeight || 240;
+        const height = iframe ? measuredHeight ?? measureIframeHeight(iframe) : lastMeasuredHeight || 240;
         const obsolete = reason === 'budget' ? findHostGhostPlaceholder(host) : findHostBudgetPlaceholder(host);
         obsolete?.remove();
         const placeholder = reason === 'budget'
@@ -338,6 +337,11 @@ export function createManagedIframeSlot({
         iframeCount: 1,
         isResident: () => !disposed && host.isConnected && findHostIframe(host) !== null,
         canHydrate,
+        measureHeight: () => {
+            if (source?.capture && source.capture.status !== 'ready') return;
+            const iframe = findHostIframe(host);
+            return iframe ? measureIframeHeight(iframe) : undefined;
+        },
         refresh: () => {
             if (!disposed) ensureSource();
         },

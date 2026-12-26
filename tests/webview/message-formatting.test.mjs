@@ -52,6 +52,80 @@ test('iOS paginates the initial DOM without truncating history or limiting expli
     expect(window.document.getElementById('show_more_messages')).toBeNull();
 });
 
+test('history loads serialize, use the latest edits and never publish into a replacement chat', async () => {
+    const { script, window, power_user } = await openFrontend(HOSTS.ios);
+    power_user.chat_truncation = 2;
+    const rows = () => [...window.document.querySelectorAll('#chat > .mes .mes_text')].map(row => row.textContent);
+    const events = [];
+    script.eventSource.on(script.event_types.MORE_MESSAGES_LOADED, () => { events.push(rows()); });
+    script.chat.push(...Array.from({ length: 8 }, (_, i) => message(String(i))));
+    await script.printMessages();
+    const first = script.showMoreMessages();
+    const second = script.showMoreMessages();
+    script.chat[4].mes = '**edited**';
+    await Promise.all([first, second]);
+    expect(events).toEqual([['edited', '5', '6', '7'], ['2', '3', 'edited', '5', '6', '7']]);
+    const pending = script.showMoreMessages();
+    const queued = script.showMoreMessages();
+    script.resetChatSurfaceView();
+    script.chat.splice(0, script.chat.length, message('new'), message('chat'), message('here'));
+    await script.printMessages();
+    await Promise.all([pending, queued]);
+    expect(window.document.querySelectorAll('#chat #show_more_messages')).toHaveLength(1);
+    expect(rows()).toEqual(['chat', 'here']);
+    expect(events).toHaveLength(2);
+    await script.showMoreMessages();
+    expect(rows()).toEqual(['new', 'chat', 'here']);
+});
+
+test('a display hook registered while loading history runs only once for each body', async () => {
+    const { script, formatter, power_user } = await openFrontend(HOSTS.ios);
+    power_user.chat_truncation = 1;
+    script.chat.push(message('older'), message('latest'));
+    await script.printMessages();
+    const calls = [];
+    const page = script.showMoreMessages();
+    formatter.addHook((html, context) => {
+        if (!context.isReasoning && context.messageId === 0) calls.push(html);
+        return html;
+    });
+    await page;
+    expect(calls).toHaveLength(1);
+});
+
+test('history recomputes regex depth when a later row is hidden without changing the chat length', async () => {
+    const { script, window, load, extension_settings, power_user } = await openFrontend(HOSTS.ios);
+    const { regex_placement } = await load('scripts/extensions/regex/engine.js');
+    extension_settings.regex = [{
+        id: 'depth', scriptName: 'depth', findRegex: '/older/g', replaceString: 'visible', maxDepth: 0,
+        trimStrings: [], placement: [regex_placement.AI_OUTPUT], markdownOnly: true, substituteRegex: 0,
+    }];
+    power_user.chat_truncation = 1;
+    script.chat.push(message('older'), message('latest'));
+    await script.printMessages();
+    const loading = script.showMoreMessages();
+    script.chat[1].is_system = true;
+    await loading;
+    expect(window.document.querySelector('#chat .mes_text').textContent).toBe('visible');
+});
+
+test('history respects external media permissions revoked between formatting and mount', async () => {
+    const { script, window, load, power_user } = await openFrontend(HOSTS.ios);
+    const { DOMPurify } = await load('lib.js');
+    power_user.chat_truncation = 1;
+    power_user.forbid_external_media = false;
+    script.chat.push(message('older ![image](https://example.invalid/test.png)'), message('latest'));
+    await script.printMessages();
+    DOMPurify.addHook('afterSanitizeAttributes', node => {
+        if (node.tagName === 'IMG') queueMicrotask(() => { power_user.forbid_external_media = true; });
+    });
+    await script.showMoreMessages();
+    expect(power_user.forbid_external_media).toBe(true);
+    const body = window.document.querySelector('#chat .mes_text');
+    expect(body.textContent).toContain('older');
+    expect(body.querySelector('img')).toBeNull();
+});
+
 test('iOS mounts deferred history attachments without waiting for playback or image decoding', async () => {
     const { window, script } = await openFrontend(HOSTS.ios);
     const image = { type: 'image', url: 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=' };
@@ -218,6 +292,7 @@ test('streaming formats each version by blocks into the HTML of the whole messag
         return root.innerHTML;
     };
     const replies = [
+        'One long paragraph\nwith **emphasis**\nfollowed by a line.\n \t\nAnother paragraph.',
         'He nods.\n\n* first\n\n* second\n\nShe "smiles".\n\n> quoted\n\n> still quoted\n\n# Title\n\nAfter.\n\n# Title',
         'Code:\n\n```js\nconst a = 1;\n\nconst b = "x";\n```\n\nDone with `one\n\ntwo` ticks.',
         '<details><summary>Status</summary>\n\n**HP** 10\n\n</details>\n\n<div>\nopen\n\nstill open',
@@ -252,6 +327,29 @@ test('streaming writes keep unchanged blocks and restore content someone else ch
     await Promise.resolve();
     write(['<p>One</p>', '<p>Two three four</p>']);
     expect(element.innerHTML).toBe('<p>One</p>\n<p>Two three four</p>');
+
+    // A plugin can change a kept block between detached preparation and the actual write.
+    const pending = content.prepare(element, ['<p>One</p>', '<p>Five</p>']);
+    element.firstChild.replaceWith('Changed synchronously');
+    pending.commit();
+    expect(element.innerHTML).toBe('<p>One</p>\n<p>Five</p>');
+    write(['<p>One</p>']);
+    expect(element.innerHTML).toBe('<p>One</p>');
+});
+
+test('ending a streaming preview preserves its DOM and drops formatting from the previous stream', async () => {
+    const { window, script, formatter } = await openFrontend();
+    script.chat.push(message('Answer'));
+    await script.printMessages();
+    const body = window.document.querySelector('#chat .mes_text');
+    const write = script.createStreamingMesTextWriter();
+    write(0, 'Preview');
+    const preview = body.firstChild;
+    write.reset();
+    expect(body.firstChild).toBe(preview);
+    formatter.addHook(html => html + '<b>new hook</b>');
+    write(0, 'Preview');
+    expect(body.querySelector('b')?.textContent).toBe('new hook');
 });
 
 test('refresh applies a late formatter hook to already displayed body and reasoning', async () => {

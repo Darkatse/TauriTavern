@@ -173,6 +173,25 @@ function setupManagedIframes(profile = {
     return { manager, create };
 }
 
+test('parking several pages preserves their heights before a neighboring wrapper changes layout', () => {
+    const { manager, create } = setupManagedIframes();
+    const first = create('first', { srcdoc: '<p>first</p>' }, false);
+    const second = create('second', { srcdoc: '<p>second</p>' }, false);
+    first.host.className = 'tt-test-first';
+    second.iframe.style.border = 'none';
+    const style = document.createElement('style');
+    style.textContent = '.tt-test-first:has(iframe) + div iframe { height: 123px; }';
+    document.body.append(style);
+    cleanups.push(() => style.remove());
+    expect(second.iframe.getBoundingClientRect().height).toBe(123);
+    manager.reconcile();
+    expect(first.host.querySelector('iframe')).toBeNull();
+    expect(second.host.querySelector('.tt-runtime-ghost').style.minHeight).toBe('123px');
+    manager.setVisible('second', true);
+    manager.reconcile();
+    expect(second.host.querySelector('iframe')).toBe(second.iframe);
+});
+
 for (const [identity, profile, active, connected] of [
     [HOSTS.ios, 'auto', 4, 4],
     [HOSTS.ios, 'mobile-safe', 4, 4],

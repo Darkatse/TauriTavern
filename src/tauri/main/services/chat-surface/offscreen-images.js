@@ -76,14 +76,27 @@ function observeImages(root, { ios, embedded }) {
         parked.delete(image);
     }
 
-    /** @param {HTMLImageElement} image */
-    function release(image) {
-        if (disposed || states.has(image) || !root.contains(image) || image.naturalWidth === 0 || image.naturalHeight === 0) return;
+    /** @param {HTMLImageElement} image @param {DOMRectReadOnly} [observedBounds] */
+    function prepareRelease(image, observedBounds) {
+        if (disposed || !root.contains(image) || !image.complete || image.naturalWidth === 0 || image.naturalHeight === 0) return;
 
         // Tag updates resolve message ownership from the live avatar URL.
         if (!embedded && image.closest('.mes .avatar')) return;
         // The original URL may already have been revoked after decoding.
         if (image.currentSrc.startsWith('blob:')) return;
+        const previous = states.get(image);
+        if (previous) {
+            // A plugin can replace a parked source. Only release local inline
+            // replacements with no active responsive selection or network IO.
+            const src = image.getAttribute('src');
+            if (!src?.startsWith('data:image/') || src === previous.attributes.get(image)?.get('src') || image.hasAttribute('srcset')
+                || image.closest('picture')?.querySelector('source[src],source[srcset]')) return;
+            return () => {
+                previous.attributes.clear();
+                previous.attributes.set(image, new Map([['src', src]]));
+                image.removeAttribute('src');
+            };
+        }
         const sources = [...(image.closest('picture')?.querySelectorAll('source') ?? [])];
         /** @type {ImageResidency} */
         const state = { attributes: new Map(), styles: new Map() };
@@ -100,8 +113,13 @@ function observeImages(root, { ios, embedded }) {
             if (attributes.size) state.attributes.set(element, attributes);
         }
         if (!state.attributes.size) return;
-        const bounds = image.getBoundingClientRect();
+        const bounds = observedBounds?.width && observedBounds.height ? observedBounds : image.getBoundingClientRect();
         if (bounds.width === 0 || bounds.height === 0) return;
+        return () => park(image, state, bounds);
+    }
+
+    /** @param {HTMLImageElement} image @param {ImageResidency} state @param {DOMRectReadOnly} bounds */
+    function park(image, state, bounds) {
         states.set(image, state);
         parked.add(image);
         for (const [name, value] of Object.entries({
@@ -125,18 +143,31 @@ function observeImages(root, { ios, embedded }) {
     }
 
     const observer = new IntersectionObserver(entries => {
+        // A fast scroll may cross the margin twice before delivery.
+        /** @type {Map<HTMLImageElement, IntersectionObserverEntry>} */
+        const latest = new Map();
         for (const entry of entries) {
-            if (!isImage(entry.target) || !root.contains(entry.target)) continue;
-            visibility.set(entry.target, entry.isIntersecting);
-            if (entry.isIntersecting) restore(entry.target);
-            else release(entry.target);
+            if (isImage(entry.target) && root.contains(entry.target)) latest.set(entry.target, entry);
+        }
+        // Observe one layout for the whole batch, including skipped content
+        // that needs a live measurement. Source and style writes come last.
+        const releases = [];
+        for (const [image, entry] of latest) {
+            visibility.set(image, entry.isIntersecting);
+            if (entry.isIntersecting) continue;
+            const release = prepareRelease(image, entry.boundingClientRect);
+            if (release) releases.push(release);
+        }
+        for (const release of releases) release();
+        for (const [image, entry] of latest) {
+            if (entry.isIntersecting) restore(image);
         }
     }, { root: embedded ? null : root, rootMargin: ios ? '350px 0px' : '1000px 0px' });
 
     /** @param {Event} event */
     function onLoad(event) {
         const target = event.target;
-        if (isImage(target) && visibility.get(target) === false) release(target);
+        if (isImage(target) && visibility.get(target) === false) prepareRelease(target)?.();
         if (watchFrames && target instanceof HTMLIFrameElement) syncFrame(target);
     }
     root.addEventListener('load', onLoad, true);
@@ -146,8 +177,9 @@ function observeImages(root, { ios, embedded }) {
         if (!isElement(node)) return;
         const images = [...(isImage(node) ? [node] : []), ...node.querySelectorAll('img')];
         for (const image of images) {
-            if (!root.contains(image) || (!embedded && image.closest('.mes')?.parentElement !== root) || states.has(image)) continue;
-            if (visibility.get(image) === false) release(image);
+            if (!root.contains(image) || states.has(image)) continue;
+            if (!embedded && (image.closest('.mes')?.parentElement !== root || image.closest('.mes .avatar'))) continue;
+            if (visibility.get(image) === false) prepareRelease(image)?.();
             observer.observe(image);
         }
     }

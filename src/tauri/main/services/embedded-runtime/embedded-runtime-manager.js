@@ -132,11 +132,14 @@ export function createEmbeddedRuntimeManager({ profile, now = () => Date.now(), 
     }
 
     /** @param {SlotRecord} record @param {string} reason */
-    function park(record, reason) {
-        if (!isResident(record) && record.appliedState === 'parked' && record.parkReason === reason) {
-            return;
-        }
-        record.slot.dehydrate(reason);
+    function needsParking(record, reason) {
+        return record.appliedState !== 'parked' || record.parkReason !== reason || isResident(record);
+    }
+
+    /** @param {SlotRecord} record @param {string} reason @param {number} [measuredHeight] */
+    function park(record, reason, measuredHeight) {
+        if (record.appliedState === 'disposed') return;
+        record.slot.dehydrate(reason, measuredHeight);
         if (record.slot.isResident?.()) {
             // Source capture can defer/refuse eviction. The retained page still
             // consumes its budget; do not report it as parked or grant its space.
@@ -244,16 +247,24 @@ export function createEmbeddedRuntimeManager({ profile, now = () => Date.now(), 
             plannedUsage.iframes += record.slot.iframeCount;
         }
 
-        // Reclaim first, then budget against actual residency. In particular,
-        // a renderer-created page can already be live before its first hydrate.
+        // Measure the whole batch against one layout. Replacing a sibling with
+        // a placeholder can change both layout and the remaining frame sizes.
+        /** @type {{ record: SlotRecord; reason: string; height: number | undefined }[]} */
+        const toPark = [];
         for (const [id, record] of slots.entries()) {
             if (record.appliedState !== 'disposed' && !nextActive.has(id)) {
                 const parkReason = record.visible || !normalizedProfile.parkWhenHiddenKinds.has(record.slot.kind)
                     ? 'budget'
                     : 'visibility';
-                park(record, parkReason);
+                if (needsParking(record, parkReason)) {
+                    toPark.push({ record, reason: parkReason, height: record.slot.measureHeight?.() });
+                }
             }
         }
+
+        // Reclaim first, then budget against actual residency. A page can be
+        // live before its first hydrate, or unable to release its source yet.
+        for (const item of toPark) park(item.record, item.reason, item.height);
 
         for (const record of slots.values()) {
             if (isResident(record)) {
@@ -271,7 +282,7 @@ export function createEmbeddedRuntimeManager({ profile, now = () => Date.now(), 
             }
             if (!alreadyResident && !fitsBudget(residentUsage, record.slot)) {
                 counters.budgetDeny += 1;
-                park(record, 'budget');
+                if (needsParking(record, 'budget')) park(record, 'budget');
                 continue;
             }
             record.slot.hydrate(reason);

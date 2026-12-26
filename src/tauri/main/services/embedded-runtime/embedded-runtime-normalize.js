@@ -117,7 +117,7 @@ export function normalizeEmbeddedRuntimeSlot(slot) {
     if (typeof slot.hydrate !== 'function' || typeof slot.dehydrate !== 'function') {
         throw new Error(`EmbeddedRuntimeManager.register(${id}): slot.hydrate/slot.dehydrate must be functions`);
     }
-    for (const name of /** @type {const} */ (['isResident', 'canHydrate', 'refresh'])) {
+    for (const name of /** @type {const} */ (['isResident', 'canHydrate', 'refresh', 'measureHeight'])) {
         if (slot[name] !== undefined && typeof slot[name] !== 'function') {
             throw new TypeError(`EmbeddedRuntimeManager.register(${id}): slot.${name} must be a function`);
         }
@@ -139,6 +139,7 @@ export function normalizeEmbeddedRuntimeSlot(slot) {
         isResident: slot.isResident,
         canHydrate: slot.canHydrate,
         refresh: slot.refresh,
+        measureHeight: slot.measureHeight,
         hydrate: slot.hydrate,
         dehydrate: slot.dehydrate,
         dispose: typeof slot.dispose === 'function' ? slot.dispose : null,

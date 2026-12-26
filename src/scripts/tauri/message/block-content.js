@@ -19,23 +19,23 @@ export function createBlockContent() {
     let blocks = [];
     /** @type {ChildNode[][]} */
     let nodes = [];
-    let foreign = true;
     // Watches the element from one write to the next; the first change by anyone else ends it.
-    const observer = new MutationObserver(() => {
-        foreign = true;
+    const observer = new MutationObserver(reset);
+
+    function reset() {
         observer.disconnect();
-    });
+        element = null;
+        blocks = [];
+        nodes = [];
+    }
 
     /**
      * @param {HTMLElement} target
      * @returns {boolean} Whether the element holds what the last write left, untouched since
      */
     function owns(target) {
-        if (observer.takeRecords().length) {
-            foreign = true;
-            observer.disconnect();
-        }
-        return target === element && !foreign;
+        if (observer.takeRecords().length) reset();
+        return target === element;
     }
 
     /**
@@ -55,11 +55,11 @@ export function createBlockContent() {
         const content = /** @type {HTMLElement} */ (target.cloneNode(false));
         /** @param {number} i */
         const parse = i => {
-            const holder = /** @type {HTMLElement} */ (target.cloneNode(false));
+            const holder = content.hasChildNodes() ? /** @type {HTMLElement} */ (target.cloneNode(false)) : content;
             holder.innerHTML = (i ? '\n' : '') + next[i];
             if (fadeIn) segmentExistingTextInElement(holder);
             const parsed = [...holder.childNodes];
-            content.append(...parsed);
+            if (holder !== content) content.append(...parsed);
             return parsed;
         };
         /** @type {Array<ChildNode[] | null>} */
@@ -78,7 +78,11 @@ export function createBlockContent() {
                     at += group.length;
                 });
             };
-            if (owned && owns(target)) {
+            // Check again after preparation, then avoid recording our own morphs.
+            const reuse = owned && owns(target);
+            observer.disconnect();
+            element = null;
+            if (reuse) {
                 const end = Math.max(kept.length, next.length);
                 for (let i = 0; i < end;) {
                     if (same(i)) {
@@ -98,8 +102,6 @@ export function createBlockContent() {
             element = target;
             blocks = next;
             nodes = result;
-            foreign = false;
-            observer.takeRecords();
             observer.observe(target, WRITES);
             return target;
         }
@@ -107,7 +109,7 @@ export function createBlockContent() {
         return { content, commit };
     }
 
-    return { owns, prepare };
+    return { owns, prepare, reset };
 }
 
 /**
