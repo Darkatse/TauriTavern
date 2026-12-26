@@ -13,7 +13,7 @@ Embedded Runtime（ER）按可见性和资源预算管理静态聊天中的 ifra
 | `compat` | 使用较宽松的驻留预算 |
 | `mobile-safe` | 使用较小的驻留预算，并扩大视口附近的预加载范围 |
 
-预算参数定义在 [embedded-runtime-profiles.js](../../src/tauri/main/services/embedded-runtime/embedded-runtime-profiles.js)，包括 slot 数量、iframe 数量、权重上限，以及软停车的容量和保留时间。
+预算参数定义在 [embedded-runtime-profiles.js](../../src/tauri/main/services/embedded-runtime/embedded-runtime-profiles.js)，包括 slot 数量、iframe 数量和权重上限。
 
 启动时，bootstrap 读取 `localStorage` 中的 `tt:embeddedRuntimeProfile` 镜像；服务就绪后读取正式配置、创建 manager，并在 `APP_READY` 时安装聊天适配器。
 
@@ -25,21 +25,29 @@ Embedded Runtime（ER）按可见性和资源预算管理静态聊天中的 ifra
 
 聊天事件和 DOM 观察器负责发现渲染块。首次发现时注册 slot；已有 slot 的 iframe 被替换，或 `src/srcdoc` 发生变化时，调用 `manager.invalidate(id)`，同步 `refresh()` 当前来源并安排调度。
 
-用户点击暂停占位时，`manager.touch(id)` 提高该 slot 的交互优先级。普通来源更新只同步资源，不改变优先级。
+用户点击暂停占位时调用 `manager.touch(id)`。普通来源更新只同步资源，不影响让位顺序。
 
 ### 调度与占位
 
-manager 根据可见性、优先级和预算选择驻留页面。`isResident()` 返回实际驻留情况，`canHydrate()` 表示当前是否可以恢复。`appliedState` 记录上次应用的调度结果，其中 `cold` 表示首次应用或需要重新应用。
+manager 根据可见性和预算选择驻留页面。预算内的页面离开视口后仍留在原位，让位后要等再次可见才重新加载。超出预算时按以下顺序保留：
+
+1. 可见的页面先于不可见的页面。
+2. 可见页面中，用户点击过的最先；离开可见范围后，点击不再影响顺序。
+3. 不可见页面中，最近显示过的先保留。
+
+聊天页面是否可见只由 IntersectionObserver 报告。首次报告之前位置未知，这些页面不挤占其他页面的名额，自身最多保留一份预算，最新的优先。
+
+`isResident()` 返回实际驻留情况，`canHydrate()` 表示当前是否可以恢复。`appliedState` 记录上次应用的调度结果，其中 `cold` 表示首次应用或需要重新应用。
 
 源码未就绪或读取失败时，现有页面继续驻留并计入预算。已经移除的页面在具备恢复条件后参与名额竞争。manager 先回收落选页面，再按实际驻留量分配剩余容量。
 
 | 情况 | 页面表现 |
 | --- | --- |
-| 超出预算 | `.tt-runtime-placeholder` 保留高度，支持点击恢复 |
-| 离开可见范围 | `.tt-runtime-ghost` 保留高度 |
+| 可见，但超出预算 | `.tt-runtime-placeholder` 保留高度，支持点击恢复 |
+| 不可见，已让位 | `.tt-runtime-ghost` 保留高度 |
 | 页面已移除且源码不可用 | 当前块显示重新打开聊天的提示 |
 
-`hydrate()` 和 `dehydrate()` 同步执行 DOM 操作。软停车池按 profile 暂存可复用的 iframe 元素；`dispose()` 释放该 slot 持有的元素、源码缓存和 URL。
+`hydrate()` 和 `dehydrate()` 同步执行 DOM 操作，`dispose()` 释放该 slot 持有的元素、源码缓存和 URL。
 
 ### 源码与冷恢复
 
@@ -61,7 +69,6 @@ Blob 页面在注册时开始读取原始源码。读取结果分为 `pending`�
 | 渲染器识别与注册 | [JSR adapter](../../src/tauri/main/adapters/embedded-runtime/js-slash-runner-runtime-adapter.js)、[LWB adapter](../../src/tauri/main/adapters/embedded-runtime/littlewhitebox-runtime-adapter.js) |
 | 预算与调度 | [embedded-runtime-manager.js](../../src/tauri/main/services/embedded-runtime/embedded-runtime-manager.js) |
 | 源码、恢复与回收 | [managed-iframe-slot.js](../../src/tauri/main/adapters/embedded-runtime/managed-iframe-slot.js) |
-| 软停车池 | [managed-iframe-parking-lot.js](../../src/tauri/main/adapters/embedded-runtime/managed-iframe-parking-lot.js) |
 | slot 接口定义 | [types.js](../../src/tauri/main/services/embedded-runtime/types.js) |
 
 消息 HTML 写入使用 [mes-text-write.js](../../src/scripts/tauri/message/mes-text-write.js) 中的 `replaceMesTextHtmlWithRuntimePolicy()`，其中的 wrapper 复用由 [message-render-transaction.js](../../src/tauri/main/adapters/embedded-runtime/message-render-transaction.js) 处理。聊天打开时的源码遮罩由 [frontend-source-handoff.js](../../src/tauri/main/adapters/chat-surface/frontend-source-handoff.js) 管理。

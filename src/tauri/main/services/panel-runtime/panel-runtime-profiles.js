@@ -11,8 +11,6 @@ const COMPAT_PROFILE = Object.freeze({
     maxActiveWeight: 0,
     maxActiveIframes: 0,
     maxActiveSlots: 0,
-    maxSoftParkedIframes: 0,
-    softParkTtlMs: 0,
     parkWhenHiddenKinds: Object.freeze([
         PanelRuntimeKind.DrawerContent,
         PanelRuntimeKind.SubtreeGate,
@@ -26,8 +24,6 @@ const AGGRESSIVE_PROFILE = Object.freeze({
     maxActiveWeight: 0,
     maxActiveIframes: 0,
     maxActiveSlots: 0,
-    maxSoftParkedIframes: 0,
-    softParkTtlMs: 0,
     parkWhenHiddenKinds: Object.freeze([
         PanelRuntimeKind.DrawerContent,
         PanelRuntimeKind.SubtreeGate,

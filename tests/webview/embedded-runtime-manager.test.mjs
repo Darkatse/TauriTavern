@@ -10,7 +10,7 @@ afterEach(() => {
     rs.useRealTimers();
 });
 
-function createRecordingSlot({ id, kind, element, visibilityMode = 'manual', initialVisible = false, priority = 0, weight = 1, iframeCount = 1 }) {
+function createRecordingSlot({ id, kind, element, visibilityMode = 'manual', initialVisible = false, weight = 1, iframeCount = 1 }) {
     const calls = [];
     return {
         slot: {
@@ -19,7 +19,6 @@ function createRecordingSlot({ id, kind, element, visibilityMode = 'manual', ini
             element,
             visibilityMode,
             initialVisible,
-            priority,
             weight,
             iframeCount,
             hydrate(reason) {
@@ -47,8 +46,6 @@ test('EmbeddedRuntimeManager enforces budgets and chooses a stable active set', 
             maxActiveWeight: 15,
             maxActiveIframes: 2,
             maxActiveSlots: 2,
-            maxSoftParkedIframes: 0,
-            softParkTtlMs: 0,
             parkWhenHiddenKinds: ['k'],
             rootMargin: '0px',
             threshold: 0,
@@ -70,9 +67,9 @@ test('EmbeddedRuntimeManager enforces budgets and chooses a stable active set', 
 
     manager.reconcile();
 
-    // Budget picks one visible slot; tie breaks by id.
-    expect(s1.calls[0]).toEqual({ type: 'hydrate', id: 's1', reason: 'manual' });
-    expect(s2.calls[0]).toEqual({ type: 'dehydrate', id: 's2', reason: 'budget' });
+    // Budget picks one visible slot; ties go to the latest.
+    expect(s1.calls[0]).toEqual({ type: 'dehydrate', id: 's1', reason: 'budget' });
+    expect(s2.calls[0]).toEqual({ type: 'hydrate', id: 's2', reason: 'manual' });
     expect(s3.calls[0]).toEqual({ type: 'dehydrate', id: 's3', reason: 'visibility' });
 
     const snap = manager.getPerfSnapshot();
@@ -93,8 +90,6 @@ test('EmbeddedRuntimeManager invalidate() forces a re-hydrate for active candida
             maxActiveWeight: 100,
             maxActiveIframes: 10,
             maxActiveSlots: 10,
-            maxSoftParkedIframes: 0,
-            softParkTtlMs: 0,
             parkWhenHiddenKinds: [],
             rootMargin: '0px',
             threshold: 0,
@@ -120,7 +115,6 @@ function setupManagedIframes() {
     const manager = createEmbeddedRuntimeManager({
         profile: {
             name: 'test', maxActiveWeight: 10, maxActiveIframes: 1, maxActiveSlots: 1,
-            maxSoftParkedIframes: 0, softParkTtlMs: 0,
             parkWhenHiddenKinds: ['k'], rootMargin: '0px', threshold: 0,
         },
     });
@@ -135,7 +129,7 @@ function setupManagedIframes() {
         host.append(iframe);
         document.body.append(host);
         const slot = createManagedIframeSlot({
-            id, kind: 'k', host, maxSoftParkedIframes: 0, softParkTtlMs: 0,
+            id, kind: 'k', host,
             onSourceSettled: () => manager.invalidate(id),
         });
         manager.register({ ...slot, visibilityMode: 'manual', initialVisible });

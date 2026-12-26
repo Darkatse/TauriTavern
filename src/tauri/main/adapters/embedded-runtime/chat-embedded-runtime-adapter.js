@@ -4,7 +4,6 @@ import { eventSource, event_types } from '../../../../scripts/events.js';
 import { scanForHosts, unregisterSlotsInSubtree } from './dom-runtime-adapter.js';
 import { createJsSlashRunnerRuntimeAdapter } from './js-slash-runner-runtime-adapter.js';
 import { createLittleWhiteBoxRuntimeAdapter } from './littlewhitebox-runtime-adapter.js';
-import { parkManagedIframe } from './managed-iframe-parking-lot.js';
 
 /**
  * @typedef {import('../../services/embedded-runtime/embedded-runtime-manager.js').createEmbeddedRuntimeManager} createEmbeddedRuntimeManager
@@ -179,7 +178,6 @@ export function installChatEmbeddedRuntimeAdapters({ manager }) {
                         continue;
                     }
 
-                    const removedIframe = removedNode;
                     const host = slotHost;
                     requestAnimationFrame(() => {
                         if (!host.isConnected) {
@@ -198,17 +196,6 @@ export function installChatEmbeddedRuntimeAdapters({ manager }) {
                         const orphanedThRender = isOrphanedThRender(host);
                         if (orphanedThRender) {
                             restoreThRenderFallbackUi(host);
-
-                            const { maxSoftParkedIframes, softParkTtlMs } = manager.profileConfig;
-                            if (maxSoftParkedIframes > 0) {
-                                parkManagedIframe({
-                                    id,
-                                    iframe: removedIframe,
-                                    maxIframes: maxSoftParkedIframes,
-                                    ttlMs: softParkTtlMs,
-                                });
-                            }
-
                             manager.invalidate(id);
                             return;
                         }

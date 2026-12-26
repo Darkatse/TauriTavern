@@ -15,7 +15,6 @@ for (const [createAdapter, prefix] of [[createJsSlashRunnerRuntimeAdapter, 'jsr'
         const emit = rs.spyOn(eventSource, 'emit');
         const manager = createEmbeddedRuntimeManager({ profile: {
             name: 'test', maxActiveWeight: 20, maxActiveIframes: 2, maxActiveSlots: 2,
-            maxSoftParkedIframes: 0, softParkTtlMs: 0,
             parkWhenHiddenKinds: ['jsr_html_render', 'lwb_html_render'], rootMargin: '0px', threshold: 0,
         } });
         const message = document.createElement('div');
@@ -45,7 +44,6 @@ for (const [createAdapter, prefix] of [[createJsSlashRunnerRuntimeAdapter, 'jsr'
             await Promise.all(frames.map(frame => frame.loaded));
             adapterHandle = installDomEmbeddedRuntimeAdapter({
                 manager: {
-                    profileConfig: manager.profileConfig,
                     invalidate: manager.invalidate,
                     touch: manager.touch,
                     unregister: manager.unregister,

@@ -109,16 +109,12 @@ function registerWrapper(manager, wrapper) {
 
     const key = fnv1a32(signature);
     const slotId = `jsr:${messageId}:${key}:${wrapperIndex}`;
-    const { maxSoftParkedIframes, softParkTtlMs } = manager.profileConfig;
     const slot = createManagedIframeSlot({
         id: slotId,
         kind: EmbeddedRuntimeKind.JsrHtmlRender,
         host: wrapper,
         onSourceSettled: () => manager.invalidate(slotId),
-        priority: 0,
         weight: 10,
-        maxSoftParkedIframes,
-        softParkTtlMs,
     });
 
     manager.register(slot);

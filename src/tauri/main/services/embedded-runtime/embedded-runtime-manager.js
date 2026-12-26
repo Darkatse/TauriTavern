@@ -1,32 +1,43 @@
 // @ts-check
 
-import { compareEmbeddedRuntimeSlotRank, normalizeEmbeddedRuntimeProfile, normalizeEmbeddedRuntimeSlot, parseRootMarginPx } from './embedded-runtime-normalize.js';
+import { normalizeEmbeddedRuntimeProfile, normalizeEmbeddedRuntimeSlot } from './embedded-runtime-normalize.js';
 
 /**
  * @typedef {import('./types.js').EmbeddedRuntimeAppliedState} EmbeddedRuntimeAppliedState
  * @typedef {import('./types.js').EmbeddedRuntimeSlot} EmbeddedRuntimeSlot
  * @typedef {import('./types.js').EmbeddedRuntimeProfile} EmbeddedRuntimeProfile
- * @typedef {{ slot: ReturnType<typeof normalizeEmbeddedRuntimeSlot>; appliedState: EmbeddedRuntimeAppliedState; parkReason: string; visible: boolean; inViewport: boolean; lastVisibleAt: number; lastTouchedAt: number }} SlotRecord
  */
+
+/**
+ * @typedef {object} SlotRecord
+ * @property {ReturnType<typeof normalizeEmbeddedRuntimeSlot>} slot
+ * @property {EmbeddedRuntimeAppliedState} appliedState
+ * @property {string} parkReason
+ * @property {boolean | null} visible Within the root margin; null until first observed.
+ * @property {boolean} inViewport Can lag behind scrolling.
+ * @property {number} lastVisibleAt
+ * @property {number} lastTouchedAt
+ */
+
+/** @typedef {{ slots: number; weight: number; iframes: number }} BudgetUsage */
+
+/**
+ * @param {SlotRecord} a
+ * @param {SlotRecord} b
+ */
+function compareRank(a, b) {
+    return Number(b.visible) - Number(a.visible)
+        || b.lastTouchedAt - a.lastTouchedAt
+        || Number(b.inViewport) - Number(a.inViewport)
+        || b.lastVisibleAt - a.lastVisibleAt;
+}
 
 /**
  * @param {{ profile: EmbeddedRuntimeProfile; now?: () => number; root?: HTMLElement | null }} options
  */
 export function createEmbeddedRuntimeManager({ profile, now = () => Date.now(), root = null }) {
     const normalizedProfile = normalizeEmbeddedRuntimeProfile(profile);
-    const rootMarginPx = parseRootMarginPx(normalizedProfile.rootMargin);
     const rootElement = root instanceof HTMLElement ? root : null;
-
-    const profileConfig = Object.freeze({
-        name: normalizedProfile.name,
-        maxActiveWeight: normalizedProfile.maxActiveWeight,
-        maxActiveIframes: normalizedProfile.maxActiveIframes,
-        maxActiveSlots: normalizedProfile.maxActiveSlots,
-        maxSoftParkedIframes: normalizedProfile.maxSoftParkedIframes,
-        softParkTtlMs: normalizedProfile.softParkTtlMs,
-        rootMargin: normalizedProfile.rootMargin,
-        threshold: normalizedProfile.threshold,
-    });
 
     /** @type {Map<string, SlotRecord>} */
     const slots = new Map();
@@ -49,7 +60,6 @@ export function createEmbeddedRuntimeManager({ profile, now = () => Date.now(), 
     };
 
     const observer = new IntersectionObserver((entries) => {
-        const ts = now();
         const rootBounds = rootElement ? rootElement.getBoundingClientRect() : null;
         const rootTop = Number(rootBounds?.top) || 0;
         const rootRight = Number(rootBounds?.right) || (Number(globalThis.innerWidth) || 0);
@@ -79,18 +89,7 @@ export function createEmbeddedRuntimeManager({ profile, now = () => Date.now(), 
             const rect = entry.boundingClientRect;
             const isInViewport = rect.bottom > rootTop && rect.top < rootBottom && rect.right > rootLeft && rect.left < rootRight;
 
-            if (record.visible !== isVisible) {
-                record.visible = isVisible;
-                if (isVisible) {
-                    record.lastVisibleAt = ts;
-                }
-                changed = true;
-            }
-
-            if (record.inViewport !== isInViewport) {
-                record.inViewport = isInViewport;
-                changed = true;
-            }
+            if (updateVisibility(record, isVisible, isInViewport)) changed = true;
         }
 
         if (changed) {
@@ -103,27 +102,70 @@ export function createEmbeddedRuntimeManager({ profile, now = () => Date.now(), 
     });
 
     /**
-     * Cancels a pending requestAnimationFrame reconcile, if any.
+     * @param {SlotRecord} record
+     * @param {boolean} visible
+     * @param {boolean} [inViewport]
      */
-    function cancelPendingReconcile() {
-        if (pendingFrame === null) return;
-        cancelAnimationFrame(pendingFrame);
-        pendingFrame = null;
+    function updateVisibility(record, visible, inViewport = visible) {
+        if (record.visible === visible && record.inViewport === inViewport) return false;
+        // A page first found off screen was never seen.
+        if (visible || record.visible) record.lastVisibleAt = now();
+        if (!visible) record.lastTouchedAt = 0;
+        record.visible = visible;
+        record.inViewport = inViewport;
+        return true;
     }
 
     /** @param {string} reason */
     function requestReconcile(reason) {
         if (pendingFrame !== null) return;
-        pendingFrame = requestAnimationFrame(() => {
-            pendingFrame = null;
-            reconcile(reason);
-        });
+        // Outside an animation frame, WebKit loads a restored lazy iframe twice.
+        pendingFrame = requestAnimationFrame(() => reconcile(reason));
     }
 
     /** @param {SlotRecord} record */
     function isResident(record) {
-        return record.appliedState !== 'disposed'
-            && (record.slot.isResident ? record.slot.isResident() : record.appliedState === 'active');
+        return record.slot.isResident ? record.slot.isResident() : record.appliedState === 'active';
+    }
+
+    /** @param {BudgetUsage} usage @param {SlotRecord['slot']} slot */
+    function fitsBudget(usage, slot) {
+        const { maxActiveSlots, maxActiveWeight, maxActiveIframes } = normalizedProfile;
+        return (maxActiveSlots <= 0 || usage.slots + 1 <= maxActiveSlots)
+            && (maxActiveWeight <= 0 || usage.weight + slot.weight <= maxActiveWeight)
+            && (maxActiveIframes <= 0 || usage.iframes + slot.iframeCount <= maxActiveIframes);
+    }
+
+    /** @param {BudgetUsage} usage @param {SlotRecord['slot']} slot */
+    function addUsage(usage, slot) {
+        usage.slots += 1;
+        usage.weight += slot.weight;
+        usage.iframes += slot.iframeCount;
+    }
+
+    /** @param {SlotRecord[]} records */
+    function fillBudget(records) {
+        const usage = { slots: 0, weight: 0, iframes: 0 };
+        /** @type {Set<SlotRecord>} */
+        const chosen = new Set();
+        for (const record of records) {
+            if (!fitsBudget(usage, record.slot)) {
+                counters.budgetDeny += 1;
+                continue;
+            }
+            chosen.add(record);
+            addUsage(usage, record.slot);
+        }
+        return chosen;
+    }
+
+    /** @param {SlotRecord} record */
+    function isCandidate(record) {
+        if (record.visible === null) return false;
+        // A missing page that cannot load yet must not displace a resident one.
+        return isResident(record)
+            ? record.visible || !normalizedProfile.parkWhenHiddenKinds.has(record.slot.kind)
+            : record.visible && record.slot.canHydrate?.() !== false;
     }
 
     /** @param {SlotRecord} record @param {string} reason */
@@ -157,95 +199,36 @@ export function createEmbeddedRuntimeManager({ profile, now = () => Date.now(), 
      * @param {string} reason
      */
     function reconcile(reason) {
+        if (pendingFrame !== null) cancelAnimationFrame(pendingFrame);
+        pendingFrame = null;
+
         const startedAt = now();
         counters.reconcile += 1;
         counters.lastReconcileAt = startedAt;
 
-        /** @type {Array<{ id: string; inViewport: boolean; visible: boolean; priority: number; lastVisibleAt: number; lastTouchedAt: number }>} */
-        const desired = [];
-
-        for (const [id, record] of slots.entries()) {
-            if (record.appliedState === 'disposed') {
-                continue;
-            }
-            if (!record.slot.element.isConnected) {
-                unregister(id);
-                continue;
-            }
-
-            const keepAliveWhenHidden = !normalizedProfile.parkWhenHiddenKinds.has(record.slot.kind);
-            const wantsActive = record.visible || keepAliveWhenHidden;
-            if (!wantsActive) {
-                continue;
-            }
-
-            // A missing page may still be reading its source or have failed.
-            // It cannot displace a healthy resident until it is restorable.
-            if (!isResident(record) && record.slot.canHydrate?.() === false) continue;
-
-            desired.push({
-                id,
-                inViewport: record.inViewport,
-                visible: record.visible,
-                priority: record.slot.priority,
-                lastVisibleAt: record.lastVisibleAt,
-                lastTouchedAt: record.lastTouchedAt,
-            });
+        for (const [id, { slot }] of slots) {
+            if (!slot.element.isConnected) unregister(id);
         }
 
-        desired.sort(compareEmbeddedRuntimeSlotRank);
-
-        const plannedUsage = { slots: 0, weight: 0, iframes: 0 };
-        const residentUsage = { slots: 0, weight: 0, iframes: 0 };
-
-        /** @param {typeof plannedUsage} usage @param {SlotRecord['slot']} slot */
-        const fitsBudget = (usage, slot) => (
-            (normalizedProfile.maxActiveSlots <= 0 || usage.slots + 1 <= normalizedProfile.maxActiveSlots)
-            && (normalizedProfile.maxActiveWeight <= 0 || usage.weight + slot.weight <= normalizedProfile.maxActiveWeight)
-            && (normalizedProfile.maxActiveIframes <= 0 || usage.iframes + slot.iframeCount <= normalizedProfile.maxActiveIframes)
-        );
-
-        /** @type {Set<string>} */
-        const nextActive = new Set();
-
-        for (const item of desired) {
-            const record = slots.get(item.id);
-            if (!record) {
-                continue;
-            }
-
-            if (!fitsBudget(plannedUsage, record.slot)) {
-                counters.budgetDeny += 1;
-                continue;
-            }
-
-            nextActive.add(item.id);
-            plannedUsage.slots += 1;
-            plannedUsage.weight += record.slot.weight;
-            plannedUsage.iframes += record.slot.iframeCount;
-        }
+        // Newest first, so ties in the stable sort favor the latest messages.
+        const records = [...slots.values()].reverse();
+        const nextActive = fillBudget(records.filter(isCandidate).sort(compareRank));
+        // Pages not yet observed displace no others, and at most one budget of them may stay.
+        const unreported = fillBudget(records.filter(record => record.visible === null));
 
         // Reclaim first, then budget against actual residency. In particular,
         // a renderer-created page can already be live before its first hydrate.
-        for (const [id, record] of slots.entries()) {
-            if (record.appliedState !== 'disposed' && !nextActive.has(id)) {
-                const parkReason = record.visible || !normalizedProfile.parkWhenHiddenKinds.has(record.slot.kind)
-                    ? 'budget'
-                    : 'visibility';
-                park(record, parkReason);
-            }
+        for (const record of records) {
+            if (nextActive.has(record) || unreported.has(record)) continue;
+            park(record, record.visible ? 'budget' : 'visibility');
         }
 
-        for (const record of slots.values()) {
-            if (isResident(record)) {
-                residentUsage.weight += record.slot.weight;
-                residentUsage.iframes += record.slot.iframeCount;
-                residentUsage.slots += 1;
-            }
+        const residentUsage = { slots: 0, weight: 0, iframes: 0 };
+        for (const record of records) {
+            if (isResident(record)) addUsage(residentUsage, record.slot);
         }
 
-        for (const id of nextActive) {
-            const record = /** @type {SlotRecord} */ (slots.get(id));
+        for (const record of nextActive) {
             const alreadyResident = isResident(record);
             if (alreadyResident && record.appliedState === 'active') {
                 continue;
@@ -264,11 +247,7 @@ export function createEmbeddedRuntimeManager({ profile, now = () => Date.now(), 
             record.appliedState = 'active';
             record.parkReason = '';
             counters.hydrate += 1;
-            if (!alreadyResident) {
-                residentUsage.weight += record.slot.weight;
-                residentUsage.iframes += record.slot.iframeCount;
-                residentUsage.slots += 1;
-            }
+            if (!alreadyResident) addUsage(residentUsage, record.slot);
         }
 
         counters.lastReconcileMs = now() - startedAt;
@@ -284,14 +263,11 @@ export function createEmbeddedRuntimeManager({ profile, now = () => Date.now(), 
         }
 
         if (record.slot.visibilityMode === 'intersection') {
-            observer.unobserve(record.slot.visibilityTarget);
+            observer.unobserve(record.slot.element);
         }
 
-        record.appliedState = 'disposed';
-        if (record.slot.dispose) {
-            record.slot.dispose();
-        }
         slots.delete(id);
+        record.slot.dispose?.();
         counters.unregister += 1;
         requestReconcile('unregister');
     }
@@ -301,7 +277,7 @@ export function createEmbeddedRuntimeManager({ profile, now = () => Date.now(), 
      */
     function touch(id) {
         const record = slots.get(id);
-        if (!record || record.appliedState === 'disposed') {
+        if (!record) {
             throw new Error(`EmbeddedRuntimeManager.touch(${id}): slot not found`);
         }
 
@@ -314,13 +290,13 @@ export function createEmbeddedRuntimeManager({ profile, now = () => Date.now(), 
      * state and (re)hydrate it if selected active.
      *
      * Refresh externally owned resource data synchronously, before a renderer
-     * can remove it again. Only touch() changes interaction priority.
+     * can remove it again.
      *
      * @param {string} id
      */
     function invalidate(id) {
         const record = slots.get(id);
-        if (!record || record.appliedState === 'disposed') {
+        if (!record) {
             throw new Error(`EmbeddedRuntimeManager.invalidate(${id}): slot not found`);
         }
 
@@ -339,24 +315,14 @@ export function createEmbeddedRuntimeManager({ profile, now = () => Date.now(), 
      */
     function setVisible(id, visible) {
         const record = slots.get(id);
-        if (!record || record.appliedState === 'disposed') {
+        if (!record) {
             throw new Error(`EmbeddedRuntimeManager.setVisible(${id}): slot not found`);
         }
         if (record.slot.visibilityMode !== 'manual') {
             throw new Error(`EmbeddedRuntimeManager.setVisible(${id}): slot is not manual visibility`);
         }
 
-        const next = Boolean(visible);
-        if (record.visible === next && record.inViewport === next) {
-            return;
-        }
-
-        record.visible = next;
-        record.inViewport = next;
-        if (next) {
-            record.lastVisibleAt = now();
-        }
-        requestReconcile('manual-visibility');
+        if (updateVisibility(record, visible)) requestReconcile('manual-visibility');
     }
 
     /**
@@ -369,43 +335,21 @@ export function createEmbeddedRuntimeManager({ profile, now = () => Date.now(), 
         }
 
         normalizedSlot.element.dataset.ttRuntimeSlotId = normalizedSlot.id;
-        if (normalizedSlot.visibilityTarget !== normalizedSlot.element) {
-            normalizedSlot.visibilityTarget.dataset.ttRuntimeSlotId = normalizedSlot.id;
-        }
-
-        let visible = false;
-        let inViewport = false;
-        if (normalizedSlot.visibilityMode === 'manual') {
-            visible = normalizedSlot.initialVisible;
-            inViewport = normalizedSlot.initialVisible;
-        } else {
-            const rect = normalizedSlot.visibilityTarget.getBoundingClientRect();
-            const rootBounds = rootElement ? rootElement.getBoundingClientRect() : null;
-            const rootTop = Number(rootBounds?.top) || 0;
-            const rootRight = Number(rootBounds?.right) || (Number(globalThis.innerWidth) || 0);
-            const rootBottom = Number(rootBounds?.bottom) || (Number(globalThis.innerHeight) || 0);
-            const rootLeft = Number(rootBounds?.left) || 0;
-            inViewport = rect.bottom > rootTop && rect.top < rootBottom && rect.right > rootLeft && rect.left < rootRight;
-            const bounds = {
-                top: rootTop - rootMarginPx.top,
-                right: rootRight + rootMarginPx.right,
-                bottom: rootBottom + rootMarginPx.bottom,
-                left: rootLeft - rootMarginPx.left,
-            };
-            visible = rect.bottom > bounds.top && rect.top < bounds.bottom && rect.right > bounds.left && rect.left < bounds.right;
-        }
-
-        slots.set(normalizedSlot.id, {
+        /** @type {SlotRecord} */
+        const record = {
             slot: normalizedSlot,
             appliedState: 'cold',
             parkReason: '',
-            visible,
-            inViewport,
-            lastVisibleAt: visible ? now() : 0,
+            visible: null,
+            inViewport: false,
+            lastVisibleAt: 0,
             lastTouchedAt: 0,
-        });
-        if (normalizedSlot.visibilityMode === 'intersection') {
-            observer.observe(normalizedSlot.visibilityTarget);
+        };
+        slots.set(normalizedSlot.id, record);
+        if (normalizedSlot.visibilityMode === 'manual') {
+            updateVisibility(record, normalizedSlot.initialVisible);
+        } else {
+            observer.observe(normalizedSlot.element);
         }
         counters.register += 1;
         requestReconcile('register');
@@ -461,16 +405,10 @@ export function createEmbeddedRuntimeManager({ profile, now = () => Date.now(), 
         touch,
         invalidate,
         setVisible,
-        reconcile: () => {
-            cancelPendingReconcile();
-            reconcile('manual');
-        },
+        reconcile: () => reconcile('manual'),
         getPerfSnapshot,
         get profile() {
             return normalizedProfile.name;
-        },
-        get profileConfig() {
-            return profileConfig;
         },
     };
 }

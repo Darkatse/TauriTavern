@@ -6,8 +6,6 @@
  * @typedef {{ iframe: HTMLIFrameElement; src: string; srcdoc: string | null; capture: SourceCapture | null; ownedUrl: string }} IframeSource
  */
 
-import { dropParkedManagedIframe, isManagedIframeParked, parkManagedIframe, takeParkedManagedIframe } from './managed-iframe-parking-lot.js';
-
 const BUDGET_PLACEHOLDER_CLASS = 'tt-runtime-placeholder';
 const GHOST_PLACEHOLDER_CLASS = 'tt-runtime-ghost';
 
@@ -57,10 +55,7 @@ function findHostGhostPlaceholder(host) {
  * @param {string} options.id
  * @param {string} options.kind
  * @param {HTMLElement} options.host
- * @param {number} options.maxSoftParkedIframes
- * @param {number} options.softParkTtlMs
  * @param {() => void} options.onSourceSettled
- * @param {number} [options.priority]
  * @param {number} [options.weight]
  * @returns {EmbeddedRuntimeSlot}
  */
@@ -68,20 +63,11 @@ export function createManagedIframeSlot({
     id,
     kind,
     host,
-    maxSoftParkedIframes,
-    softParkTtlMs,
     onSourceSettled,
-    priority = 0,
     weight = 10,
 }) {
     if (!(host instanceof HTMLElement)) {
         throw new Error(`createManagedIframeSlot(${id}): host must be an HTMLElement`);
-    }
-    if (!Number.isFinite(Number(maxSoftParkedIframes))) {
-        throw new Error(`createManagedIframeSlot(${id}): maxSoftParkedIframes must be a number`);
-    }
-    if (!Number.isFinite(Number(softParkTtlMs))) {
-        throw new Error(`createManagedIframeSlot(${id}): softParkTtlMs must be a number`);
     }
     if (typeof onSourceSettled !== 'function') {
         throw new TypeError(`createManagedIframeSlot(${id}): onSourceSettled must be a function`);
@@ -143,7 +129,7 @@ export function createManagedIframeSlot({
     const getRecoveryFailure = () => {
         if (source?.capture?.status === 'failed') return source.capture;
         const iframe = source?.iframe;
-        if (iframe?.isConnected && !host.contains(iframe) && !isManagedIframeParked(id, iframe)) {
+        if (iframe?.isConnected && !host.contains(iframe)) {
             return { error: `Embedded iframe(${id}) was moved to another host` };
         }
         return null;
@@ -247,19 +233,11 @@ export function createManagedIframeSlot({
         return lastMeasuredHeight || 240;
     };
 
-    /** @param {HTMLIFrameElement} iframe */
-    const parkIframe = (iframe) => {
-        if (maxSoftParkedIframes > 0 && source?.capture === null) {
-            parkManagedIframe({ id, iframe, maxIframes: maxSoftParkedIframes, ttlMs: softParkTtlMs });
-        }
-    };
-
     const hydrate = () => {
         if (disposed || !host.isConnected) return;
         const existing = findHostIframe(host);
         const current = ensureSource();
         if (existing) {
-            dropParkedManagedIframe(id);
             removePlaceholders();
             return;
         }
@@ -270,14 +248,10 @@ export function createManagedIframeSlot({
         }
         if (current.capture?.status === 'pending') return;
 
-        // refresh() may have observed a replacement before it too was removed.
-        // A parked predecessor must not override the latest renderer element.
-        if (!isManagedIframeParked(id, current.iframe)) dropParkedManagedIframe(id);
-        const iframe = takeParkedManagedIframe(id) ?? current.iframe;
+        const { iframe } = current;
         markManagedIframeMutation(iframe);
         if (current.capture?.status === 'ready') {
             // The owned URL lives with its source, independently of renderer URLs.
-            iframe.remove();
             current.ownedUrl ||= URL.createObjectURL(current.capture.blob);
             iframe.src = current.ownedUrl;
         }
@@ -292,7 +266,6 @@ export function createManagedIframeSlot({
         if (disposed) return;
         const iframe = findHostIframe(host);
         const current = ensureSource();
-        if (iframe) dropParkedManagedIframe(id);
         if (iframe && current.capture && current.capture.status !== 'ready') {
             // Keep the live page until we have enough source data to restore it.
             return;
@@ -319,7 +292,6 @@ export function createManagedIframeSlot({
         if (iframe) {
             markManagedIframeMutation(iframe);
             iframe.replaceWith(placeholder);
-            parkIframe(iframe);
         }
     };
 
@@ -331,7 +303,6 @@ export function createManagedIframeSlot({
         id,
         kind,
         element: host,
-        priority,
         weight,
         iframeCount: 1,
         isResident: () => !disposed && host.isConnected && findHostIframe(host) !== null,
@@ -344,7 +315,6 @@ export function createManagedIframeSlot({
         dispose: () => {
             disposed = true;
             removeIframe();
-            dropParkedManagedIframe(id);
             removePlaceholders();
             releaseSource();
         },

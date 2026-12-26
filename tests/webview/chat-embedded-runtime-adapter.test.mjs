@@ -4,23 +4,37 @@ import { importFrontend } from '../helpers/frontend.mjs';
 const { eventSource, event_types } = await importFrontend('scripts/events.js');
 const { installFrontendSourceHandoff } = await importFrontend('tauri/main/adapters/chat-surface/frontend-source-handoff.js');
 const { installChatEmbeddedRuntimeAdapters } = await importFrontend('tauri/main/adapters/embedded-runtime/chat-embedded-runtime-adapter.js');
-const { dropParkedManagedIframe, takeParkedManagedIframe } = await importFrontend('tauri/main/adapters/embedded-runtime/managed-iframe-parking-lot.js');
 const { createEmbeddedRuntimeManager } = await importFrontend('tauri/main/services/embedded-runtime/embedded-runtime-manager.js');
+const { resolveEmbeddedRuntimeProfile } = await importFrontend('tauri/main/services/embedded-runtime/embedded-runtime-profiles.js');
 
 const FRONTEND_SOURCE_HANDOFF_ATTRIBUTE = 'data-tt-frontend-source-handoff';
 
 beforeEach(() => {
     rs.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
 });
+const cleanups = [];
 afterEach(() => {
+    for (const cleanup of cleanups.splice(0)) cleanup();
     rs.useRealTimers();
 });
 
 const nextTask = () => new Promise(resolve => setTimeout(resolve, 0));
+const nextLoad = iframe => new Promise(resolve => iframe.addEventListener('load', resolve, { once: true }));
+// Intersection observers of one document report together.
+async function nextObservation() {
+    await new Promise(resolve => {
+        const probe = new IntersectionObserver(() => {
+            probe.disconnect();
+            resolve();
+        });
+        probe.observe(document.body);
+    });
+    await nextTask();
+}
 // Bodies arrive in memory: reading a real Response takes an engine-dependent number of tasks.
 const fetched = html => ({ ok: true, blob: async () => new Blob([html], { type: 'text/html' }) });
 
-function createManagerStub(profileConfig = { maxSoftParkedIframes: 1, softParkTtlMs: 1000 }) {
+function createManagerStub() {
     const calls = {
         register: [],
         unregister: [],
@@ -31,7 +45,6 @@ function createManagerStub(profileConfig = { maxSoftParkedIframes: 1, softParkTt
     return {
         calls,
         slots,
-        profileConfig,
         register(slot) {
             calls.register.push(slot.id);
             slots.set(slot.id, slot);
@@ -55,11 +68,17 @@ function createChat() {
     return chat;
 }
 
-function createJsrMessage({ mesid = '1', orphaned = false } = {}) {
+function createMessage(mesid) {
     const message = document.createElement('div');
-    message.classList.add('mes');
-    message.setAttribute('mesid', mesid);
+    message.className = 'mes';
+    message.setAttribute('mesid', String(mesid));
+    const text = document.createElement('div');
+    text.className = 'mes_text';
+    message.append(text);
+    return { message, text };
+}
 
+function createJsrWrapper({ orphaned = false } = {}) {
     const wrapper = document.createElement('div');
     wrapper.classList.add('TH-render');
 
@@ -70,34 +89,34 @@ function createJsrMessage({ mesid = '1', orphaned = false } = {}) {
     }
 
     const iframe = document.createElement('iframe');
+    iframe.loading = 'lazy';
     iframe.srcdoc = '<p>runtime</p>';
     wrapper.append(iframe);
 
     const pre = document.createElement('pre');
     const code = document.createElement('code');
-    code.textContent = 'signature';
+    code.textContent = '<html>card</html>';
     pre.append(code);
     wrapper.append(pre);
 
-    message.append(wrapper);
+    return { wrapper, iframe };
+}
 
+function createJsrMessage({ mesid = '1', orphaned = false } = {}) {
+    const { message, text } = createMessage(mesid);
+    const { wrapper, iframe } = createJsrWrapper({ orphaned });
+    text.append(wrapper);
     return { message, wrapper, iframe };
 }
 
 function createCoveredMessage({ mesid, releaseEvent }) {
-    const message = document.createElement('div');
-    message.classList.add('mes');
-    message.setAttribute('mesid', mesid);
-
-    const mesText = document.createElement('div');
-    mesText.classList.add('mes_text');
+    const { message, text } = createMessage(mesid);
     const pre = document.createElement('pre');
     pre.setAttribute(FRONTEND_SOURCE_HANDOFF_ATTRIBUTE, releaseEvent);
     const code = document.createElement('code');
     code.textContent = '<html><body>card</body></html>';
     pre.append(code);
-    mesText.append(pre);
-    message.append(mesText);
+    text.append(pre);
 
     return { message, pre };
 }
@@ -127,11 +146,11 @@ test('source handoff follows a late renderer replacement within the captured mes
     }
 });
 
-test('chat embedded-runtime adapter restores orphaned TH-render UI, parks iframe, and invalidates slot', async () => {
+test('chat embedded-runtime adapter restores orphaned TH-render UI and invalidates slot', async () => {
     const chat = createChat();
     const { message, wrapper, iframe } = createJsrMessage({ mesid: '11', orphaned: true });
     chat.append(message);
-    const manager = createManagerStub({ maxSoftParkedIframes: 1, softParkTtlMs: 1000 });
+    const manager = createManagerStub();
     const handle = installChatEmbeddedRuntimeAdapters({ manager });
     const slotId = String(wrapper.dataset.ttRuntimeSlotId || '');
     try {
@@ -146,11 +165,9 @@ test('chat embedded-runtime adapter restores orphaned TH-render UI, parks iframe
 
         expect(button.classList.contains('hidden!')).toBe(false);
         expect(String(button.textContent || '').trim()).not.toBe('');
-        expect(takeParkedManagedIframe(slotId)).toBe(iframe);
         expect(manager.calls.invalidate).toEqual([slotId]);
         expect(manager.calls.unregister).toEqual([]);
     } finally {
-        dropParkedManagedIframe(slotId);
         handle.dispose();
     }
 });
@@ -159,7 +176,7 @@ test('chat embedded-runtime adapter ignores iframe removals initiated by a manag
     const chat = createChat();
     const { message, wrapper } = createJsrMessage({ mesid: '12' });
     chat.append(message);
-    const manager = createManagerStub({ maxSoftParkedIframes: 0, softParkTtlMs: 0 });
+    const manager = createManagerStub();
     const handle = installChatEmbeddedRuntimeAdapters({ manager });
     try {
         const slotId = String(wrapper.dataset.ttRuntimeSlotId || '');
@@ -183,7 +200,7 @@ test('chat embedded-runtime adapter unregisters slots when an iframe is removed 
     const chat = createChat();
     const { message, wrapper, iframe } = createJsrMessage({ mesid: '12' });
     chat.append(message);
-    const manager = createManagerStub({ maxSoftParkedIframes: 0, softParkTtlMs: 0 });
+    const manager = createManagerStub();
     const handle = installChatEmbeddedRuntimeAdapters({ manager });
     try {
         const slotId = String(wrapper.dataset.ttRuntimeSlotId || '');
@@ -218,12 +235,12 @@ for (const change of ['replacement', 'source attributes']) {
         chat.append(message);
         const manager = createEmbeddedRuntimeManager({ profile: {
             name: 'test', maxActiveWeight: 10, maxActiveIframes: 1, maxActiveSlots: 1,
-            maxSoftParkedIframes: 0, softParkTtlMs: 0,
             parkWhenHiddenKinds: [], rootMargin: '0px', threshold: 0,
         } });
         const adapter = installChatEmbeddedRuntimeAdapters({ manager });
         try {
-            manager.reconcile();
+            await nextObservation();
+            rs.advanceTimersToNextFrame();
             const current = change === 'replacement' ? document.createElement('iframe') : iframe;
             current.src = 'blob:new';
             if (change === 'replacement') iframe.replaceWith(current);
@@ -246,3 +263,118 @@ for (const change of ['replacement', 'source attributes']) {
         }
     });
 }
+
+function setupCards({ height = 100, profile = {} } = {}) {
+    const chat = createChat();
+    chat.style.cssText = 'height: 300px; overflow: auto';
+    let time = 0;
+    const manager = createEmbeddedRuntimeManager({ root: chat, now: () => ++time, profile: {
+        name: 'test', maxActiveWeight: 0, maxActiveIframes: 3, maxActiveSlots: 0, rootMargin: '0px', threshold: 0, ...profile,
+    } });
+    cleanups.push(installChatEmbeddedRuntimeAdapters({ manager }).dispose);
+    const cards = [];
+    const mount = async (count) => {
+        for (let i = 0; i < count; i += 1) {
+            const { message, text } = createMessage(cards.length);
+            const { wrapper, iframe } = createJsrWrapper();
+            wrapper.style.cssText = `height: ${height}px; overflow: hidden`;
+            chat.append(message);
+            text.append(wrapper);
+            cards.push({ message, wrapper, iframe });
+        }
+        // The pages register in a microtask, before the browser can report where they are.
+        await null;
+    };
+    const settle = async () => {
+        await nextTask();
+        rs.advanceTimersToNextFrame();
+    };
+    const scrollTo = async (top) => {
+        chat.scrollTop = top;
+        await nextObservation();
+        rs.advanceTimersToNextFrame();
+    };
+    const live = () => cards.flatMap(({ wrapper, iframe }, index) => wrapper.contains(iframe) ? [index] : []);
+    return { chat, cards, mount, settle, scrollTo, live };
+}
+
+for (const profileName of ['compat', 'mobile-safe']) {
+    test(`${profileName}: a card keeps its state while it is scrolled away`, async () => {
+        const { cards, mount, scrollTo } = setupCards({ height: 2000, profile: resolveEmbeddedRuntimeProfile(profileName) });
+        await mount(3);
+        const { iframe } = cards[0];
+        await nextLoad(iframe);
+        iframe.contentDocument.body.textContent = 'changed by the reader';
+        for (const top of [0, 6000, 0]) await scrollTo(top);
+        expect(iframe.contentDocument?.body.textContent).toBe('changed by the reader');
+    });
+}
+
+test('until the browser reports where pages are, the latest wait in place and displace nobody', async () => {
+    const { mount, scrollTo, live } = setupCards({ height: 400 });
+    const read = index => scrollTo(index * 400 + 50);
+    await mount(8);
+    rs.advanceTimersToNextFrame();
+    expect(live(), 'no more than a budget can stay').toEqual([5, 6, 7]);
+    await read(0);
+    expect(live(), 'the report brings back a page in view').toEqual([0, 6, 7]);
+
+    for (const index of [6, 5, 7]) await read(index);
+    await mount(1);
+    rs.advanceTimersToNextFrame();
+    expect(live(), 'a new reply is not taken out of a full budget and put back').toEqual([5, 6, 7, 8]);
+    await read(8);
+    expect(live()).toEqual([5, 7, 8]);
+});
+
+test('a page taken out before it loaded loads once when it is put back', async () => {
+    rs.useRealTimers();
+    const { chat, cards, mount } = setupCards({ height: 400 });
+    await mount(8);
+    const { iframe } = cards[0];
+    let loads = 0;
+    iframe.addEventListener('load', () => { loads += 1; });
+    await nextLoad(iframe);
+    // A second load would start within two frames and end before this one.
+    for (let i = 0; i < 2; i += 1) await new Promise(requestAnimationFrame);
+    const later = document.createElement('iframe');
+    later.srcdoc = '<p>later</p>';
+    chat.before(later);
+    await nextLoad(later);
+    expect(loads).toBe(1);
+});
+
+test('pages scrolled away give way least recently seen first and load again only in view', async () => {
+    const { cards, mount, settle, scrollTo, live } = setupCards({ height: 200 });
+    await mount(10);
+    await scrollTo(1700);
+    await scrollTo(1450);
+    expect(live(), 'leaving the view alone evicts nothing').toEqual([7, 8, 9]);
+    await scrollTo(1250);
+    expect(live()).toEqual([6, 7, 8]);
+    expect(cards[9].wrapper.querySelector('.tt-runtime-placeholder'), 'nothing to tap where nobody looks').toBeNull();
+
+    // A page loaded off screen measures a wrong height.
+    cards[8].message.remove();
+    await settle();
+    expect(live(), 'free room does not reload a hidden page').toEqual([6, 7]);
+    await scrollTo(1500);
+    expect(live()).toEqual([6, 7, 9]);
+});
+
+test('tapping a paused page loads it although others entered the view before it', async () => {
+    const { cards, mount, scrollTo, live } = setupCards({ profile: { rootMargin: '300px 0px' } });
+    await mount(20);
+    await scrollTo(1700);
+    expect(live()).toEqual([17, 18, 19]);
+    // Pages 18 and 19 are still within the margin.
+    await scrollTo(1500);
+    cards[15].wrapper.querySelector('.tt-runtime-placeholder').click();
+    rs.advanceTimersToNextFrame();
+    expect(live()).toContain(15);
+    expect(live()).toHaveLength(3);
+
+    await scrollTo(0);
+    await scrollTo(1700);
+    expect(live(), 'the tap ended when the page left the view').toEqual([17, 18, 19]);
+});
