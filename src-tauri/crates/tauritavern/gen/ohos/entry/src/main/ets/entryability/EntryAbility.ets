@@ -1,6 +1,7 @@
 import native from 'libtauritavern_lib.so';
 import { TauriPlugins } from '../tauri-plugins/TauriPlugins';
 import { NativeModule, NativePlugin } from '../tauri-plugins/NativePlugin';
+import { PageProxy } from '../PageProxy';
 import { WindowLayout } from '../WindowLayout';
 import { RustAbility, WebHost } from '@ohos-rs/ability';
 import Want from '@ohos.app.ability.Want';
@@ -32,6 +33,7 @@ export default class EntryAbility extends RustAbility {
     );
     const plugins = new Map<string, NativePlugin>();
     plugins.set('window-layout', this.windowLayout);
+    plugins.set('page-proxy', new PageProxy());
     this.tauriPlugins = new TauriPlugins(this.context, new TauriNativeModule(), plugins);
     await super.onCreate(want, launchParam);
   }

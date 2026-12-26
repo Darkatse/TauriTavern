@@ -7,6 +7,7 @@ use reqwest::blocking::{Client as BlockingClient, ClientBuilder as BlockingClien
 use reqwest::redirect::Policy;
 use reqwest::{Client, NoProxy, Proxy};
 use tt_domain::errors::DomainError;
+use tt_domain::models::request_proxy::RequestProxy;
 use tt_domain::models::settings::RequestProxySettings;
 use tt_ports::settings::RequestProxyRuntime;
 use tt_ports::user_endpoint_access::UserEndpointGrantRuntime;
@@ -298,27 +299,15 @@ impl UserEndpointGrantRuntime for HttpClientPool {
 }
 
 fn proxy_from_settings(settings: &RequestProxySettings) -> Result<Option<Proxy>, DomainError> {
-    let Some(proxy_url) = settings.proxy_url()? else {
+    let Some(RequestProxy { server, bypass }) = settings.proxy()? else {
         return Ok(None);
     };
-    let mut proxy = Proxy::all(proxy_url)
+    let proxy = Proxy::all(server)
         .map_err(|error| DomainError::InvalidData(format!("Invalid request proxy URL: {error}")))?;
-
-    let bypass = normalized_bypass_csv(&settings.bypass);
-    if !bypass.is_empty() {
-        proxy = proxy.no_proxy(NoProxy::from_string(&bypass));
-    }
-
-    Ok(Some(proxy))
-}
-
-fn normalized_bypass_csv(entries: &[String]) -> String {
-    entries
-        .iter()
-        .map(|entry| entry.trim())
-        .filter(|entry| !entry.is_empty())
-        .collect::<Vec<_>>()
-        .join(",")
+    let bypass: Vec<_> = bypass.iter().map(ToString::to_string).collect();
+    Ok(Some(
+        proxy.no_proxy(NoProxy::from_string(&bypass.join(","))),
+    ))
 }
 
 fn build_profile_client(

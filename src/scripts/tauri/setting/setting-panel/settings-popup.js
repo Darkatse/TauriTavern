@@ -439,7 +439,14 @@ async function setKeysExposure(allowed) {
 
 async function setRequestProxy(settings) {
     try {
-        await invoke('set_request_proxy', { settings, locale: getCurrentLocale() });
+        const pageProxy = await invoke('set_request_proxy', { settings, locale: getCurrentLocale() });
+        if (pageProxy === 'after_restart') {
+            toastr.info(translate('Images and scripts on the page use the new proxy setting after a restart.'));
+        } else if (pageProxy === 'unsupported_proxy') {
+            toastr.warning(translate('Images and scripts on the page cannot use this proxy and stay on the system network settings.'));
+        } else if (pageProxy === 'unsupported_system') {
+            toastr.warning(translate('Using the proxy for images and scripts on the page requires macOS 14 or iOS 17 and later. For now, only backend connections use it.'));
+        }
         return true;
     } catch (error) {
         if (isCommandCancelled(error)) {

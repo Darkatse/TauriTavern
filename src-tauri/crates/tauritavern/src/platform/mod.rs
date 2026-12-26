@@ -13,6 +13,7 @@ pub mod ios_ui;
 pub mod ios_window_layout;
 pub mod ipc;
 pub mod lan_discovery;
+pub mod page_proxy;
 #[cfg(target_os = "android")]
 pub mod speech_synthesis;
 pub mod viewport_capture;

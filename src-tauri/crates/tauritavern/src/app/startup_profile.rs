@@ -21,7 +21,7 @@ pub(crate) struct StartupProfile {
 
 impl StartupProfile {
     pub(crate) fn load(data_root: &Path) -> Result<Self, DomainError> {
-        let tauritavern_settings = load_tauritavern_settings_blocking(
+        let mut tauritavern_settings = load_tauritavern_settings_blocking(
             &data_root.join("default-user"),
             &initial_tauritavern_settings(),
         )?;
@@ -29,6 +29,14 @@ impl StartupProfile {
             .chat_backups
             .validate()
             .map_err(|error| DomainError::InvalidData(error.message()))?;
+        // Earlier versions saved invalid entries, which must not block every request.
+        let invalid_bypass = tauritavern_settings.request_proxy.take_invalid_bypass();
+        if !invalid_bypass.is_empty() {
+            tracing::warn!(
+                ?invalid_bypass,
+                "Ignoring invalid request proxy bypass entries"
+            );
+        }
         let scope = if HOST_IDENTITY.platform == HostPlatform::Ios {
             IosPolicyScope::Ios
         } else {
@@ -114,6 +122,31 @@ mod tests {
             StartupProfile::load(temp.path()),
             Err(DomainError::InvalidData(message)) if message.contains("max_total_bytes")
         ));
+    }
+
+    #[test]
+    fn load_leaves_out_invalid_bypass_entries() {
+        let temp = tempfile::tempdir().expect("create temp dir");
+        let default_user = temp.path().join("default-user");
+        fs::create_dir_all(&default_user).expect("create default user dir");
+        fs::write(
+            default_user.join("tauritavern-settings.json"),
+            r#"{
+                "request_proxy":{
+                    "enabled":true,
+                    "url":"http://127.0.0.1:7890",
+                    "bypass":["192.168.*","localhost, <local>"]
+                }
+            }"#,
+        )
+        .expect("write settings");
+
+        let profile = StartupProfile::load(temp.path()).expect("load startup profile");
+
+        assert_eq!(
+            profile.tauritavern_settings.request_proxy.bypass,
+            ["localhost"]
+        );
     }
 
     #[cfg(not(target_os = "ios"))]

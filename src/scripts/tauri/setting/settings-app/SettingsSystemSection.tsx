@@ -175,7 +175,7 @@ export function SettingsSystemSection({
                                 {tr('Matching hosts will connect directly (no proxy).')}
                             </small>
                         </div>
-                        <small className="tt-settings-section-note">{tr('Applies to all backend requests.')}</small>
+                        <small className="tt-settings-section-note">{tr('Applies to all network requests, including images and scripts on the page.')}</small>
                     </div>
                 </details>
             )}

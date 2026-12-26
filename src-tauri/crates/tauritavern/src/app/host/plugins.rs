@@ -38,7 +38,9 @@ pub(super) fn install<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<
         .plugin(tauri_plugin_opener::init());
 
     #[cfg(any(target_os = "android", target_env = "ohos"))]
-    let builder = builder.plugin(crate::platform::window_layout::plugin());
+    let builder = builder
+        .plugin(crate::platform::window_layout::plugin())
+        .plugin(crate::platform::page_proxy::plugin());
 
     #[cfg(target_os = "android")]
     let builder = builder

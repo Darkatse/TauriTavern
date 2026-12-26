@@ -13,10 +13,12 @@ use std::sync::Arc;
 use crate::app::{BackendReadiness, SafeMode, StartupProfile, spawn_initialization};
 use crate::infrastructure::agent_extension_tools::AgentExtensionTools;
 use crate::infrastructure::logging::llm_api_logs::LlmApiLogStore;
+use crate::platform::page_proxy;
 use tauri::{AppHandle, Manager};
 use tt_adapter_http::HttpClientPool;
 use tt_adapter_storage_core::commit_stage::PageGeneration;
 use tt_application::services::host_resource_service::HostResourceService;
+use tt_contracts::page_proxy::PageProxyStatus;
 use tt_domain::errors::DomainError;
 use tt_domain::ios_policy::IosPolicyScope;
 
@@ -78,7 +80,10 @@ pub(super) fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Erro
 
 /// Applies the startup snapshot to host state managed before the window existed.
 /// Settings commands apply later changes.
-pub(crate) fn apply_startup_profile(app_handle: &AppHandle, startup_profile: &StartupProfile) {
+pub(crate) async fn apply_startup_profile(
+    app_handle: &AppHandle,
+    startup_profile: &StartupProfile,
+) {
     let tauritavern_settings = &startup_profile.tauritavern_settings;
     let ios_policy = &startup_profile.ios_policy;
     let http_client_pool = app_handle.state::<Arc<HttpClientPool>>();
@@ -98,6 +103,12 @@ pub(crate) fn apply_startup_profile(app_handle: &AppHandle, startup_profile: &St
             error = %error,
             "Request proxy settings are invalid; outbound HTTP is blocked until corrected"
         );
+    } else if tauritavern_settings.request_proxy.enabled {
+        match page_proxy::apply(app_handle, &tauritavern_settings.request_proxy).await {
+            Ok(PageProxyStatus::Applied) => {}
+            Ok(status) => tracing::warn!(?status, "The page does not use the request proxy"),
+            Err(error) => tracing::error!(%error, "Failed to apply the request proxy to the page"),
+        }
     }
 
     app_handle

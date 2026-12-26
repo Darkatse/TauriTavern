@@ -10,6 +10,7 @@ pub mod extension_tools;
 pub mod host;
 pub mod lan_discovery;
 pub mod observability;
+pub mod page_proxy;
 pub mod provider_metadata;
 pub mod range;
 pub mod safe_mode;

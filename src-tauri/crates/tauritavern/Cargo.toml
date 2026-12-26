@@ -107,7 +107,7 @@ webview2-com = "0.39.1"
 windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage"] }
 
 [target.'cfg(all(target_os = "linux", not(target_env = "ohos")))'.dependencies]
-webkit2gtk = "2.0.2"
+webkit2gtk = { version = "2.0.2", features = ["v2_32"] }
 cairo-rs = { version = "0.18.5", features = ["png"] }
 
 [target.'cfg(any(target_os = "android", target_os = "ios", target_env = "ohos"))'.dependencies]

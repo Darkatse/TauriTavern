@@ -71,6 +71,7 @@ CI：Stable 与 Canary 调用 `ohos.yml` 构建 aarch64，并传入各自的源�
 - 屏幕方向：随传感器旋转，受系统旋转开关控制（`auto_rotation_restricted`）；
 - Ability 入口：插件桥初始化与返回键桥。
 - `WindowLayout.ets`：窗口快照与系统栏背景，作为应用插件接入原生插件桥。
+- `PageProxy.ets`：把 Request Proxy 设给 ArkWeb，同样作为应用插件接入。
 - ArkUI 页面入口 `pages/Main`：挂载 HAR 的 `DefaultXComponent`，模块名由 `RustAbility` 写入的 `AppStorage` 提供。
 
 **页面入口。** 不使用 HAR 的默认页面：它通过命名路由加载 HAR 内的页面，模块没有页面声明时会加载失败，旧 HAR 吞掉了这个错误，结果是白屏；当前 pin 已改为传播加载错误。模块本来就需要一个页面声明，所以由 TT 的 `pages/Main` 承担：`EntryAbility` 把 `defaultPage` 设为 `false`，用 `loadContent('pages/Main')` 加载，失败会直接抛出。
@@ -170,7 +171,7 @@ ArkWeb 的 `javaScriptOnDocumentStart` 按字典序执行多个脚本条目，�
 - **后台生成：** 鸿蒙没有对应的后台执行保护（`generation_background` 返回空），应用退到后台后，生成可能被系统挂起。
 - **局域网同步：** 已在 x86_64 模拟器验证；真机上的 Wi-Fi、热点、VPN 与跨设备互通尚未验证。
 - **移动布局：** 已在 x86_64 模拟器验证；真机的刘海、三键导航尚未验证。手势导航指示条由系统控制、应用无法设色，模拟器上它在纯白、纯黑背景中对比度偏低。
-- **系统通知、扫码、语音合成：** 尚未验证。
+- **系统通知、扫码、语音合成、页面请求代理：** 尚未验证。
 
 ## 11. 设备验收清单
 

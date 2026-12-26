@@ -1,9 +1,10 @@
 use std::sync::Arc;
 
-use tauri::{State, WebviewWindow};
+use tauri::{Manager, State, WebviewWindow};
 
 use crate::app::AppState;
 use crate::app::dev_observability::DevObservabilityHub;
+use crate::platform::page_proxy;
 use crate::presentation::commands::chunk_body::{chunk_bytes_from_request, commit_headers};
 use crate::presentation::commands::helpers::{
     ensure_ios_policy_allows, log_command, map_command_error,
@@ -18,6 +19,8 @@ use tt_application::dto::settings_dto::{
 use tt_application::services::host_resource_service::HostResourceService;
 use tt_contracts::byte_commit::CommitBegin;
 use tt_contracts::chat::ChatBackupStorageStats;
+use tt_contracts::page_proxy::PageProxyStatus;
+use tt_domain::models::request_proxy::RequestProxy;
 use tt_domain::models::settings::RequestProxySettings;
 
 #[tauri::command]
@@ -146,19 +149,19 @@ pub async fn set_request_proxy(
     locale: String,
     app_state: State<'_, Arc<AppState>>,
     window: WebviewWindow,
-) -> Result<(), CommandError> {
+) -> Result<PageProxyStatus, CommandError> {
     log_command("set_request_proxy");
 
-    let proxy = RequestProxySettings::from(settings);
-    if proxy.enabled {
+    let settings = RequestProxySettings::from(settings);
+    if settings.enabled {
         ensure_ios_policy_allows(
             &app_state.ios_policy,
             app_state.ios_policy.capabilities.network.request_proxy,
             "network.request_proxy",
         )?;
     }
-    if let Some(server) = proxy
-        .proxy_url()
+    if let Some(RequestProxy { server, .. }) = settings
+        .proxy()
         .map_err(map_command_error("Failed to set request proxy"))?
     {
         ensure_request_proxy_consent(&window, &locale, &server).await?;
@@ -166,7 +169,10 @@ pub async fn set_request_proxy(
     app_state
         .services
         .settings_service
-        .set_request_proxy(proxy)
+        .set_request_proxy(settings.clone())
+        .await
+        .map_err(map_command_error("Failed to set request proxy"))?;
+    page_proxy::apply(window.app_handle(), &settings)
         .await
         .map_err(map_command_error("Failed to set request proxy"))
 }

@@ -76,10 +76,10 @@ mod tests {
                 url: url.to_string(),
                 bypass: vec![],
             }
-            .proxy_url()
+            .proxy()
             .unwrap()
             .unwrap();
-            assert_eq!(proxy_server(&proxy), server, "{url}");
+            assert_eq!(proxy_server(&proxy.server), server, "{url}");
         }
     }
 }
