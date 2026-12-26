@@ -40,6 +40,7 @@ import { LorebookAdoptionConflictError } from '../tauri/main/api/character-cards
 import { getWorldNames } from '../tauri-bridge.js';
 import { prepareWorldInfoEntries } from './world-info-entry-prepare.js';
 import { getMountedCodeMirrorEditor, mountCodeMirrorEditor } from './tauri/codemirror-editor.js';
+import { hostPlatform } from './util/host-identity.js';
 
 export { flushWorldInfoSaves, loadWorldInfo, saveWorldInfo, worldInfoCache };
 
@@ -2483,7 +2484,9 @@ async function displayWorldEntries(name, data, navigation = navigation_option.no
         return entriesArray;
     }
 
-    const paginationSettings = { storageKey: 'WI_PerPage', defaultPageSize: 25 };
+    // Keep iOS editor form construction bounded; every entry stays reachable through pagination.
+    const maxPageSize = hostPlatform() === 'ios' ? 100 : undefined;
+    const paginationSettings = { storageKey: 'WI_PerPage', defaultPageSize: 25, maxPageSize };
     let startPage = navigation === navigation_option.previous ? undefined : 1;
 
     if (typeof navigation === 'number' && Number(navigation) >= 0) {
@@ -2494,7 +2497,7 @@ async function displayWorldEntries(name, data, navigation = navigation_option.no
 
     initPagination($('#world_info_pagination'), {
         ...paginationSettings,
-        sizeChangerOptions: [10, 25, 50, 100, 500, 1000],
+        sizeChangerOptions: maxPageSize ? [10, 25, 50, 100] : [10, 25, 50, 100, 500, 1000],
         dataSource: getDataArray,
         pageNumber: startPage,
         callback: async function (/** @type {object[]} */ page) {
@@ -2734,20 +2737,24 @@ async function displayWorldEntries(name, data, navigation = navigation_option.no
         delay: getSortableDelay(),
         handle: '.drag-handle',
         stop: async function (_event, _ui) {
-            const firstEntryUid = worldEntriesList.find('.world_entry').first().data('uid');
-            const minDisplayIndex = data?.entries[firstEntryUid]?.displayIndex ?? 0;
-            worldEntriesList.find('.world_entry').each(function (index) {
-                const uid = $(this).data('uid');
-
-                // Update the display index in the data array
-                const item = data.entries[uid];
-
-                if (!item) {
-                    console.debug(`Could not find entry with uid ${uid}`);
-                    return;
-                }
-
-                item.displayIndex = minDisplayIndex + index;
+            // Only the current page is in the DOM. Reassign the display indexes this page already
+            // held, in their new order, so entries on other pages keep their positions. Counting
+            // up from the first row would collide with the next page whenever an entry is
+            // dragged to the top of the page.
+            const items = worldEntriesList.find('.world_entry').toArray()
+                .map(element => ({ uid: $(element).data('uid'), item: data.entries[$(element).data('uid')] }))
+                .filter(({ uid, item }) => {
+                    if (!item) console.debug(`Could not find entry with uid ${uid}`);
+                    return Boolean(item);
+                });
+            const slots = items.map(({ item }) => Number(item.displayIndex ?? item.uid))
+                .sort((left, right) => left - right);
+            for (let index = 0; index < slots.length; index++) {
+                // Legacy lorebooks can hold duplicate indexes; keep the reassigned ones distinct.
+                if (index > 0 && slots[index] <= slots[index - 1]) slots[index] = slots[index - 1] + 1;
+            }
+            items.forEach(({ uid, item }, index) => {
+                item.displayIndex = slots[index];
                 setWIOriginalDataValue(data, uid, 'extensions.display_index', item.displayIndex);
             });
 
