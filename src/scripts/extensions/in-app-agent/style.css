@@ -212,8 +212,7 @@
 .ttia-tool-detail { margin: 4px 0 12px 10px; padding-left: 15px; border-left: 1px solid var(--ttia-line); }
 .ttia-tool-image { display: block; max-width: 100%; max-height: 22rem; margin: 8px 0; border: 1px solid var(--ttia-line); border-radius: 9px; }
 .ttia-refs { font: .73em/1.6 var(--monoFontFamily); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ttia-muted); }
-.ttia-root .ttia-latest { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); border: 1px solid var(--ttia-line); border-radius: 99px; background: var(--ttia-surface); box-shadow: var(--ttia-shadow-lift); font-size: .8em; padding: 7px 12px; white-space: nowrap; animation: ttia-latest-in 260ms var(--ttia-spring) backwards; }
-.ttia-root .ttia-latest:active { transform: translateX(-50%) scale(.97); }
+.ttia-root .ttia-latest { position: absolute; bottom: 12px; inset-inline: 0; width: fit-content; margin-inline: auto; border: 1px solid var(--ttia-line); border-radius: 99px; background: var(--ttia-surface); box-shadow: var(--ttia-shadow-lift); font-size: .8em; padding: 7px 12px; white-space: nowrap; animation: ttia-latest-in 260ms var(--ttia-spring) backwards; }
 
 /* ---------- bottom: status strip + composer ---------- */
 .ttia-bottom { flex: 0 0 auto; padding: 0 12px 8px; position: relative; }
@@ -425,7 +424,7 @@
 @keyframes ttia-shimmer { from { background-position: 130% 0; } to { background-position: -90% 0; } }
 @keyframes ttia-status-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes ttia-sweep { 0% { opacity: 0; background-position: 100% 0; } 16%, 70% { opacity: 1; } 100% { opacity: 0; background-position: 0 0; } }
-@keyframes ttia-latest-in { from { opacity: 0; transform: translateX(-50%) translateY(8px) scale(.94); } to { opacity: 1; transform: translateX(-50%); } }
+@keyframes ttia-latest-in { from { opacity: 0; transform: translateY(8px) scale(.94); } to { opacity: 1; transform: none; } }
 .ttia-welcome > h2 { animation: ttia-rise 420ms var(--ttia-ease) 40ms backwards; }
 .ttia-welcome > p { animation: ttia-rise 420ms var(--ttia-ease) 90ms backwards; }
 .ttia-welcome > .ttia-emblem { animation: ttia-emblem-in 560ms var(--ttia-spring) backwards; }
