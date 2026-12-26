@@ -15,6 +15,7 @@ pub struct SdRouteRequest {
 pub enum SdRouteCredentials {
     None,
     WorkersAi { api_key: String },
+    NanoGpt { api_key: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

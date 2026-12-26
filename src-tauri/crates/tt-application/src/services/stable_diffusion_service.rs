@@ -6,6 +6,7 @@ use url::Url;
 use crate::dto::stable_diffusion_dto::{SdRouteResponseDto, SdRouteResponseKindDto};
 use crate::errors::ApplicationError;
 use crate::services::request_cancellation::CancellationRegistry;
+use tt_domain::errors::DomainError;
 use tt_domain::models::secret::SecretKeys;
 use tt_ports::repositories::secret_repository::SecretRepository;
 use tt_ports::repositories::stable_diffusion_repository::{
@@ -44,7 +45,10 @@ impl StableDiffusionService {
         body: &Value,
     ) -> Result<Option<Url>, ApplicationError> {
         let path = normalize_path(path);
-        if is_workers_ai_route(&path) || COMFY_WORKFLOW_ROUTES.contains(&path.as_str()) {
+        if is_workers_ai_route(&path)
+            || is_nanogpt_route(&path)
+            || COMFY_WORKFLOW_ROUTES.contains(&path.as_str())
+        {
             return Ok(None);
         }
         let Some(url) = body
@@ -66,6 +70,7 @@ impl StableDiffusionService {
         path: String,
         body: Value,
     ) -> Result<SdRouteResponseDto, ApplicationError> {
+        let request = self.active_requests.register(request_id)?;
         let path = normalize_path(&path);
         let credentials = if is_workers_ai_route(&path) {
             let Some(api_key) = self
@@ -81,11 +86,24 @@ impl StableDiffusionService {
                 ));
             };
             SdRouteCredentials::WorkersAi { api_key }
+        } else if is_nanogpt_route(&path) {
+            let Some(api_key) = self
+                .secret_repository
+                .read_secret(SecretKeys::NANOGPT, None)
+                .await?
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+            else {
+                return Ok(text_response(400, "NanoGPT API key is required"));
+            };
+            SdRouteCredentials::NanoGpt { api_key }
         } else {
             SdRouteCredentials::None
         };
 
-        let request = self.active_requests.register(request_id)?;
+        if request.is_cancelled() {
+            return Err(DomainError::generation_cancelled_by_user().into());
+        }
         let result = self
             .repository
             .handle(
@@ -125,6 +143,10 @@ fn is_workers_ai_route(path: &str) -> bool {
     matches!(path, "workersai/models" | "workersai/generate")
 }
 
+fn is_nanogpt_route(path: &str) -> bool {
+    matches!(path, "nanogpt/models" | "nanogpt/generate")
+}
+
 fn text_response(status: u16, message: impl Into<String>) -> SdRouteResponseDto {
     SdRouteResponseDto {
         status,
@@ -132,3 +154,6 @@ fn text_response(status: u16, message: impl Into<String>) -> SdRouteResponseDto 
         body: Value::String(message.into()),
     }
 }
+
+#[cfg(test)]
+mod tests;
