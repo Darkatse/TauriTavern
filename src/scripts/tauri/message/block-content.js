@@ -26,6 +26,15 @@ export function createBlockContent() {
         observer.disconnect();
     });
 
+    /** Forgets the last write, so its element and nodes are no longer retained. */
+    function reset() {
+        observer.disconnect();
+        foreign = true;
+        element = null;
+        blocks = [];
+        nodes = [];
+    }
+
     /**
      * @param {HTMLElement} target
      * @returns {boolean} Whether the element holds what the last write left, untouched since
@@ -107,7 +116,7 @@ export function createBlockContent() {
         return { content, commit };
     }
 
-    return { owns, prepare };
+    return { owns, prepare, reset };
 }
 
 /**
