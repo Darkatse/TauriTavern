@@ -1742,6 +1742,35 @@ async fn chat_commit_requires_force_to_replace_or_remove_existing_integrity() {
 }
 
 #[tokio::test]
+async fn typed_chat_reads_observe_replacements_by_another_repository() {
+    let temp = tempfile::tempdir().expect("create temp dir");
+    let reader = setup_repository(temp.path()).await;
+    let writer = repository_for_root(temp.path());
+    let target = character_target("alice", "session");
+
+    for revision in ["first", "second"] {
+        let payload = [
+            json!({ "chat_metadata": { "extensions": { "memory": { "revision": revision } } } }),
+            json!({ "mes": revision, "swipes": [revision, "alternative"] }),
+        ];
+        commit_payload_bytes(
+            &writer,
+            target.clone(),
+            payload_to_jsonl(&payload).as_bytes(),
+            false,
+        )
+        .await
+        .unwrap();
+
+        let chat = reader.get_chat("alice", "session").await.unwrap();
+        let extensions = chat.chat_metadata.extensions.unwrap();
+        assert_eq!(extensions["memory"]["revision"], revision);
+        assert_eq!(chat.messages[0].mes, revision);
+        assert_eq!(chat.messages[0].additional["swipes"], payload[1]["swipes"]);
+    }
+}
+
+#[tokio::test]
 async fn save_and_load_chat_preserves_additional_fields() {
     let temp = tempfile::tempdir().expect("create temp dir");
     let repository = setup_repository(temp.path()).await;
@@ -3010,6 +3039,8 @@ async fn cold_swipes_round_trip_retains_source_across_metadata_publish_reorder_a
         let source = repository.open_swipe_source(target.clone()).await.unwrap();
         let projected = read_chat_stream(source.clone().projection(7)).await;
         assert_eq!(projected[1]["swipes"], json!([null, null, "active two"]));
+        // Plugins inspect metadata synchronously, before any swipe text is hydrated.
+        assert_eq!(projected[1]["swipe_info"], original[1]["swipe_info"]);
         assert_eq!(
             projected[1]["tt_swipe_cold"],
             json!({"sourceId":7,"record":1})

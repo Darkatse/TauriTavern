@@ -1,8 +1,8 @@
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{self, Cursor, ErrorKind, Read};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, Mutex as StdMutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use brotli_decompressor::Decompressor;
@@ -15,7 +15,9 @@ use tokio::sync::{Mutex, OnceCell};
 
 use tt_adapter_http::{HttpClientPool, PinnedFile, PinnedFileCache};
 use tt_domain::errors::DomainError;
-use tt_ports::repositories::tokenizer_repository::{Estimated, TokenizerRepository};
+use tt_ports::repositories::tokenizer_repository::{
+    Estimated, PreparedTokenizer, TokenizerRepository,
+};
 
 // The bundled sources and their origins are listed in resources/tokenizers/NOTICE.md.
 const CLAUDE_JSON_BROTLI: &[u8] = include_bytes!("../../../resources/tokenizers/claude.json.br");
@@ -63,7 +65,6 @@ const SEGMENT_CACHE_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Clone, Copy)]
 enum ResourceCompression {
-    None,
     Gzip,
     Brotli,
 }
@@ -77,7 +78,7 @@ enum SourceOrigin {
     /// The digest covers the downloaded bytes before decompression.
     Remote {
         file: PinnedFile,
-        compression: ResourceCompression,
+        compression: Option<ResourceCompression>,
     },
 }
 
@@ -90,20 +91,50 @@ struct TokenizerSource {
     origin: SourceOrigin,
 }
 
+#[derive(Default)]
+struct ModelCache {
+    states: HashMap<&'static str, TokenizerState>,
+    recent: VecDeque<Arc<Tokenizer>>,
+    /// A request that began before a trim may finish but cannot refill the cache.
+    trim_generation: u64,
+}
+
+impl ModelCache {
+    /// Call under the same lock as lookup or insertion so discard cannot race promotion.
+    fn retain_recent(
+        &mut self,
+        tokenizer: &Arc<Tokenizer>,
+        generation: u64,
+        limit: usize,
+    ) -> Option<Arc<Tokenizer>> {
+        if generation != self.trim_generation || limit == 0 {
+            return None;
+        }
+        self.recent.retain(|entry| !Arc::ptr_eq(entry, tokenizer));
+        self.recent.push_back(Arc::clone(tokenizer));
+        if self.recent.len() > limit {
+            self.recent.pop_front()
+        } else {
+            None
+        }
+    }
+}
+
 enum TokenizerState {
-    Ready(Arc<Tokenizer>),
+    Ready {
+        tokenizer: Weak<Tokenizer>,
+        generation: u64,
+    },
     /// The source could not be downloaded: until `retry_at`, estimates use the fallback tokenizer
     /// and exact methods fail with `error`.
-    Unavailable {
-        error: String,
-        retry_at: Instant,
-    },
+    Unavailable { error: String, retry_at: Instant },
 }
 
 /// Why a tokenizer could not be prepared.
+#[derive(Debug)]
 enum PrepareError {
     /// Its source could not be downloaded, or arrived with another SHA-256.
-    Download(DomainError),
+    Download(String),
     Other(DomainError),
 }
 
@@ -122,7 +153,8 @@ pub struct MiktikTokenizerRepository {
     cache_dir: PathBuf,
     sources: PinnedFileCache,
     /// Each model's tokenizer by model id, once its preparation finished.
-    states: RwLock<HashMap<&'static str, TokenizerState>>,
+    cache: StdMutex<ModelCache>,
+    model_cache_limit: usize,
     /// One lock per model id, held while that model's tokenizer is prepared.
     preparing: HashMap<&'static str, Mutex<()>>,
     /// Set once stale files were removed from the cache, before the first preparation.
@@ -134,7 +166,8 @@ impl MiktikTokenizerRepository {
         Self {
             sources: PinnedFileCache::new(cache_dir.join(SOURCES_DIR), http_clients),
             cache_dir,
-            states: RwLock::new(HashMap::new()),
+            cache: StdMutex::default(),
+            model_cache_limit: usize::MAX,
             preparing: Model::all()
                 .iter()
                 .map(|model| (model.id(), Mutex::new(())))
@@ -189,77 +222,77 @@ impl MiktikTokenizerRepository {
                     "https://huggingface.co/MiniMaxAI/MiniMax-M3/resolve/8f11016727d9e05be3ca12d45ce8ad88ccb2bafe/tokenizer.json",
                     "https://modelscope.cn/models/MiniMax/MiniMax-M3/resolve/4b6f7c82f6bb10ca1abeae6edaf97168ec8ae6f3/tokenizer.json",
                 ],
-                ResourceCompression::None,
+                None,
                 "bb1f1626cf01448f1e3b6036d0a061ffc66c91d9046aada14ea23a5441b5ad6e",
                 9_731_500,
             ),
             "llama3" => remote(
                 "llama3.json",
                 &[sillytavern!("llama3.json")],
-                ResourceCompression::None,
+                None,
                 "7a413fb6f10a3e285a400d7cc9b8959c32116caf81ba8a60a4ec26b9aca2bd25",
                 6_082_250,
             ),
             "llama" => remote(
                 "llama.model",
                 &[sillytavern!("llama.model")],
-                ResourceCompression::None,
+                None,
                 "9e556afd44213b6bd1be2b850ebbbd98f5481437a8021afaf58ee7fb1818d347",
                 499_723,
             ),
             "mistral" => remote(
                 "mistral.model",
                 &[sillytavern!("mistral.model")],
-                ResourceCompression::None,
+                None,
                 "dadfd56d766715c61d2ef780a525ab43b8e6da4de6865bda3d95fdef5e134055",
                 493_443,
             ),
             "yi" => remote(
                 "yi.model",
                 &[sillytavern!("yi.model")],
-                ResourceCompression::None,
+                None,
                 "386c49cf943d71aa110361135338c50e38beeff0a66593480421f37b319e1a39",
                 1_033_105,
             ),
             "jamba" => remote(
                 "jamba.model",
                 &[sillytavern!("jamba.model")],
-                ResourceCompression::None,
+                None,
                 "8b0df4fb43262c452ef37061951a06df4c63ca191d02a60ea08f14428af24376",
                 1_124_714,
             ),
             "nerdstash" => remote(
                 "nerdstash.model",
                 &[sillytavern!("nerdstash.model")],
-                ResourceCompression::None,
+                None,
                 "578fa0ed4d6dbee435f21d7f7a741506d09cdd93cce241008abf725407cbdb41",
                 1_033_724,
             ),
             "nerdstash_v2" => remote(
                 "nerdstash_v2.model",
                 &[sillytavern!("nerdstash_v2.model")],
-                ResourceCompression::None,
+                None,
                 "005ad680b10f1abd406bdb0ca9c6a5d83fc1f6e0a855bdd1942c1ceab1fb47ab",
                 1_033_744,
             ),
             "command-r" => remote(
                 "command-r.json",
                 &[sillytavern_tokenizers!("command-r.json.gz")],
-                ResourceCompression::Gzip,
+                Some(ResourceCompression::Gzip),
                 "132fc87df0e48b604b0888c2519f920f63757b9a85d74be698f3a1851d840007",
                 3_688_933,
             ),
             "command-a" => remote(
                 "command-a.json",
                 &[sillytavern_tokenizers!("command-a.json.gz")],
-                ResourceCompression::Gzip,
+                Some(ResourceCompression::Gzip),
                 "cb15a5c52a21d51f342cc47360285715364a1cf60eedc078e1f97dd9f0c16e0c",
                 3_689_028,
             ),
             "nemo" => remote(
                 "nemo.json",
                 &[sillytavern_tokenizers!("nemo.json.gz")],
-                ResourceCompression::Gzip,
+                Some(ResourceCompression::Gzip),
                 "97bb0b00f9c33bd9919283325eca46213c0aa991e984ea6799203d2872a63086",
                 2_345_925,
             ),
@@ -275,75 +308,111 @@ impl MiktikTokenizerRepository {
             .join(format!("{}-{}.mtk", model.id(), source.name))
     }
 
-    fn read_states(&self) -> RwLockReadGuard<'_, HashMap<&'static str, TokenizerState>> {
-        // Entries are only inserted or removed whole, so the map is valid after a panic.
-        self.states.read().unwrap_or_else(PoisonError::into_inner)
+    /// Retain at most this many recently used model engines between requests.
+    /// In-flight requests own their tokenizers until they finish.
+    pub fn with_model_cache_limit(mut self, limit: usize) -> Self {
+        self.model_cache_limit = limit;
+        self
     }
 
-    fn write_states(&self) -> RwLockWriteGuard<'_, HashMap<&'static str, TokenizerState>> {
-        self.states.write().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Whether estimates for `model` need no preparation now.
-    fn is_settled(&self, model: &Model) -> bool {
-        let states = self.read_states();
-        match states.get(model.id()) {
-            Some(TokenizerState::Ready(_)) => true,
-            Some(TokenizerState::Unavailable { retry_at, .. }) => {
-                Instant::now() < *retry_at
-                    && matches!(
-                        states.get(Self::fallback().id()),
-                        Some(TokenizerState::Ready(_))
-                    )
+    /// Drop older resident engines without invalidating an in-flight request or a
+    /// download retry deadline. Run on a blocking thread, outside the UI loop.
+    pub fn trim_model_cache(&self, keep_recent: usize) {
+        let released = {
+            let mut cache = self.cache();
+            let generation = cache.trim_generation.wrapping_add(1);
+            cache.trim_generation = generation;
+            let count = cache.recent.len().saturating_sub(keep_recent);
+            let released = cache.recent.drain(..count).collect::<Vec<_>>();
+            // Retained engines still participate in normal LRU promotion. Others
+            // remain shareable only for the lifetime of outstanding requests.
+            let ModelCache { states, recent, .. } = &mut *cache;
+            for engine in recent {
+                if let Some(TokenizerState::Ready {
+                    generation: kept, ..
+                }) = states.get_mut(engine.model().id())
+                {
+                    *kept = generation;
+                }
             }
-            None => false,
-        }
-    }
-
-    /// Estimates with the tokenizer for the name: the model's own, or the fallback tokenizer while
-    /// the model's source cannot be downloaded.
-    fn estimate_with<T>(
-        &self,
-        name: &str,
-        estimate: impl FnOnce(&Tokenizer) -> T,
-    ) -> Result<Estimated<T>, DomainError> {
-        let model = Self::resolve(name);
-        let (tokenizer, fallback) = {
-            let states = self.read_states();
-            let fallback = matches!(
-                states.get(model.id()),
-                Some(TokenizerState::Unavailable { .. })
-            );
-            let id = if fallback {
-                Self::fallback().id()
-            } else {
-                model.id()
-            };
-            let Some(TokenizerState::Ready(tokenizer)) = states.get(id) else {
-                return Err(DomainError::InternalError(format!(
-                    "The tokenizer for '{id}' is not prepared"
-                )));
-            };
-            (Arc::clone(tokenizer), fallback)
+            released
         };
-        Ok(Estimated {
-            value: estimate(&tokenizer),
-            fallback,
-        })
+        // Destroying an exact engine can be expensive. Other models need the lock.
+        drop(released);
     }
 
-    /// The model's own tokenizer, which exact methods need.
-    fn exact(&self, name: &str) -> Result<Arc<Tokenizer>, DomainError> {
-        let id = Self::resolve(name).id();
-        match self.read_states().get(id) {
-            Some(TokenizerState::Ready(tokenizer)) => Ok(Arc::clone(tokenizer)),
-            Some(TokenizerState::Unavailable { error, .. }) => Err(DomainError::InternalError(
-                format!("The tokenizer for '{id}' is unavailable: {error}"),
-            )),
-            None => Err(DomainError::InternalError(format!(
-                "The tokenizer for '{id}' is not prepared"
-            ))),
+    fn cache(&self) -> MutexGuard<'_, ModelCache> {
+        self.cache.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A weak entry also finds an engine still in use after it left the recent list.
+    /// The per-model lock serializes cold loads without blocking other models.
+    async fn acquire(
+        &self,
+        model: &'static Model,
+        generation: u64,
+    ) -> Result<Arc<Tokenizer>, PrepareError> {
+        let id = model.id();
+        let preparing = self.preparing[id].lock().await;
+        let loaded = {
+            let mut cache = self.cache();
+            let ready = match cache.states.get(id) {
+                Some(TokenizerState::Ready {
+                    tokenizer,
+                    generation,
+                }) => tokenizer.upgrade().map(|engine| (engine, *generation)),
+                Some(TokenizerState::Unavailable { error, retry_at })
+                    if Instant::now() < *retry_at =>
+                {
+                    return Err(PrepareError::Download(error.clone()));
+                }
+                _ => None,
+            };
+            ready.map(|(tokenizer, loaded_generation)| {
+                let evicted = if loaded_generation == generation {
+                    cache.retain_recent(&tokenizer, generation, self.model_cache_limit)
+                } else {
+                    None
+                };
+                (tokenizer, evicted)
+            })
+        };
+        let (tokenizer, evicted) = match loaded {
+            Some(hit) => hit,
+            None => match self.prepare(model).await {
+                Ok(tokenizer) => {
+                    let mut cache = self.cache();
+                    cache.states.insert(
+                        id,
+                        TokenizerState::Ready {
+                            tokenizer: Arc::downgrade(&tokenizer),
+                            generation,
+                        },
+                    );
+                    let evicted =
+                        cache.retain_recent(&tokenizer, generation, self.model_cache_limit);
+                    (tokenizer, evicted)
+                }
+                Err(PrepareError::Download(error)) => {
+                    tracing::warn!(model = id, %error, "Estimating with the fallback tokenizer until the tokenizer source downloads");
+                    self.cache().states.insert(
+                        id,
+                        TokenizerState::Unavailable {
+                            error: error.clone(),
+                            retry_at: Instant::now() + DOWNLOAD_RETRY_AFTER,
+                        },
+                    );
+                    return Err(PrepareError::Download(error));
+                }
+                Err(error) => return Err(error),
+            },
+        };
+        drop(preparing);
+        // An exact engine can own hundreds of thousands of allocations.
+        if let Some(evicted) = evicted {
+            blocking("Tokenizer release", move || drop(evicted)).await?;
         }
+        Ok(tokenizer)
     }
 
     /// Loads the model's artifact, compiling it first when there is none or it does not load.
@@ -402,7 +471,7 @@ impl MiktikTokenizerRepository {
         &self,
         name: &'static str,
         file: PinnedFile,
-        compression: ResourceCompression,
+        compression: Option<ResourceCompression>,
     ) -> Result<Vec<u8>, PrepareError> {
         let path = self
             .sources
@@ -410,7 +479,7 @@ impl MiktikTokenizerRepository {
             .await
             .map_err(|error| match error {
                 error @ DomainError::FileIo { .. } => PrepareError::Other(error),
-                error => PrepareError::Download(error),
+                error => PrepareError::Download(error.to_string()),
             })?;
         let payload = tokio::fs::read(&path).await.map_err(|error| {
             DomainError::InternalError(format!(
@@ -418,6 +487,9 @@ impl MiktikTokenizerRepository {
                 path.display()
             ))
         })?;
+        let Some(compression) = compression else {
+            return Ok(payload);
+        };
         Ok(blocking("Tokenizer source", move || {
             decompress(&payload, compression, name)
         })
@@ -498,17 +570,18 @@ impl MiktikTokenizerRepository {
     /// Forgets `tokenizer`, whose artifact holds a definition MikTik cannot read, and removes the
     /// artifact, so that the next preparation compiles it again. A tokenizer that is no longer the
     /// model's is left alone: the model is prepared again only once it holds no ready tokenizer,
-    /// so under the write lock its artifact is still the one `tokenizer` was loaded from.
+    /// so under the cache lock its artifact is still the one `tokenizer` was loaded from.
     fn discard(&self, tokenizer: &Arc<Tokenizer>) {
         let model = tokenizer.model();
-        let mut states = self.write_states();
+        let mut cache = self.cache();
         if !matches!(
-            states.get(model.id()),
-            Some(TokenizerState::Ready(current)) if Arc::ptr_eq(current, tokenizer)
+            cache.states.get(model.id()),
+            Some(TokenizerState::Ready { tokenizer: current, .. }) if current.as_ptr() == Arc::as_ptr(tokenizer)
         ) {
             return;
         }
-        states.remove(model.id());
+        cache.states.remove(model.id());
+        cache.recent.retain(|entry| !Arc::ptr_eq(entry, tokenizer));
         let Some(source) = Self::source(model) else {
             return;
         };
@@ -541,12 +614,12 @@ impl MiktikTokenizerRepository {
 
 #[async_trait::async_trait]
 impl TokenizerRepository for MiktikTokenizerRepository {
-    async fn ensure_model_ready(&self, name: &str) -> Result<(), DomainError> {
-        let model = Self::resolve(name);
-        if self.is_settled(model) {
-            return Ok(());
-        }
-
+    async fn prepare_model(
+        self: Arc<Self>,
+        name: &str,
+    ) -> Result<Arc<dyn PreparedTokenizer>, DomainError> {
+        // Include queued preparation, cache sweep and any fallback in the same request.
+        let generation = self.cache().trim_generation;
         self.swept
             .get_or_init(|| async {
                 if let Err(error) = self.remove_stale_files().await {
@@ -554,56 +627,80 @@ impl TokenizerRepository for MiktikTokenizerRepository {
                 }
             })
             .await;
-        let _preparing = self.preparing[model.id()].lock().await;
-        if self.is_settled(model) {
-            return Ok(());
-        }
-
-        match self.prepare(model).await {
-            Ok(tokenizer) => {
-                self.write_states()
-                    .insert(model.id(), TokenizerState::Ready(tokenizer));
-                Ok(())
-            }
+        let model = Self::resolve(name);
+        let (tokenizer, unavailable) = match self.acquire(model, generation).await {
+            Ok(tokenizer) => (tokenizer, None),
+            Err(PrepareError::Other(error)) => return Err(error),
             Err(PrepareError::Download(error)) => {
-                tracing::warn!(
-                    model = model.id(),
-                    %error,
-                    "Estimating with the fallback tokenizer until the tokenizer source downloads"
-                );
-                self.write_states().insert(
-                    model.id(),
-                    TokenizerState::Unavailable {
-                        error: error.to_string(),
-                        retry_at: Instant::now() + DOWNLOAD_RETRY_AFTER,
+                let fallback = self.acquire(Self::fallback(), generation).await.map_err(
+                    |error| match error {
+                        PrepareError::Other(error) => error,
+                        PrepareError::Download(error) => DomainError::InternalError(error),
                     },
-                );
-                self.ensure_model_ready(FALLBACK_TOKENIZER).await
+                )?;
+                (
+                    fallback,
+                    Some(format!(
+                        "The tokenizer for '{}' is unavailable: {error}",
+                        model.id()
+                    )),
+                )
             }
-            Err(PrepareError::Other(error)) => Err(error),
+        };
+        Ok(Arc::new(PreparedModel {
+            repository: self,
+            tokenizer,
+            unavailable,
+        }))
+    }
+}
+
+struct PreparedModel {
+    repository: Arc<MiktikTokenizerRepository>,
+    tokenizer: Arc<Tokenizer>,
+    /// Only estimates may use a fallback. Exact methods report the original failure.
+    unavailable: Option<String>,
+}
+
+impl PreparedModel {
+    fn estimate_with<T>(
+        &self,
+        estimate: impl FnOnce(&Tokenizer) -> T,
+    ) -> Result<Estimated<T>, DomainError> {
+        Ok(Estimated {
+            value: estimate(&self.tokenizer),
+            fallback: self.unavailable.is_some(),
+        })
+    }
+
+    fn exact(&self) -> Result<&Tokenizer, DomainError> {
+        if let Some(error) = &self.unavailable {
+            return Err(DomainError::InternalError(error.clone()));
         }
+        Ok(&self.tokenizer)
+    }
+}
+
+impl PreparedTokenizer for PreparedModel {
+    fn encode(&self, text: &str) -> Result<Vec<u32>, DomainError> {
+        self.exact()?.encode(text).map_err(|error| {
+            self.repository
+                .exact_error("encode text", &self.tokenizer, error)
+        })
     }
 
-    fn encode(&self, model: &str, text: &str) -> Result<Vec<u32>, DomainError> {
-        let tokenizer = self.exact(model)?;
-        tokenizer
-            .encode(text)
-            .map_err(|error| self.exact_error("encode text", &tokenizer, error))
-    }
-
-    fn decode(&self, model: &str, token_ids: &[u32]) -> Result<String, DomainError> {
-        let tokenizer = self.exact(model)?;
-        tokenizer
-            .decode(token_ids)
-            .map_err(|error| self.exact_error("decode token ids", &tokenizer, error))
+    fn decode(&self, token_ids: &[u32]) -> Result<String, DomainError> {
+        self.exact()?.decode(token_ids).map_err(|error| {
+            self.repository
+                .exact_error("decode token ids", &self.tokenizer, error)
+        })
     }
 
     fn estimate_messages(
         &self,
-        model: &str,
         requests: &[&[Value]],
     ) -> Result<Estimated<Vec<usize>>, DomainError> {
-        self.estimate_with(model, |tokenizer| {
+        self.estimate_with(|tokenizer| {
             let estimate = |text: &str| tokenizer.estimate_tokens(text);
             match MessageFraming::of(tokenizer.model()) {
                 Some(framing) => requests
@@ -621,18 +718,17 @@ impl TokenizerRepository for MiktikTokenizerRepository {
         })
     }
 
-    fn estimate_text(&self, model: &str, text: &str) -> Result<Estimated<usize>, DomainError> {
-        self.estimate_with(model, |tokenizer| tokenizer.estimate_tokens(text))
+    fn estimate_text(&self, text: &str) -> Result<Estimated<usize>, DomainError> {
+        self.estimate_with(|tokenizer| tokenizer.estimate_tokens(text))
     }
 
     fn estimate_text_prefixes(
         &self,
-        model: &str,
         base: &str,
         suffixes: &[String],
         stop_at: Option<usize>,
     ) -> Result<Estimated<Vec<usize>>, DomainError> {
-        self.estimate_with(model, |tokenizer| {
+        self.estimate_with(|tokenizer| {
             let framing_tokens = MessageFraming::of(tokenizer.model())
                 .map_or(0, |framing| framing.content_message());
 
@@ -769,7 +865,6 @@ fn decompress(
     source_name: &str,
 ) -> Result<Vec<u8>, DomainError> {
     let mut decoder: Box<dyn Read + '_> = match compression {
-        ResourceCompression::None => return Ok(payload.to_vec()),
         ResourceCompression::Gzip => Box::new(GzDecoder::new(Cursor::new(payload))),
         ResourceCompression::Brotli => Box::new(Decompressor::new(payload, BROTLI_BUFFER_BYTES)),
     };
@@ -823,14 +918,17 @@ fn tokenizer_error(action: &str, model: &str, error: TokenizerError) -> DomainEr
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+    use std::future::poll_fn;
     use std::sync::Arc;
+    use std::task::Poll;
 
-    use miktik::Model;
+    use miktik::{Model, Tokenizer};
     use serde_json::json;
 
     use super::MiktikTokenizerRepository;
     use tt_adapter_http::HttpClientPool;
-    use tt_ports::repositories::tokenizer_repository::TokenizerRepository;
+    use tt_ports::repositories::tokenizer_repository::{PreparedTokenizer, TokenizerRepository};
 
     const TEST_USER_AGENT: &str = "TauriTavern/test";
 
@@ -841,15 +939,26 @@ mod tests {
         )
     }
 
-    async fn prepared(cache_dir: &std::path::Path, models: &[&str]) -> MiktikTokenizerRepository {
-        let repository = repository(cache_dir);
-        for model in models {
-            repository
-                .ensure_model_ready(model)
+    async fn acquire(repository: &MiktikTokenizerRepository, name: &str) -> Arc<Tokenizer> {
+        let generation = repository.cache().trim_generation;
+        let model = MiktikTokenizerRepository::resolve(name);
+        repository.acquire(model, generation).await.unwrap()
+    }
+
+    async fn prepared<'a>(
+        cache_dir: &std::path::Path,
+        models: &[&'a str],
+    ) -> HashMap<&'a str, Arc<dyn PreparedTokenizer>> {
+        let repository = Arc::new(repository(cache_dir));
+        let mut prepared = HashMap::new();
+        for &model in models {
+            let tokenizer = Arc::clone(&repository)
+                .prepare_model(model)
                 .await
                 .expect("tokenizer should prepare");
+            prepared.insert(model, tokenizer);
         }
-        repository
+        prepared
     }
 
     #[test]
@@ -881,8 +990,8 @@ mod tests {
         let messages = [json!({"role": "user", "content": "hello world, 世界"})];
 
         let estimates = names.map(|name| {
-            repository
-                .estimate_messages(name, &[&messages])
+            repository[name]
+                .estimate_messages(&[&messages])
                 .expect("prepared tokenizer should estimate")
         });
 
@@ -925,13 +1034,13 @@ mod tests {
         let repository = prepared(temp.path(), &cases.map(|(model, _)| model)).await;
 
         for (model, expected_ids) in cases {
-            let ids = repository
-                .encode(model, text)
+            let ids = repository[model]
+                .encode(text)
                 .expect("golden text should encode");
             assert_eq!(ids, expected_ids, "token ids changed for '{model}'");
             assert_eq!(
-                repository
-                    .decode(model, &ids)
+                repository[model]
+                    .decode(&ids)
                     .expect("golden token ids should decode"),
                 text,
                 "roundtrip changed for '{model}'"
@@ -945,8 +1054,8 @@ mod tests {
         let text = "Artifacts load in milliseconds.\n世界设定 🙂\n";
         let models = ["gpt-4o", "claude"];
         let compiled = prepared(temp.path(), &models).await;
-        let estimates = models.map(|model| compiled.estimate_text(model, text).unwrap().value);
-        let ids = models.map(|model| compiled.encode(model, text).unwrap());
+        let estimates = models.map(|model| compiled[model].estimate_text(text).unwrap().value);
+        let ids = models.map(|model| compiled[model].encode(text).unwrap());
 
         let artifact_dir = temp
             .path()
@@ -971,8 +1080,8 @@ mod tests {
 
         let loaded = prepared(temp.path(), &models).await;
         let reloaded_estimates =
-            models.map(|model| loaded.estimate_text(model, text).unwrap().value);
-        let reloaded_ids = models.map(|model| loaded.encode(model, text).unwrap());
+            models.map(|model| loaded[model].estimate_text(text).unwrap().value);
+        let reloaded_ids = models.map(|model| loaded[model].encode(text).unwrap());
         let rebuilt = std::fs::read(&claude_artifact).unwrap();
         let mut kept = std::fs::read_dir(&artifact_dir)
             .unwrap()
@@ -996,16 +1105,26 @@ mod tests {
         let temp = tempfile::tempdir().expect("create temp dir");
         let http_clients = Arc::new(HttpClientPool::new(TEST_USER_AGENT));
         http_clients.block_requests_for_invalid_proxy();
-        let repository = MiktikTokenizerRepository::new(temp.path().to_path_buf(), http_clients);
+        let repository = Arc::new(
+            MiktikTokenizerRepository::new(temp.path().to_path_buf(), http_clients)
+                .with_model_cache_limit(1),
+        );
         let text = "A source that cannot download.\n下载不了的源。";
 
-        repository
-            .ensure_model_ready("llama3")
+        let unavailable = Arc::clone(&repository)
+            .prepare_model("llama3")
             .await
             .expect("an undownloadable source should not fail estimates");
-        let estimate = repository.estimate_text("llama3", text).unwrap();
-        let fallback = repository.estimate_text("gpt-4o", text).unwrap();
-        let exact = repository.encode("llama3", text);
+        let fallback = Arc::clone(&repository)
+            .prepare_model("gpt-4o")
+            .await
+            .unwrap()
+            .estimate_text(text)
+            .unwrap();
+        repository.prepare_model("gpt2").await.unwrap();
+        let estimate = unavailable.estimate_text(text).unwrap();
+        let exact = unavailable.encode(text);
+        assert!(unavailable.decode(&[1]).is_err());
 
         assert_eq!(estimate.value, fallback.value);
         assert!(
@@ -1022,23 +1141,122 @@ mod tests {
     #[tokio::test]
     async fn a_late_error_of_a_replaced_tokenizer_keeps_its_replacement() {
         let temp = tempfile::tempdir().expect("create temp dir");
-        let repository = prepared(temp.path(), &["claude"]).await;
+        let repository = repository(temp.path());
         let artifact = temp
             .path()
             .join("compiled")
             .join(format!("v{}", miktik::ARTIFACT_VERSION))
             .join("claude-claude.json.mtk");
 
-        let replaced = repository.exact("claude").unwrap();
+        let replaced = acquire(&repository, "claude").await;
         repository.discard(&replaced);
-        repository.ensure_model_ready("claude").await.unwrap();
-        let replacement = repository.exact("claude").unwrap();
+        let replacement = acquire(&repository, "claude").await;
         repository.discard(&replaced);
-        let current = repository.exact("claude");
+        let current = acquire(&repository, "claude").await;
         let artifact_kept = artifact.exists();
 
-        assert!(Arc::ptr_eq(&current.unwrap(), &replacement));
+        assert!(Arc::ptr_eq(&current, &replacement));
         assert!(artifact_kept);
+    }
+
+    #[tokio::test]
+    async fn recent_models_survive_and_evicted_requests_finish_on_their_own_engine() {
+        let temp = tempfile::tempdir().unwrap();
+        let repository = Arc::new(repository(temp.path()).with_model_cache_limit(2));
+        let first = Arc::downgrade(&acquire(&repository, "gpt2").await);
+        let in_flight = Arc::clone(&repository)
+            .prepare_model("claude")
+            .await
+            .unwrap();
+        let second = Arc::downgrade(&acquire(&repository, "claude").await);
+        let text = "Reopen this chat. 再见！";
+        let ids = in_flight.encode(text).unwrap();
+        let decoded = in_flight.decode(&ids).unwrap();
+        let count = in_flight.estimate_text(text).unwrap();
+        assert!(Arc::ptr_eq(
+            &first.upgrade().unwrap(),
+            &acquire(&repository, "gpt2").await
+        ));
+        let third = Arc::downgrade(&acquire(&repository, "gpt-4o").await);
+        assert!(first.upgrade().is_some());
+        assert_eq!(in_flight.estimate_text(text).unwrap(), count);
+        assert_eq!(in_flight.decode(&ids).unwrap(), decoded);
+        drop(in_flight);
+        assert!(second.upgrade().is_none());
+        let reloaded = Arc::clone(&repository)
+            .prepare_model("claude")
+            .await
+            .unwrap();
+        assert_eq!(reloaded.encode(text).unwrap(), ids);
+        assert_eq!(reloaded.decode(&ids).unwrap(), decoded);
+        assert_eq!(reloaded.estimate_text(text).unwrap(), count);
+        assert!(first.upgrade().is_none());
+        assert!(third.upgrade().is_some());
+    }
+
+    #[tokio::test]
+    async fn trimming_releases_idle_engines_and_reuses_a_busy_one_until_it_finishes() {
+        let temp = tempfile::tempdir().unwrap();
+        let repository = Arc::new(repository(temp.path()).with_model_cache_limit(2));
+        let idle = Arc::downgrade(&acquire(&repository, "gpt2").await);
+        let active = Arc::downgrade(&acquire(&repository, "gpt-4o").await);
+        repository.trim_model_cache(1);
+        assert!(idle.upgrade().is_none());
+        let request = Arc::clone(&repository)
+            .prepare_model("gpt-4o")
+            .await
+            .unwrap();
+        let expected = request.estimate_text("继续聊天").unwrap();
+        repository.trim_model_cache(0);
+        assert!(Arc::ptr_eq(
+            &active.upgrade().unwrap(),
+            &acquire(&repository, "gpt-4o").await
+        ));
+        assert_eq!(request.estimate_text("继续聊天").unwrap(), expected);
+        drop(request);
+        assert!(active.upgrade().is_none());
+        let reloaded = Arc::clone(&repository)
+            .prepare_model("gpt-4o")
+            .await
+            .unwrap();
+        assert_eq!(reloaded.estimate_text("继续聊天").unwrap(), expected);
+        let warm = Arc::downgrade(&acquire(&repository, "gpt-4o").await);
+        drop(reloaded);
+        assert!(warm.upgrade().is_some());
+    }
+
+    #[tokio::test]
+    async fn a_cold_request_queued_before_a_trim_cannot_refill_the_cache() {
+        let temp = tempfile::tempdir().unwrap();
+        let repository = Arc::new(repository(temp.path()).with_model_cache_limit(2));
+        Arc::clone(&repository).prepare_model("gpt2").await.unwrap();
+        let warm = Arc::downgrade(&acquire(&repository, "gpt2").await);
+
+        let model = MiktikTokenizerRepository::resolve("claude");
+        let guard = repository.preparing[model.id()].lock().await;
+        let mut queued = Arc::clone(&repository).prepare_model("claude");
+        assert!(
+            poll_fn(|cx| Poll::Ready(queued.as_mut().poll(cx)))
+                .await
+                .is_pending()
+        );
+        repository.trim_model_cache(1);
+        drop(guard);
+
+        let request = queued.await.unwrap();
+        let ids = request.encode("切到后台").unwrap();
+        let shared = Arc::downgrade(&acquire(&repository, "claude").await);
+        assert!(shared.upgrade().is_some());
+        assert_eq!(request.decode(&ids).unwrap(), "切到后台");
+        drop(request);
+        assert!(shared.upgrade().is_none());
+        assert!(warm.upgrade().is_some());
+
+        let fresh = acquire(&repository, "claude").await;
+        assert_eq!(fresh.encode("切到后台").unwrap(), ids);
+        let retained = Arc::downgrade(&fresh);
+        drop(fresh);
+        assert!(retained.upgrade().is_some());
     }
 
     #[tokio::test]
@@ -1047,12 +1265,12 @@ mod tests {
         let repository = prepared(temp.path(), &["gpt-3.5-turbo-0301", "gpt-4"]).await;
         let messages = [json!({"role": "user", "name": "Alice", "content": "hello"})];
 
-        let legacy = repository
-            .estimate_messages("gpt-3.5-turbo-0301", &[&messages])
+        let legacy = repository["gpt-3.5-turbo-0301"]
+            .estimate_messages(&[&messages])
             .unwrap()
             .value[0];
-        let modern = repository
-            .estimate_messages("gpt-4", &[&messages])
+        let modern = repository["gpt-4"]
+            .estimate_messages(&[&messages])
             .unwrap()
             .value[0];
 
@@ -1100,14 +1318,14 @@ mod tests {
                         if content.is_empty() {
                             return 0;
                         }
-                        repository
-                            .estimate_messages(model, &[&[json!({ "content": content })]])
+                        repository[model]
+                            .estimate_messages(&[&[json!({ "content": content })]])
                             .unwrap()
                             .value[0]
                     })
                     .collect::<Vec<_>>();
-                let actual = repository
-                    .estimate_text_prefixes(model, &base, &suffixes, None)
+                let actual = repository[model]
+                    .estimate_text_prefixes(&base, &suffixes, None)
                     .unwrap()
                     .value;
                 assert_eq!(actual, expected, "prefix estimates changed for {model}");
@@ -1117,8 +1335,8 @@ mod tests {
                 let mut stopped = expected.clone();
                 stopped[stop_index..].fill(expected[stop_index]);
                 assert_eq!(
-                    repository
-                        .estimate_text_prefixes(model, &base, &suffixes, Some(stop_at))
+                    repository[model]
+                        .estimate_text_prefixes(&base, &suffixes, Some(stop_at))
                         .unwrap()
                         .value,
                     stopped,

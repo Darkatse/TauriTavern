@@ -23,6 +23,7 @@ import {
 import { collapseNewlines, registerDebugFunction } from '../../power-user.js';
 import { SECRET_KEYS, secret_state } from '../../secrets.js';
 import { getDataBankAttachments, getDataBankAttachmentsForSource, getFileAttachment } from '../../chats.js';
+import { hostPlatform } from '../../util/host-identity.js';
 import { debounce, getStringHash as calculateHash, waitUntilCondition, onlyUnique, splitRecursive, trimToStartSentence, trimToEndSentence, escapeHtml, isTrueBoolean } from '../../utils.js';
 import { debounce_timeout } from '../../constants.js';
 import { getSortedEntries } from '../../world-info.js';
@@ -583,6 +584,7 @@ async function synchronizeChat(batchSize = 5) {
  * @type {Map<string, number>} Cache object for storing hash values
  */
 const hashCache = new Map();
+const limitHashCache = hostPlatform() === 'ios';
 
 /**
  * Gets the hash value for a given string
@@ -598,8 +600,13 @@ function getStringHash(str) {
     // Calculate the hash value
     const hash = calculateHash(str);
 
-    // Store the hash in the cache
-    hashCache.set(str, hash);
+    // Keys retain entire messages and document chunks, not just the numeric hash.
+    if (!limitHashCache || str.length <= 4096) {
+        if (limitHashCache && hashCache.size >= 128) {
+            hashCache.delete(hashCache.keys().next().value);
+        }
+        hashCache.set(str, hash);
+    }
 
     return hash;
 }

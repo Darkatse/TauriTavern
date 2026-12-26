@@ -221,7 +221,6 @@
     border-radius: 5px;
     padding: 3px 3px;
     z-index: 3;
-    backdrop-filter: blur(4px);
     border: 1px solid var(--SmartThemeBorderColor);
     justify-items: center;
     align-items: center;
@@ -230,7 +229,19 @@
     visibility: hidden;
     transform: scale(0.9);
     transform-origin: center;
-    transition: opacity var(--animation-duration) ease-out, visibility var(--animation-duration) ease-out, transform var(--animation-duration) ease-out;
+}
+
+/* Keep the blur through the fade out, then release it for every hidden thumbnail menu. */
+.bg_example .jg-menu,
+.bg_folder_tile .bg_folder_tile_menu {
+    transition: opacity var(--animation-duration) ease-out, visibility var(--animation-duration) ease-out,
+        transform var(--animation-duration) ease-out, backdrop-filter 0s var(--animation-duration);
+}
+
+.bg_example:is(:hover, :focus-within, .mobile-menu-open) .jg-menu,
+.bg_folder_tile:is(:hover, :focus-within, .mobile-menu-open) .bg_folder_tile_menu {
+    backdrop-filter: blur(4px);
+    transition-delay: 0s;
 }
 
 .bg_example:hover .jg-menu,
@@ -498,7 +509,6 @@
     border-radius: 5px;
     padding: 3px;
     z-index: 3;
-    backdrop-filter: blur(4px);
     border: 1px solid var(--SmartThemeBorderColor);
     align-items: center;
 
@@ -506,7 +516,6 @@
     visibility: hidden;
     transform: scale(0.9);
     transform-origin: center;
-    transition: opacity var(--animation-duration) ease-out, visibility var(--animation-duration) ease-out, transform var(--animation-duration) ease-out;
 }
 
 .bg_folder_tile:hover .bg_folder_tile_menu,

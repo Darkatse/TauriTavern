@@ -13,7 +13,7 @@ pub fn configure_main_wkwebview(window: &WebviewWindow) -> tauri::Result<()> {
         );
 
         let wkwebview = &*wkwebview_ptr.cast::<AnyObject>();
-        super::apple_webview_refresh_rate::enable_native_refresh_rate(wkwebview);
+        super::apple_webview_refresh_rate::prefer_near_60_fps_refresh_rate(wkwebview);
         disable_content_inset_adjustment(wkwebview);
         disable_text_autosizing(wkwebview);
         crate::platform::ios_window_layout::install(

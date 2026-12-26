@@ -53,6 +53,9 @@ export function createReadCommands(backend) {
         get_all_backgrounds: () => json('/api/backgrounds/all').images,
         get_background_folders: () => json('/api/backgrounds/folders'),
         get_all_background_metadata: args => json('/api/image-metadata/all', args),
+        list_world_info: () => new TextEncoder().encode(JSON.stringify(
+            (json('/api/settings/get').world_names || []).map((/** @type {string} */ file_id) => ({ file_id, name: file_id, extensions: {} })),
+        )),
         get_world_info: ({ dto }) => new TextEncoder().encode(JSON.stringify(json('/api/worldinfo/get', dto))),
     };
 }

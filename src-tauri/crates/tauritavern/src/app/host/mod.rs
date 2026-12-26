@@ -19,6 +19,7 @@ use std::sync::Arc;
 
 use tauri::Manager;
 use tt_adapter_storage_core::commit_stage::PageGeneration;
+use tt_application::services::host_resource_service::HostResourceService;
 
 use crate::infrastructure::agent_extension_tools::AgentExtensionTools;
 use crate::presentation::commands::agent_live_projection::AgentRunLiveProjectionResource;
@@ -50,6 +51,9 @@ pub(crate) fn run() {
         .on_page_load(|webview, payload| {
             if payload.event() == tauri::webview::PageLoadEvent::Started {
                 if webview.label() == "main" {
+                    webview
+                        .state::<Arc<HostResourceService>>()
+                        .clear_startup_scripts();
                     webview.state::<Arc<PageGeneration>>().advance();
                     webview
                         .state::<Arc<AgentExtensionTools>>()

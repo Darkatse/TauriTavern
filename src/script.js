@@ -28,7 +28,9 @@ import { getCodeHighlightCoordinator } from './scripts/tauri/perf/code-highlight
 import { installModalSelectionRelease } from './scripts/tauri/perf/modal-selection.js';
 import { ChatSurfaceForeignChildError } from './tauri/main/adapters/chat-surface/chat-dom-adapter.js';
 import { assertRequiredChatSurfaceParticipants, ChatSurfaceMissingParticipantError } from './tauri/main/services/chat-surface/capability-gate.js';
+import { IOS_CHAT_RUNTIME_LIMIT } from './tauri/main/kernel/chat-surface/virtualization-config.js';
 import { installChatSurfaceRuntime } from './tauri/main/services/chat-surface/install.js';
+import { contentVersion, matchesContentVersion } from './tauri/main/services/chat-surface/content-preparation.js';
 import {
     initializeChatVirtualization,
     isChatVirtualizationEnabled,
@@ -104,6 +106,7 @@ import {
     isSettingsConflictError,
     saveSettingsSnapshot,
 } from './scripts/tauri/setting/settings-persistence.js';
+import { loadStartupSettingsSnapshot, parseSettingsSnapshot } from './scripts/tauri/setting/settings-disabled-script-content.js';
 
 import { humanizedDateTime, favsToHotswap, getMessageTimeStamp, dragElement, isMobile, initRossMods, autoloadLastChat } from './scripts/RossAscends-mods.js';
 import { userStatsHandler, statMesProcess, initStats } from './scripts/stats.js';
@@ -293,7 +296,7 @@ import {
 } from './scripts/utils.js';
 import { debounce_timeout, GENERATION_TYPE_TRIGGERS, IGNORE_SYMBOL, inject_ids, MEDIA_DISPLAY, MEDIA_SOURCE, MEDIA_TYPE, OVERSWIPE_BEHAVIOR, SCROLL_BEHAVIOR, SWIPE_DIRECTION, SWIPE_SOURCE, SWIPE_STATE } from './scripts/constants.js';
 
-import { activateDeferredThirdPartyExtensions, activateRequiredChatSurfaceExtensions, activateStartupSystemExtensions, applyExtensionSettings, cancelDebouncedMetadataSave, ChatSurfaceRendererConflictError, doDailyExtensionUpdatesCheck, extension_settings, initExtensions, isCodeRenderDelegatedToThirdPartyRenderer, runGenerationInterceptors, startOfflineExtensionsDiscovery } from './scripts/extensions.js';
+import { activateDeferredThirdPartyExtensions, activateRequiredChatSurfaceExtensions, activateStartupSystemExtensions, applyExtensionSettings, cancelDebouncedMetadataSave, ChatSurfaceRendererConflictError, doDailyExtensionUpdatesCheck, extension_settings, initExtensions, isCodeRenderDelegatedToThirdPartyRenderer, primeQuickReplyPresetsSnapshot, runGenerationInterceptors, startOfflineExtensionsDiscovery } from './scripts/extensions.js';
 import { CONNECT_API_MAP, executeSlashCommandsOnChatInput, initDefaultSlashCommands, initSlashCommandAutoComplete, isExecutingCommandsFromChatInput, pauseScriptExecution, stopScriptExecution, UNIQUE_APIS } from './scripts/slash-commands.js';
 import { initMacroAutoComplete } from './scripts/autocomplete/MacroAutoComplete.js';
 import {
@@ -324,7 +327,8 @@ import { markdownExclusionExt } from './scripts/showdown-exclusion.js';
 import { markdownUnderscoreExt } from './scripts/showdown-underscore.js';
 import { NOTE_MODULE_NAME, initAuthorsNote, setFloatingPrompt, shouldWIAddPrompt } from './scripts/authors-note.js';
 import { registerPromptManagerMigration } from './scripts/PromptManager.js';
-import { getRegexedString, getRegexedStringBatchAsync, regex_placement } from './scripts/extensions/regex/engine.js';
+import { getRegexedString, getRegexedStringBatchAsync, regex_placement, RegexProvider } from './scripts/extensions/regex/engine.js';
+import { releaseIdleRegexWorker } from './scripts/tauri/regex/v8-regex-worker-client.js';
 import { initLogprobs, saveLogprobsForActiveMessage } from './scripts/logprobs.js';
 import { FILTER_STATES, FILTER_TYPES, FilterHelper, isFilterState } from './scripts/filters.js';
 import { getCfgPrompt, getGuidanceScale, initCfg } from './scripts/cfg-scale.js';
@@ -356,7 +360,7 @@ import { hideLoader, showLoader, removePreloader } from './scripts/loader.js';
 import { loader } from './scripts/action-loader.js';
 import { BulkEditOverlay } from './scripts/BulkEditOverlay.js';
 import { initTextGenModels } from './scripts/textgen-models.js';
-import { appendFileContent, hasPendingFileAttachment, populateFileAttachment, decodeStyleTags, encodeStyleTags, isExternalMediaAllowed, preserveNeutralChat, restoreNeutralChat, formatCreatorNotes, initChatUtilities, addDOMPurifyHooks } from './scripts/chats.js';
+import { appendPromptFiles, hasPendingFileAttachment, populateFileAttachment, decodeStyleTags, encodeStyleTags, isExternalMediaAllowed, preserveNeutralChat, restoreNeutralChat, formatCreatorNotes, initChatUtilities, addDOMPurifyHooks } from './scripts/chats.js';
 import {
     registerHtmlCodePreviewParticipant,
 } from './scripts/html-code-preview.js';
@@ -367,7 +371,7 @@ import {
 } from './scripts/macros.js';
 import { currentUser, setUserControls } from './scripts/user.js';
 import { POPUP_RESULT, POPUP_TYPE, Popup, callGenericPopup, fixToastrForDialogs } from './scripts/popup.js';
-import { renderTemplate, renderTemplateAsync } from './scripts/templates.js';
+import { clearTemplateCache, renderTemplate, renderTemplateAsync } from './scripts/templates.js';
 import { initScrapers } from './scripts/scrapers.js';
 import { initCustomSelectedSamplers, validateDisabledSamplers } from './scripts/samplerSelect.js';
 import { DragAndDropHandler } from './scripts/dragdrop.js';
@@ -394,7 +398,7 @@ import { extractReasoningFromData, extractReasoningSignatureFromData, initReason
 import { accountStorage } from './scripts/util/AccountStorage.js';
 import { initWelcomeScreen, openPermanentAssistantChat, openPermanentAssistantCard, getPermanentAssistantAvatar } from './scripts/welcome-screen.js';
 import { initDataMaid } from './scripts/data-maid.js';
-import { captureItemizedPromptsSaveSnapshot, clearItemizedPrompts, deleteItemizedPromptForMessage, deleteItemizedPrompts, findItemizedPromptSet, hasItemizedPromptForMessage, initItemizedPrompts, itemizedParams, itemizedPrompts, loadItemizedPrompts, promptItemize, replaceItemizedPromptText, saveItemizedPrompts, swapItemizedPrompts, unloadItemizedPrompts, upsertItemizedPromptRecord } from './scripts/itemized-prompts.js';
+import { clearItemizedPrompts, deleteItemizedPromptForMessage, deleteItemizedPrompts, findItemizedPromptSet, hasItemizedPromptForMessage, initItemizedPrompts, itemizedParams, itemizedPrompts, loadItemizedPrompts, promptItemize, replaceItemizedPromptText, saveItemizedPrompts, swapItemizedPrompts, truncateItemizedPrompts, unloadItemizedPrompts, upsertItemizedPromptRecord } from './scripts/itemized-prompts.js';
 import { getSystemMessageByType, initSystemMessages, SAFETY_CHAT, sendSystemMessage, system_message_types, system_messages } from './scripts/system-messages.js';
 import { event_types, eventSource } from './scripts/events.js';
 import { initAccessibility } from './scripts/a11y.js';
@@ -768,6 +772,7 @@ registerHtmlCodePreviewParticipant({
 
 const chatSurface = installChatSurfaceRuntime({
     root: /** @type {HTMLElement} */ (chatElement[0]),
+    managedRuntimeLimit: hostPlatform() === 'ios' ? IOS_CHAT_RUNTIME_LIMIT : undefined,
     getMessages: () => chat,
     prepareMaterializeOptions: prepareMessageContent,
     formatMessageContent: (message, messageId) => getMessageTextHTML(message, { messageId }),
@@ -889,6 +894,17 @@ function flushSessionState() {
 }
 
 registerLifecycleFlushHandler('session-state', flushSessionState, { priority: -100 });
+
+if (hostPlatform() === 'ios') {
+    // Drop only rebuildable resources before potentially slow persistence work.
+    registerLifecycleFlushHandler('ios-render-caches', reason => {
+        if (reason === 'visibilitychange:hidden' || reason === 'pagehide') {
+            clearTemplateCache();
+            RegexProvider.instance.clear();
+            releaseIdleRegexWorker();
+        }
+    }, { priority: -110 });
+}
 
 /** @type {{ resetPage?: boolean, focus?: string }} */
 let characterListRenderIntent = {};
@@ -1213,7 +1229,7 @@ async function firstLoadInit() {
 
         const startupDataPromise = Promise.all([
             fetchBootstrapMetadata(),
-            fetchSettingsSnapshot(),
+            loadStartupSettingsSnapshot(fetchSettingsSnapshot),
         ]);
 
         setStage('core', t`Starting: loading core data…`);
@@ -1234,6 +1250,7 @@ async function firstLoadInit() {
         const extensionsEnabled = Boolean(settingsSnapshot?.enable_extensions)
             && settingsSnapshot?.result != 'file not find'
             && Boolean(settingsSnapshot?.settings);
+        const enableAutoUpdate = Boolean(settingsSnapshot?.enable_extensions_auto_update);
         const extensionsDiscoveryPromise = extensionsEnabled ? startOfflineExtensionsDiscovery() : null;
         primeSecretStateSnapshot(bootstrapMetadata.secret_state);
         await readSecretState();
@@ -1254,6 +1271,15 @@ async function firstLoadInit() {
         await initPresetManager();
         await initSystemMessages();
         await applySettingsSnapshot(settingsSnapshot);
+        primeQuickReplyPresetsSnapshot(settingsSnapshot?.quickReplyPresets);
+        // The parsed settings now belong to their live owners; release the duplicate JSON snapshot
+        // before loading user avatars, histories and extensions that keep working-set memory live.
+        if (typeof settingsSnapshot?.settings === 'string') {
+            settingsSnapshot.settings = '';
+        }
+        if (settingsSnapshot && 'quickReplyPresets' in settingsSnapshot) {
+            settingsSnapshot.quickReplyPresets = null;
+        }
         void prefetchBackgrounds();
         syncMobileImmersiveFullscreenUi();
         initKeyboard();
@@ -1297,7 +1323,6 @@ async function firstLoadInit() {
         let deferThirdPartyExtensions = false;
         if (extensionsEnabled) {
             await extensionsDiscoveryPromise;
-            const enableAutoUpdate = Boolean(settingsSnapshot?.enable_extensions_auto_update);
             const isVersionChanged = settings.currentVersion !== currentVersion;
 
             const isAndroid = hostPlatform() === 'android';
@@ -2125,39 +2150,64 @@ export async function replaceCurrentChat(avatar = characters[this_chid]?.avatar,
     }
 }
 
+// A surface reset may retain the same Show More button for a different chat.
+/** @type {{ pending: Promise<boolean> | null }} */
+let historyQueue = { pending: null };
+
 export async function showMoreMessages(messagesToLoad = null) {
     if (shouldUseBoundedChatSurface()) {
         throw new Error('Show More is unavailable while bounded ChatSurface is active');
     }
-    const mountedMessageIds = chatSurface.getMountedMessageIds();
-    const firstDisplayedMesId = mountedMessageIds[0];
-    let messageId = Number(firstDisplayedMesId);
-    let count = messagesToLoad || power_user.chat_truncation || Number.MAX_SAFE_INTEGER;
-
-    // If there are no messages displayed, or the message somehow has no mesid, we default to one higher than last message id,
-    // so the first "new" message being shown will be the last available message
-    if (isNaN(messageId)) {
-        messageId = getLastMessageId() + 1;
+    const button = document.getElementById('show_more_messages');
+    const queue = historyQueue;
+    while (queue.pending) {
+        await queue.pending;
+        if (queue !== historyQueue || (button && !button.isConnected)) return;
     }
+    queue.pending = mountHistoryPage(messagesToLoad, button, queue);
+    try {
+        if (!await queue.pending || queue !== historyQueue) return;
+    } finally {
+        queue.pending = null;
+    }
+    // A listener may itself request another page.
+    await eventSource.emit(event_types.MORE_MESSAGES_LOADED);
+}
 
-    console.debug('Inserting messages before', messageId, 'count', count, 'chat length', chat.length);
-    const prevHeight = getChatScrollHeight();
-    const showMoreButton = $('#show_more_messages');
-    const isButtonInView = isElementInViewport(showMoreButton[0]);
-
+async function mountHistoryPage(messagesToLoad, button, queue) {
+    const messageId = chatSurface.getMountedMessageIds()[0] ?? chat.length;
+    const count = messagesToLoad || power_user.chat_truncation || Number.MAX_SAFE_INTEGER;
     const firstId = clamp(messageId - count, 0, Infinity);
-    const nextIds = new Set(mountedMessageIds);
-    for (let id = firstId; id < messageId; id += 1) {
-        nextIds.add(id);
+    const ids = Array.from({ length: messageId - firstId }, (_, index) => firstId + index);
+    const depths = historyDepths(firstId);
+    let options;
+    // Use the same batched regex as opening a chat. Stateful display
+    // hooks still run body, bias and reasoning in row order during the atomic mount.
+    const hasHooks = () => Object.values(MessageFormatter.stage).some(stage => MessageFormatter.hasHooks(stage));
+    if (button && !hasHooks()) {
+        const length = chat.length;
+        const mediaAllowed = isExternalMediaAllowed();
+        const anchor = chatSurface.getMessageElement(messageId);
+        const current = () => queue === historyQueue && button.isConnected && chatSurface.getMessageElement(messageId) === anchor;
+        const canReuse = () => chat.length === length && !hasHooks() && isExternalMediaAllowed() === mediaAllowed;
+        const ordinary = ids.filter(id => chat[id].role !== 'tool' && !chat[id].extra?.tool_invocations);
+        const page = ordinary.map(id => ({ id, message: chat[id], version: contentVersion(chat[id]) }));
+        options = await prepareMessageContent({ messages: chat, messageIds: ordinary, current: () => current() && canReuse(), budgetMs: 32 });
+        if (!current() || (chatSurface.getMountedMessageIds()[0] ?? chat.length) !== messageId) return false;
+        // Never reuse HTML after a concurrent edit, reorder or change of regex depth.
+        if (depths !== historyDepths(firstId) || !canReuse()) options.clear();
+        for (const { id, message, version } of page) {
+            if (chat[id] !== message || message.extra?.tool_invocations || !matchesContentVersion(message, version)) options.delete(id);
+        }
     }
-    chatSurface.reconcileMounted({
-        includeMessageIds: [...nextIds].sort((left, right) => left - right),
-    });
+    const isButtonInView = button && isElementInViewport(button);
+    const prevHeight = isButtonInView ? getChatScrollHeight() : 0;
+    chatSurface.reconcileMounted({ includeMessageIds: ids, materializeOptionsByMessageId: options });
 
     refreshActiveSwipeButtons();
 
     if (firstId === 0) {
-        showMoreButton.remove();
+        button?.remove();
     }
 
     if (isButtonInView) {
@@ -2166,7 +2216,7 @@ export async function showMoreMessages(messagesToLoad = null) {
     }
 
     applyStylePins();
-    await eventSource.emit(event_types.MORE_MESSAGES_LOADED);
+    return true;
 }
 
 /**
@@ -2181,11 +2231,13 @@ export async function printMessages({ frontendSourceHandoffEvent = null } = {}) 
     let startIndex = 0;
     const count = power_user.chat_truncation || Number.MAX_SAFE_INTEGER;
 
-    if (shouldUseBoundedChatSurface()) {
+    if (shouldUseBoundedChatSurface() || chat.length <= count) {
         $('#show_more_messages').remove();
-    } else if (chat.length > count) {
+    } else {
         startIndex = chat.length - count;
-        chatElement.append('<div id="show_more_messages">Show more messages</div>');
+        if (!chatElement.children('#show_more_messages').length) {
+            chatElement.prepend('<div id="show_more_messages">Show more messages</div>');
+        }
     }
 
     await redisplayChat({ startIndex, fade: false, frontendSourceHandoffEvent: effectiveHandoffEvent });
@@ -2232,36 +2284,38 @@ export async function redisplayChat({ targetChat = chat, startIndex = 0, fade = 
 }
 
 export function scrollOnMediaLoad() {
-    const started = Date.now();
     const media = chatElement.find('.mes_block img, .mes_block video, .mes_block audio').toArray();
-    let mediaLoaded = 0;
+    if (!media.length) return;
 
-    for (const currentElement of media) {
-        if (currentElement instanceof HTMLImageElement) {
-            if (currentElement.complete) {
-                incrementAndCheck();
-            } else {
-                currentElement.addEventListener('load', incrementAndCheck);
-                currentElement.addEventListener('error', incrementAndCheck);
-            }
-        }
-        if (currentElement instanceof HTMLMediaElement) {
-            if (currentElement.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
-                incrementAndCheck();
-            } else {
-                currentElement.addEventListener('loadeddata', incrementAndCheck);
-                currentElement.addEventListener('error', incrementAndCheck);
-            }
-        }
+    // Lazy or failed loads may never emit a completion event. Release the whole
+    // batch of listeners as soon as the scroll adjustment window closes.
+    const deadline = Date.now() + 1000;
+    const controller = new AbortController();
+    const pending = new Set();
+    for (const element of media) {
+        const image = element instanceof HTMLImageElement;
+        if (image ? element.loading === 'lazy' : element.preload === 'none') continue;
+        const metadataOnly = !image && element.preload === 'metadata';
+        const readyState = metadataOnly ? HTMLMediaElement.HAVE_METADATA : HTMLMediaElement.HAVE_CURRENT_DATA;
+        if (image ? element.complete : element.readyState >= readyState) continue;
+        pending.add(element);
+        const readyEvent = metadataOnly ? 'loadedmetadata' : 'loadeddata';
+        element.addEventListener(image ? 'load' : readyEvent, settled, { signal: controller.signal });
+        element.addEventListener('error', settled, { signal: controller.signal });
     }
 
-    function incrementAndCheck() {
-        const MAX_DELAY = 1000; // 1 second
-        if ((Date.now() - started) > MAX_DELAY) {
-            return;
-        }
-        mediaLoaded++;
-        if (mediaLoaded === media.length) {
+    const timeout = setTimeout(() => controller.abort(), 1000);
+    if (!pending.size) finish();
+
+    function settled(event) {
+        pending.delete(event.currentTarget);
+        if (!pending.size) finish();
+    }
+
+    function finish() {
+        controller.abort();
+        clearTimeout(timeout);
+        if (Date.now() <= deadline) {
             scrollChatToBottom({ waitForFrame: true });
         }
     }
@@ -2555,6 +2609,23 @@ function rebuildNonSystemDepthByMesId() {
     nonSystemDepthByMesId = depthByMesId;
 }
 
+// Hiding a later row changes the regex depth of older rows without changing
+// chat.length. Validate the affected suffix once per page, not per message.
+function historyDepths(firstId) {
+    const depths = nonSystemDepthByMesId;
+    if (depths?.length === chat.length) {
+        for (let id = firstId; id < chat.length; id++) {
+            if ((depths[id] < 0) !== Boolean(chat[id].is_system)) {
+                rebuildNonSystemDepthByMesId();
+                break;
+            }
+        }
+    } else {
+        rebuildNonSystemDepthByMesId();
+    }
+    return nonSystemDepthByMesId;
+}
+
 function getNonSystemDepth(messageId) {
     if (!Number.isInteger(messageId) || messageId < 0) {
         return undefined;
@@ -2784,7 +2855,7 @@ export function createStreamingMessageFormatter() {
         const blocks = !input ? []
             : MessageFormatter.hasHooks(MessageFormatter.stage.AFTER_REGEX) || MessageFormatter.hasHooks(MessageFormatter.stage.AFTER_MARKDOWN)
                 ? [text]
-                : splitMessageBlocks(text, getMessageFormattingSpans(text));
+                : splitMessageBlocks(text, getMessageFormattingSpans);
         /** @type {Map<string, string>} */
         const next = new Map();
         lastBlocks = blocks.map(block => {
@@ -2802,21 +2873,27 @@ export function createStreamingMessageFormatter() {
  * Creates the writer of one streaming message's preview. Each write formats a version of the message text with
  * {@link createStreamingMessageFormatter} and writes the blocks that changed into the message's `.mes_text` as
  * transient content. A message that is not mounted is not written.
- * @returns {(messageId: number, text: string) => void}
+ * @returns {((messageId: number, text: string) => void) & { reset: () => void }}
  */
 export function createStreamingMesTextWriter() {
-    const format = createStreamingMessageFormatter();
+    let format = null;
     const content = createBlockContent();
-    return (messageId, text) => {
+    const write = (messageId, text) => {
         const element = chatSurface.getMessageElement(messageId);
         if (!element) {
             return;
         }
+        format ??= createStreamingMessageFormatter();
         const { name, is_system, is_user } = chat[messageId];
         writeStreamingMesText(element, content, format(text, name, is_system, is_user, messageId), {
             fadeIn: power_user.stream_fade_in,
         });
     };
+    write.reset = () => {
+        content.reset();
+        format = null;
+    };
+    return write;
 }
 
 /**
@@ -3076,6 +3153,11 @@ export function getMediaIndex(mes) {
     return value;
 }
 
+/** @param {number} messageId */
+function deferHistoryMediaOnIos(messageId) {
+    return messageId >= 0 && messageId < chat.length - 1 && hostPlatform() === 'ios';
+}
+
 /**
  * Appends image or file to the message element.
  * @param {ChatMessage} mes Message object
@@ -3095,14 +3177,38 @@ export function appendMediaToMessage(mes, messageElement, scrollBehavior = SCROL
 
     const mediaBlocks = [];
     const mediaPromises = [];
+    // Keep the newest message eager. Historical attachments must be mounted before
+    // WebKit can decide whether to fetch them, so never wait for their full data.
+    const deferHistoryMedia = hasMedia && deferHistoryMediaOnIos(Number(messageElement.attr('mesid')));
 
-    const chatHeight = (hasMedia || hasFiles) ? getChatScrollHeight() : 0;
-    const scrollPosition = (hasMedia || hasFiles) ? getChatScrollTop() : 0;
-    const doAdjustScroll = () => {
-        if (!hasMedia && !hasFiles) {
+    function watchMedia(media) {
+        const element = media[0];
+        const image = element instanceof HTMLImageElement;
+        if (image) {
+            media.on('load', () => media.removeAttr('alt').removeClass('error'));
+        }
+        media.on('error', () => {
+            if (image) media.attr('alt', '');
+            media.addClass('error');
+        });
+        if (deferHistoryMedia || (image ? element.complete : element.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA)) {
             return;
         }
-        if (scrollBehavior === SCROLL_BEHAVIOR.NONE) {
+        const events = image ? 'load error' : 'loadeddata error';
+        mediaPromises.push(new Promise(resolve => {
+            function complete() {
+                media.off(events, complete);
+                resolve();
+            }
+            media.on(events, complete);
+        }));
+    }
+
+    const adjustScroll = (hasMedia || hasFiles) && scrollBehavior !== SCROLL_BEHAVIOR.NONE;
+    const chatHeight = adjustScroll && scrollBehavior !== SCROLL_BEHAVIOR.KEEP ? getChatScrollHeight() : 0;
+    const scrollPosition = adjustScroll ? getChatScrollTop() : 0;
+    const doAdjustScroll = () => {
+        if (!adjustScroll) {
             return;
         }
         if (scrollBehavior === SCROLL_BEHAVIOR.KEEP) {
@@ -3130,26 +3236,12 @@ export function appendMediaToMessage(mes, messageElement, scrollBehavior = SCROL
         template.attr('data-index', index);
 
         const image = template.find('.mes_img');
+        if (deferHistoryMedia) {
+            image.attr({ loading: 'lazy', decoding: 'async' });
+        }
         image.attr('src', attachment.url);
         image.attr('title', attachment.title || mes.extra.title || '');
-        mediaPromises.push(new Promise((resolve) => {
-            function onLoad() {
-                image.removeAttr('alt');
-                image.removeClass('error');
-                resolve();
-            }
-            function onError() {
-                image.attr('alt', '');
-                image.addClass('error');
-                resolve();
-            }
-            if (image.prop('complete')) {
-                onLoad();
-            } else {
-                image.off('load').on('load', onLoad);
-                image.off('error').on('error', onError);
-            }
-        }));
+        watchMedia(image);
 
         mediaBlocks.push(template);
         return template;
@@ -3166,23 +3258,12 @@ export function appendMediaToMessage(mes, messageElement, scrollBehavior = SCROL
         template.attr('data-index', index);
 
         const video = template.find('.mes_video');
+        if (deferHistoryMedia) {
+            video.attr('preload', 'none');
+        }
         video.attr('src', attachment.url);
         video.attr('title', attachment.title || mes.extra.title || '');
-        mediaPromises.push(new Promise((resolve) => {
-            function onLoad() {
-                resolve();
-            }
-            function onError() {
-                video.addClass('error');
-                resolve();
-            }
-            if (video.prop('readyState') >= HTMLMediaElement.HAVE_CURRENT_DATA) {
-                onLoad();
-            } else {
-                video.off('loadeddata').on('loadeddata', onLoad);
-                video.off('error').on('error', onError);
-            }
-        }));
+        watchMedia(video);
 
         mediaBlocks.push(template);
         return template;
@@ -3198,24 +3279,12 @@ export function appendMediaToMessage(mes, messageElement, scrollBehavior = SCROL
         const template = $('#message_audio_template .mes_audio_container').clone();
         template.attr('data-index', index);
         const audio = template.find('.mes_audio');
+        if (deferHistoryMedia) {
+            audio.attr('preload', 'metadata');
+        }
         audio.attr('src', attachment.url);
         audio.attr('title', attachment.title || mes.extra.title || '');
-
-        mediaPromises.push(new Promise((resolve) => {
-            function onLoad() {
-                resolve();
-            }
-            function onError() {
-                audio.addClass('error');
-                resolve();
-            }
-            if (audio.prop('readyState') >= HTMLMediaElement.HAVE_CURRENT_DATA) {
-                onLoad();
-            } else {
-                audio.off('loadeddata').on('loadeddata', onLoad);
-                audio.off('error').on('error', onError);
-            }
-        }));
+        watchMedia(audio);
 
         new AudioPlayer(audio.get(0), template.get(0));
 
@@ -3258,6 +3327,7 @@ export function appendMediaToMessage(mes, messageElement, scrollBehavior = SCROL
                 if (!element.currentSrc || element.readyState === HTMLMediaElement.HAVE_NOTHING) {
                     return;
                 }
+                if (element.paused && element.currentTime === 0) return;
                 const state = { currentTime: element.currentTime, paused: element.paused };
                 states.set(element.currentSrc, state);
             }
@@ -3270,24 +3340,26 @@ export function appendMediaToMessage(mes, messageElement, scrollBehavior = SCROL
      * @param {Map<string, MediaState>} states Media playback times by source URL
      */
     function restoreMediaStates(states) {
+        if (!states.size) return;
         const media = mediaWrapper.find('video, audio');
         media.each((_, element) => {
-            if (element instanceof HTMLMediaElement) {
-                const restoreState = () => {
-                    if (!states.has(element.currentSrc)) {
-                        return;
-                    }
-                    const state = states.get(element.currentSrc);
-                    element.currentTime = state.currentTime;
-                    if (!state.paused) {
-                        element.play();
-                    }
-                };
-                if (element.readyState < HTMLMediaElement.HAVE_METADATA) {
-                    element.addEventListener('loadedmetadata', () => restoreState(), { once: true });
-                } else {
-                    restoreState();
+            if (!(element instanceof HTMLMediaElement)) return;
+            const source = element.currentSrc || element.src;
+            const state = states.get(source);
+            if (!state) return;
+            const restoreState = () => {
+                if (element.currentSrc !== source) return;
+                element.currentTime = state.currentTime;
+                if (!state.paused) {
+                    element.play().catch(error => console.warn('Could not resume message media', error));
                 }
+            };
+            if (element.readyState < HTMLMediaElement.HAVE_METADATA) {
+                element.addEventListener('loadedmetadata', restoreState, { once: true });
+                // A history video with preload=none would wait for play() forever.
+                if (element.preload === 'none') element.preload = 'metadata';
+            } else {
+                restoreState();
             }
         });
     }
@@ -3336,8 +3408,10 @@ export function appendMediaToMessage(mes, messageElement, scrollBehavior = SCROL
         return;
     }
 
-    // TODO: Consider making this awaitable
-    Promise.race([Promise.all(mediaPromises), delay(debounce_timeout.short)]).then(() => {
+    const ready = mediaPromises.length
+        ? Promise.race([Promise.all(mediaPromises), delay(debounce_timeout.short)])
+        : Promise.resolve();
+    ready.then(() => {
         const states = saveMediaStates();
         mediaWrapper.empty().append(mediaBlocks);
         restoreMediaStates(states);
@@ -3432,7 +3506,10 @@ function getMessageFormattingArgs(message, messageId) {
         isToolFloor || message.is_system,
         message.is_user,
         messageId,
-        message.extra?.uses_system_ui ? { MESSAGE_ALLOW_SYSTEM_UI: true } : {},
+        {
+            MESSAGE_ALLOW_SYSTEM_UI: Boolean(message.extra?.uses_system_ui),
+            MESSAGE_DEFER_IMAGES: deferHistoryMediaOnIos(messageId),
+        },
     ];
 }
 
@@ -3444,11 +3521,11 @@ function getMessageTextHTML(message, { messageId = chat.indexOf(message) }) {
 
 /**
  * Batch formatting uses the same preparation and completion as messageFormatting.
- * Only regex execution is asynchronous; no partial formatting state escapes.
- * @param {{ messages: ChatMessage[]; messageIds: number[] }} input
+ * A superseded history request cannot publish partial formatting results.
+ * @param {{ messages: ChatMessage[]; messageIds: number[]; current?: () => boolean; budgetMs?: number }} input
  * @returns {Promise<Map<number, { messageHtml: string }>>}
  */
-async function prepareMessageContent({ messages, messageIds }) {
+async function prepareMessageContent({ messages, messageIds, current, budgetMs = 8 }) {
     const entries = messageIds.map(messageId => {
         const message = messages[messageId];
         const html = getToolMessageHTML(message, messageId);
@@ -3458,15 +3535,23 @@ async function prepareMessageContent({ messages, messageIds }) {
     const requests = entries.filter(entry => entry.input?.regex)
         .map(({ input }) => ({ rawString: input.text, ...input.regex }));
     const texts = await getRegexedStringBatchAsync(requests);
+    requests.length = 0;
+    if (current && !current()) return new Map();
     const results = new Map();
     let regexIndex = 0;
     let start = performance.now();
-    for (const { messageId, html, input } of entries) {
+    for (let index = 0; index < entries.length; index++) {
+        const { messageId, html, input } = entries[index];
+        const text = input?.regex ? texts[regexIndex] : input?.text;
         results.set(messageId, {
-            messageHtml: html ?? finishMessageFormatting(input, input?.regex ? texts[regexIndex++] : input?.text),
+            messageHtml: html ?? finishMessageFormatting(input, text),
         });
-        if (performance.now() - start > 8) {
+        // A replacement can expand a small input into a large body. Retain only its final HTML.
+        if (input?.regex) texts[regexIndex++] = '';
+        entries[index] = null;
+        if (index + 1 < entries.length && performance.now() - start > budgetMs) {
             await delay(0);
+            if (current && !current()) return new Map();
             start = performance.now();
         }
     }
@@ -4582,8 +4667,8 @@ class StreamingProcessor {
             processedText = chat[messageId].mes;
 
             // Token count update.
-            const tokenCountText = this.reasoningHandler.reasoning + processedText;
-            const currentTokenCount = isFinal && shouldCountMessageTokens() ? await getTokenCountAsync(tokenCountText, 0) : 0;
+            const currentTokenCount = isFinal && shouldCountMessageTokens()
+                ? await getTokenCountAsync(this.reasoningHandler.reasoning + processedText, 0) : 0;
             if (currentTokenCount) {
                 chat[messageId].extra.token_count = currentTokenCount;
                 if (this.messageTokenCounterDom instanceof HTMLElement) {
@@ -4734,6 +4819,7 @@ class StreamingProcessor {
     async onErrorStreaming() {
         this.abortController.abort();
         this.isStopped = true;
+        this.reasoningHandler.releasePreview();
 
         this.markUIGenStopped();
 
@@ -4791,11 +4877,15 @@ class StreamingProcessor {
                 configuredFps: streamingFps,
                 hidden: document.hidden,
             }));
-            const timestamps = [];
+            let firstChunkTime;
+            let lastChunkTime;
+            let chunkCount = 0;
             for await (const { text, swipes, logprobs, toolCalls, state } of this.generator()) {
                 const now = Date.now();
-                timestamps.push(now);
-                if (!this.timeToFirstToken) {
+                firstChunkTime ??= now;
+                lastChunkTime = now;
+                chunkCount++;
+                if (this.timeToFirstToken === null) {
                     this.timeToFirstToken = now - this.createdAt.getTime();
                 }
                 if (this.isStopped || this.abortController.signal.aborted) {
@@ -4823,8 +4913,9 @@ class StreamingProcessor {
                 });
                 await sw.tick(async () => await this.onProgressStreaming(this.messageId, this.continueMessage + text));
             }
-            const seconds = (timestamps[timestamps.length - 1] - timestamps[0]) / 1000;
-            console.warn(`Stream stats: ${timestamps.length} tokens, ${seconds.toFixed(2)} seconds, rate: ${Number(timestamps.length / seconds).toFixed(2)} TPS`);
+            const seconds = chunkCount ? (lastChunkTime - firstChunkTime) / 1000 : 0;
+            const rate = seconds > 0 ? (chunkCount / seconds).toFixed(2) : 'N/A';
+            console.warn(`Stream stats: ${chunkCount} tokens, ${seconds.toFixed(2)} seconds, rate: ${rate} TPS`);
         } catch (err) {
             // in the case of a self-inflicted abort, we have already cleaned up
             if (!this.isFinished) {
@@ -4835,6 +4926,9 @@ class StreamingProcessor {
                 await this.onErrorStreaming();
             }
             return this.result;
+        } finally {
+            // Tool execution and saving can outlive the preview by minutes.
+            this.writeMesText.reset();
         }
 
         this.isFinished = true;
@@ -5600,13 +5694,16 @@ async function GenerateInternal(type, { automatic_trigger, force_name2, quiet_pr
         params: { isPrompt: true, depth: (coreChat.length - index - (isContinue ? 2 : 1)) },
     })));
 
-    const chatMessageIds = new Map(chat.map((message, messageId) => [message, messageId]));
-    coreChat = await Promise.all(coreChat.map(async (/** @type {ChatMessage} */ chatItem, index) => {
+    const chatMessageIds = new Map();
+    chat.forEach((message, messageId) => chatMessageIds.set(message, messageId));
+    await appendPromptFiles(coreChat, coreChatRegexedMessages);
+    for (let index = 0; index < coreChat.length; index++) {
+        const chatItem = coreChat[index];
         if (chatItem.role === 'tool') {
-            return { ...chatItem, index };
+            coreChat[index] = { ...chatItem, index };
+            continue;
         }
         let regexedMessage = coreChatRegexedMessages[index];
-        regexedMessage = await appendFileContent(chatItem, regexedMessage);
 
         const titles = [];
         if (chatItem?.extra?.append_title && chatItem?.extra?.title) {
@@ -5623,13 +5720,15 @@ async function GenerateInternal(type, { automatic_trigger, force_name2, quiet_pr
             regexedMessage = `${regexedMessage}\n\n${titles.join('\n\n')}`;
         }
 
-        return {
+        coreChat[index] = {
             ...chatItem,
             mes: regexedMessage,
             index,
             [CHAT_MESSAGE_ID]: chatMessageIds.get(chatItem),
         };
-    }));
+    }
+    chatMessageIds.clear();
+    coreChatRegexedMessages.length = 0;
 
     const promptReasoning = new PromptReasoning();
     const regexedReasoning = await getRegexedStringBatchAsync(coreChat.map((chatItem, index) => ({
@@ -5647,22 +5746,20 @@ async function GenerateInternal(type, { automatic_trigger, force_name2, quiet_pr
         // In group chats, only include reasoning from the currently generating character
         const isOtherGroupMember = selected_group && coreChat[i].name !== name2;
 
-        coreChat[i] = {
-            ...coreChat[i],
-            mes: isOtherGroupMember
-                ? coreChat[i].mes
-                : promptReasoning.addToMessage(
-                    coreChat[i].mes,
-                    regexedReasoning[i],
-                    isPrefix,
-                    coreChat[i].extra?.reasoning_duration,
-                ),
-        };
+        if (!isOtherGroupMember) {
+            coreChat[i].mes = promptReasoning.addToMessage(
+                coreChat[i].mes,
+                regexedReasoning[i],
+                isPrefix,
+                coreChat[i].extra?.reasoning_duration,
+            );
+        }
         if (promptReasoning.isLimitReached()) {
             break;
         }
     }
 
+    regexedReasoning.length = 0;
     if (!dryRun) {
         console.debug('Running extension interceptors');
         const aborted = await runGenerationInterceptors(coreChat, this_max_context, type);
@@ -5887,21 +5984,18 @@ async function GenerateInternal(type, { automatic_trigger, force_name2, quiet_pr
         }
     }
 
-    let chat2 = [];
+    const chat2 = [];
     let continue_mag = '';
     let userMessageIndices = [];
-    const lastUserMessageIndex = coreChat.findLastIndex(x => x.is_user);
-
-    for (let i = coreChat.length - 1, j = 0; i >= 0; i--, j++) {
-        if (main_api == 'openai') {
-            chat2[i] = coreChat[j].mes;
-            if (i === 0 && isContinue) {
-                chat2[i] = chat2[i].slice(0, chat2[i].lastIndexOf(coreChat[j].mes) + coreChat[j].mes.length);
-                continue_mag = coreChat[j].mes;
-            }
-            continue;
-        }
-
+    // Chat Completions builds its own history below. Only continuation consumes
+    // the last message through the text-completion path.
+    const textHistoryLength = main_api === 'openai' ? 0 : coreChat.length;
+    if (main_api === 'openai' && isContinue && coreChat.length) {
+        continue_mag = coreChat.at(-1).mes;
+        chat2.push(continue_mag);
+    }
+    const lastUserMessageIndex = textHistoryLength ? coreChat.findLastIndex(x => x.is_user) : -1;
+    for (let i = textHistoryLength - 1, j = 0; i >= 0; i--, j++) {
         chat2[i] = formatMessageHistoryItem(coreChat[j], isInstruct, false);
 
         if (j === 0 && isInstruct) {
@@ -6004,7 +6098,8 @@ async function GenerateInternal(type, { automatic_trigger, force_name2, quiet_pr
 
     // Collect enough messages to fill the context
     let arrMes = new Array(chat2.length);
-    let tokenCount = await getMessagesTokenCount();
+    // Chat Completions skips both history loops and counts the shadow prompt below for examples.
+    let tokenCount = main_api === 'openai' && !isInstruct ? 0 : await getMessagesTokenCount();
     let lastAddedIndex = 0;
 
     // Pre-allocate all injections first.
@@ -9552,7 +9647,7 @@ function reloadLoop() {
 async function applySettingsSnapshot(data, initLoaderHandle = null) {
     const adjustments = [];
     if (data.result != 'file not find' && data.settings) {
-        settings = JSON.parse(data.settings);
+        settings = parseSettingsSnapshot(data.settings, data.deferredScripts);
         captureSettingsSaveState(settings, data.tauritavern_settings_revision);
         if (settings.username !== undefined && settings.username !== '') {
             name1 = settings.username;
@@ -11234,12 +11329,10 @@ export async function saveChatConditional(commitReason = CHAT_COMMIT_REASON.MUTA
 
     // Keep itemized prompt persistence serialized with chat writes to avoid
     // chat switches corrupting per-chat IndexedDB state.
-    const chatId = getCurrentChatId();
-    const itemizedPromptsSnapshot = captureItemizedPromptsSaveSnapshot(chatId);
-    const postSavePromise = enqueueChatSave(() => saveItemizedPrompts(chatId, {
-        entriesSnapshot: itemizedPromptsSnapshot,
+    const postSavePromise = saveItemizedPrompts(getCurrentChatId(), {
+        enqueue: enqueueChatSave,
         cloneFromActive: false,
-    }));
+    });
 
     await Promise.all([savePromise, postSavePromise, saveTokenCache()]);
 }
@@ -11333,6 +11426,8 @@ function reconcileMountedChatSurface(options = {}) {
 }
 
 export function resetChatSurfaceView({ includeAuxiliary = false } = {}) {
+    historyQueue = { pending: null };
+    nonSystemDepthByMesId = null;
     stylePinProjectionState = null;
     swipeableMessageId = null;
     return chatSurface.resetEpoch({ includeAuxiliary });
@@ -12973,6 +13068,8 @@ function doDrawerOpenClick() {
     doNavbarIconClick.call(drawerToggle);
 }
 
+let navbarRequest = 0;
+
 /**
  * Event handler to open or close a navbar drawer when a navbar icon is clicked.
  * Handles click events on .drawer-toggle elements.
@@ -12981,6 +13078,7 @@ function doDrawerOpenClick() {
 export async function doNavbarIconClick() {
     const panel = getTopLevelDrawerPanel($(this).get(0));
     if (!panel) return;
+    const request = ++navbarRequest;
     const drawerWasOpenAlready = isTopLevelDrawerOpen(panel);
 
     if (!drawerWasOpenAlready) {
@@ -12989,6 +13087,8 @@ export async function doNavbarIconClick() {
         if (openDrawers.length && animation_duration) {
             await delay(animation_duration);
         }
+        // Another toggle can win while the previous drawer is animating out.
+        if (request !== navbarRequest || !panel.isConnected) return;
         setTopLevelDrawerOpen(panel, true);
 
         if (panel.id === 'right-nav-panel') {
@@ -13617,9 +13717,7 @@ jQuery(async function () {
         try {
             if (deleteFrom >= 0) {
                 const deletedMessages = chat.slice(deleteFrom);
-                for (let i = (chat.length - 1); i >= deleteFrom; i--) {
-                    deleteItemizedPromptForMessage(i);
-                }
+                truncateItemizedPrompts(deleteFrom);
                 chat.length = deleteFrom;
                 reconcileMountedChatSurface();
                 chat_metadata.tainted = true;

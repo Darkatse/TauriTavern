@@ -56,7 +56,7 @@ import { forceCharacterEditorTokenize, getCustomStoppingStrings, persona_descrip
 import { parsePrefillReasoning } from './reasoning.js';
 import { readSecretState, resolveSecretKey, SECRET_KEYS, secret_state, writeSecret } from './secrets.js';
 
-import { getEventSourceStream } from './sse-stream.js';
+import { getEventSourceStream, getStreamingLogprobData, readGenerationEvents } from './sse-stream.js';
 import { getCustomEndpointPreview } from './tauritavern/custom-endpoint.js';
 import { appendClaudeRefusalWarning, ClaudeNativeStreamAccumulator, getClaudeStopStatus, hasClaudeToolUse } from './tauritavern/claude-native-stream.js';
 import {
@@ -1835,19 +1835,21 @@ async function populateChatHistory(messages, prompts, chatCompletion, type = nul
         }
 
         const batch = [];
+        const batchStart = index;
         for (; index < chatPool.length && batch.length < chunkSize; index += 1) {
             const candidate = chatPool[index];
             if (Array.isArray(candidate.invocations) || Array.isArray(candidate.agentMessages) || candidate.injectionGroup !== undefined) {
                 break;
             }
-
-            batch.push({ chatPrompt: candidate, chatMessage: buildHistoryMessage(candidate, index) });
+            batch.push(buildHistoryMessage(candidate, index));
         }
         chunkSize *= 2;
-        await Message.countAllAsync(batch.map(item => item.chatMessage), assemblyTokenHandler);
+        await Message.countAllAsync(batch, assemblyTokenHandler);
 
         let outOfBudget = false;
-        for (const { chatPrompt: promptSource, chatMessage } of batch) {
+        for (let offset = 0; offset < batch.length; offset++) {
+            const chatMessage = batch[offset];
+            const promptSource = chatPool[batchStart + offset];
             /**
              * Inline a media attachment into the chat message.
              * @param {MediaAttachment} media - The media attachment to inline.
@@ -2879,6 +2881,11 @@ export function tryParseStreamingError(response, decoded, { quiet = false } = {}
     } catch {
         return;
     }
+    checkStreamingError(response, data, { quiet });
+}
+
+/** Validate the same parsed event that will be used to accumulate the reply. */
+export function checkStreamingError(response, data, { quiet = false } = {}) {
     if (!data) {
         return;
     }
@@ -4905,9 +4912,7 @@ async function sendOpenAIRequest(type, messages, signal, { jsonSchema = null, al
         throw new GenerationError(`Got response status ${response.status}`);
     }
     if (stream) {
-        const eventStream = getEventSourceStream();
-        response.body.pipeThrough(eventStream);
-        const reader = eventStream.readable.getReader();
+        const events = response.body.pipeThrough(getEventSourceStream());
         return async function* streamData() {
             let text = '';
             const swipes = [];
@@ -4916,19 +4921,8 @@ async function sendOpenAIRequest(type, messages, signal, { jsonSchema = null, al
             const claudeNative = isClaudeMessagesRequest
                 ? new ClaudeNativeStreamAccumulator()
                 : null;
-            while (true) {
-                const { done, value } = await reader.read();
-                if (done) {
-                    claudeNative?.finish();
-                    return;
-                }
-                const rawData = value.data;
-                if (rawData === '[DONE]') {
-                    claudeNative?.finish();
-                    return;
-                }
-                tryParseStreamingError(response, rawData, { quiet: !showErrors });
-                const parsed = JSON.parse(rawData);
+            yield* readGenerationEvents(events, signal, (parsed, value) => {
+                checkStreamingError(response, parsed, { quiet: !showErrors });
 
                 // Usage updates are cumulative snapshots, including metadata-only terminal chunks.
                 Object.assign(state.usage, parsed.message?.usage, parsed.usageMetadata, parsed.usage);
@@ -4964,8 +4958,9 @@ async function sendOpenAIRequest(type, messages, signal, { jsonSchema = null, al
                     toastr.error(stopStatus.message, t`Claude response truncated`);
                 }
 
-                yield { text, swipes: swipes, logprobs: parseChatCompletionLogprobs(parsed), toolCalls: toolCalls, state: state };
-            }
+                const logprobs = parseChatCompletionLogprobs(getStreamingLogprobData(value, parsed));
+                return { text, swipes, logprobs, toolCalls, state };
+            }, () => claudeNative?.finish());
         };
     }
     else {

@@ -1,6 +1,7 @@
 // @ts-check
 
 import { PanelRuntimeKind } from '../../services/panel-runtime/panel-runtime-kinds.js';
+import { parkChildrenInto, restoreChildren } from './panel-parking.js';
 
 /**
  * @typedef {import('../../services/embedded-runtime/embedded-runtime-manager.js').createEmbeddedRuntimeManager} createEmbeddedRuntimeManager
@@ -48,27 +49,6 @@ function mustGetElementById(id) {
         throw new Error(`PanelRuntime: #${id} not found`);
     }
     return el;
-}
-
-/**
- * @param {HTMLElement} host
- * @param {DocumentFragment} frag
- */
-function parkChildrenInto(host, frag) {
-    while (host.firstChild) {
-        frag.appendChild(host.firstChild);
-    }
-}
-
-/**
- * @param {HTMLElement} host
- * @param {DocumentFragment} frag
- */
-function restoreChildren(host, frag) {
-    if (!frag.firstChild) {
-        return;
-    }
-    host.appendChild(frag);
 }
 
 /**

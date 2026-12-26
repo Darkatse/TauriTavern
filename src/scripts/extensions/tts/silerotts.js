@@ -1,5 +1,5 @@
-import { doExtrasFetch, getApiUrl, modules } from '../../extensions.js';
-import { saveTtsProviderSettings } from './index.js';
+import { doExtrasFetch } from '../../extensions.js';
+import { bindExtrasTtsEndpoint, saveTtsProviderSettings } from './index.js';
 
 export { SileroTtsProvider };
 
@@ -52,16 +52,11 @@ class SileroTtsProvider {
             }
         }
 
-        const apiCheckInterval = setInterval(() => {
-            // Use Extras API if TTS support is enabled
-            if (modules.includes('tts') || modules.includes('silero-tts')) {
-                const baseUrl = new URL(getApiUrl());
-                baseUrl.pathname = '/api/tts';
-                this.settings.provider_endpoint = baseUrl.toString();
-                $('#silero_tts_endpoint').val(this.settings.provider_endpoint);
-                clearInterval(apiCheckInterval);
-            }
-        }, 2000);
+        this.unbindExtras?.();
+        this.unbindExtras = bindExtrasTtsEndpoint('silero-tts', endpoint => {
+            this.settings.provider_endpoint = endpoint;
+            $('#silero_tts_endpoint').val(endpoint);
+        });
 
         $('#silero_tts_endpoint').val(this.settings.provider_endpoint);
         $('#silero_tts_endpoint').on('input', () => { this.onSettingsChange(); });
@@ -70,6 +65,10 @@ class SileroTtsProvider {
         await this.checkReady();
 
         console.debug('SileroTTS: Settings loaded');
+    }
+
+    dispose() {
+        this.unbindExtras?.();
     }
 
     // Perform a simple readiness check by trying to fetch voiceIds

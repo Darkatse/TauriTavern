@@ -27,20 +27,9 @@ function normalizeLineEndings(text) {
  * @returns {boolean}
  */
 function isFrontendCode(text) {
-    const source = normalizeLineEndings(text).trim();
-    const lower = source.toLowerCase();
-    if (
-        lower.includes('html>') ||
-        lower.includes('<head>') ||
-        lower.includes('<body') ||
-        lower.includes('<!doctype') ||
-        lower.includes('<html') ||
-        lower.includes('<script')
-    ) {
-        return true;
-    }
-
-    return LWB_EXTERNAL_URL_PATTERN.test(source) ||
+    const source = text.trim();
+    return /html>|<head>|<body|<!doctype|<html|<script/i.test(source) ||
+        LWB_EXTERNAL_URL_PATTERN.test(source) ||
         LWB_XB_SRC_PATTERN.test(source) ||
         LWB_HTML_FRAGMENT_START_PATTERN.test(source);
 }
@@ -93,9 +82,6 @@ function extractFrontendBlocks(root) {
             continue;
         }
         const text = extractPreCodeText(pre);
-        if (!text.trim()) {
-            continue;
-        }
         if (!isFrontendCode(text)) {
             continue;
         }
@@ -159,6 +145,70 @@ function finalizeLittleWhiteBoxPre(pre, xbHash) {
     pre.dataset.xbHash = xbHash;
 }
 
+/**
+ * Moving a connected wrapper (even into a hidden sibling) destroys its iframe
+ * document. Keep matching chains of ordinary HTML containers connected and
+ * commit the new attributes and surrounding nodes in source order.
+ * @param {HTMLElement} target
+ * @param {HTMLElement} staging
+ * @param {PreservedWrapper[]} preserved
+ * @param {HTMLElement[]} pres
+ */
+function commitAroundRuntimes(target, staging, preserved, pres) {
+    const parents = new Map([[staging, target]]);
+    const retained = new Set([target]);
+    /** @type {Map<ChildNode, HTMLElement>} */
+    const anchors = new Map();
+
+    // Both directions must be unique. Splitting one section into two (or
+    // merging them) requires moving the wrapper whose parent actually changed.
+    /** @param {HTMLElement | null} live @param {HTMLElement | null} next @returns {boolean} */
+    function keepParent(live, next) {
+        if (!(live instanceof HTMLElement) || !(next instanceof HTMLElement)) return false;
+        if (parents.has(next)) return parents.get(next) === live;
+        if (retained.has(live) || live.tagName !== next.tagName || live.id !== next.id
+            || !live.matches('blockquote, details, section, div, article, li, ol, ul')
+            || live.hasAttribute('is') || next.hasAttribute('is')) return false;
+        if (!keepParent(live.parentElement, next.parentElement)) return false;
+        parents.set(next, live);
+        retained.add(live);
+        return true;
+    }
+
+    for (const { wrapper, index, kind, xbHash } of preserved) {
+        const pre = pres[index];
+        if (!pre) throw new Error('Missing staged embedded runtime source');
+        const keep = keepParent(wrapper.parentElement, pre.parentElement);
+        const marker = keep ? document.createComment('') : wrapper;
+        if (keep) {
+            anchors.set(marker, wrapper);
+            retained.add(wrapper);
+        } else {
+            wrapper.dataset.ttRuntimeMoving = '1';
+        }
+        if (kind === 'jsr') {
+            pre.replaceWith(marker);
+        } else {
+            pre.before(marker);
+            finalizeLittleWhiteBoxPre(pre, xbHash || djb2(extractPreCodeText(pre)));
+        }
+        if (!keep) queueMicrotask(() => { delete wrapper.dataset.ttRuntimeMoving; });
+    }
+
+    for (const [next, live] of parents) {
+        if (live !== target) syncElementAttributes(live, next);
+        for (const child of [...live.childNodes]) {
+            if (!(child instanceof HTMLElement && retained.has(child))) child.remove();
+        }
+        let before = live.firstChild;
+        for (const node of [...next.childNodes]) {
+            const anchor = node instanceof HTMLElement ? parents.get(node) : anchors.get(node);
+            if (anchor) before = anchor.nextSibling;
+            else live.insertBefore(node, before);
+        }
+    }
+}
+
 /** @param {HTMLElement} mesText */
 export function holdsEmbeddedRuntimeWrappers(mesText) {
     return mesText.querySelector(`${JSR_WRAPPER_SELECTOR}, ${LWB_WRAPPER_SELECTOR}`) !== null;
@@ -212,9 +262,8 @@ export function prepareMesTextHtmlPreservingEmbeddedRuntimes(messageElement, htm
     const stagingMesText = /** @type {HTMLElement} */ (mesText.cloneNode(false));
     stagingMesText.innerHTML = String(html ?? '');
 
-    const { pres: nextPres } = extractFrontendBlocks(stagingMesText);
     if (frontendSourceHandoffEvent !== null) {
-        markFrontendSourceHandoff(nextPres, frontendSourceHandoffEvent);
+        markFrontendSourceHandoff(extractFrontendBlocks(stagingMesText).pres, frontendSourceHandoffEvent);
     }
 
     let committed = false;
@@ -227,61 +276,18 @@ export function prepareMesTextHtmlPreservingEmbeddedRuntimes(messageElement, htm
 
         // ChatSurface closes managed content leases before commit. Taking this
         // snapshot now preserves only legacy wrappers which still have an owner.
-        const { blocks: existingBlocks, pres: existingPres } = extractFrontendBlocks(targetMesText);
-        const preserved = getPreservedWrappers(targetMesText, existingPres, existingBlocks);
-        const { blocks: nextBlocks, pres: committedPres } = extractFrontendBlocks(stagingMesText);
-        const canPreserve = preserved.length > 0 &&
-            nextBlocks.length === existingBlocks.length &&
-            existingBlocks.every((block, index) => block === nextBlocks[index]);
-
-        if (!canPreserve) {
-            syncElementAttributes(targetMesText, stagingMesText);
-            targetMesText.replaceChildren(...stagingMesText.childNodes);
-            return targetMesText;
-        }
-
-        const stash = document.createElement('div');
-        stash.className = 'tt-runtime-stash';
-        stash.style.display = 'none';
-        messageElement.append(stash);
-
-        /** @type {HTMLElement[]} */
-        const wrappersToPreserve = [];
-        for (const entry of preserved) {
-            entry.wrapper.dataset.ttRuntimeMoving = '1';
-            wrappersToPreserve.push(entry.wrapper);
-            stash.append(entry.wrapper);
-        }
-
         syncElementAttributes(targetMesText, stagingMesText);
-        targetMesText.replaceChildren(...stagingMesText.childNodes);
-
-        for (const entry of preserved) {
-            const pre = committedPres[entry.index];
-            if (!(pre instanceof HTMLElement)) {
-                throw new Error('prepareMesTextHtmlPreservingEmbeddedRuntimes: missing frontend <pre>');
+        if (holdsEmbeddedRuntimeWrappers(targetMesText)) {
+            const existing = extractFrontendBlocks(targetMesText);
+            const preserved = getPreservedWrappers(targetMesText, existing.pres, existing.blocks);
+            const next = extractFrontendBlocks(stagingMesText);
+            if (preserved.length && next.blocks.length === existing.blocks.length &&
+                existing.blocks.every((block, index) => block === next.blocks[index])) {
+                commitAroundRuntimes(targetMesText, stagingMesText, preserved, next.pres);
+                return targetMesText;
             }
-
-            if (entry.kind === 'jsr') {
-                pre.replaceWith(entry.wrapper);
-                continue;
-            }
-
-            if (entry.kind === 'lwb') {
-                pre.before(entry.wrapper);
-                finalizeLittleWhiteBoxPre(pre, entry.xbHash || djb2(extractPreCodeText(pre)));
-                continue;
-            }
-
-            throw new Error('prepareMesTextHtmlPreservingEmbeddedRuntimes: unknown preserved kind');
         }
-
-        stash.remove();
-        queueMicrotask(() => {
-            for (const wrapper of wrappersToPreserve) {
-                delete wrapper.dataset.ttRuntimeMoving;
-            }
-        });
+        targetMesText.replaceChildren(...stagingMesText.childNodes);
         return targetMesText;
     }
 

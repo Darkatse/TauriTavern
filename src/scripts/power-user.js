@@ -1,6 +1,6 @@
 import { applyWindowBackdrop } from './window-backdrop.js';
 import { isWindowPortrait, subscribeWindowSnapshot } from './util/window-layout.js';
-import { isMobileHost } from './util/host-identity.js';
+import { hostPlatform, isMobileHost } from './util/host-identity.js';
 import { Fuse, Handlebars } from '../lib.js';
 
 import {
@@ -156,7 +156,8 @@ export const power_user = {
         target_length: 400,
     },
     markdown_escape_strings: '',
-    chat_truncation: 100,
+    // Limit first paint before extensions create their message frames. Saved values (including 0) win.
+    chat_truncation: hostPlatform() === 'ios' ? 25 : 100,
     streaming_fps: 30,
     smooth_streaming: false,
     smooth_streaming_no_think: false,

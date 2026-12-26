@@ -1,5 +1,3 @@
-import { textFragmentsToByteChunks } from '../../../tauri/main/kernel/utf8.js';
-
 function isJsonWhitespace(code) {
     return code === 0x20 || code === 0x09 || code === 0x0A || code === 0x0D;
 }
@@ -21,6 +19,23 @@ function assertHeader(header) {
     }
 }
 
+// JSONL often repeats the active reply and reasoning in the swipe snapshot.
+// Only reuse equal, immutable strings. Plugins can edit the two objects independently.
+function shareActiveSwipeText(record) {
+    const index = record.swipe_id ?? 0;
+    if (!Number.isInteger(index) || index < 0 || !Array.isArray(record.swipes)) return;
+
+    if (typeof record.mes === 'string' && record.swipes[index] === record.mes) {
+        record.swipes[index] = record.mes;
+    }
+    if (!Array.isArray(record.swipe_info)) return;
+    const saved = record.swipe_info[index]?.extra;
+    const reasoning = record.extra?.reasoning;
+    if (typeof reasoning === 'string' && saved?.reasoning === reasoning) {
+        saved.reasoning = reasoning;
+    }
+}
+
 /** Parses one record; message slices have no header or BOM preamble of their own. */
 export function parseJsonlRecord(text, lineNumber) {
     try {
@@ -28,6 +43,7 @@ export function parseJsonlRecord(text, lineNumber) {
         if (!record || typeof record !== 'object' || Array.isArray(record)) {
             throw new Error('Chat record must be an object');
         }
+        shareActiveSwipeText(record);
         return record;
     } catch (error) {
         throw new Error(`Invalid JSONL at line ${lineNumber}`, { cause: error });
@@ -170,8 +186,4 @@ export async function jsonlStreamToPayload(stream, options) {
     await visitJsonlStream(stream, (entry) => payload.push(entry), options);
 
     return payload;
-}
-
-export function* jsonlRecordsToByteChunks(records, { maxChunkBytes = 4 * 1024 * 1024 } = {}) {
-    yield* textFragmentsToByteChunks(records, maxChunkBytes, '\n');
 }

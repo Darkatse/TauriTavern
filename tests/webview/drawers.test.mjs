@@ -31,6 +31,28 @@ const inlineMarkup = `<div class="inline-drawer">
     <div class="inline-drawer-content" style="display:none"><input></div>
 </div>`;
 
+test('late plugin rows discover nested drawers without retriggering observers on the outer disclosure', async () => {
+    await render(inlineMarkup);
+    const outer = document.querySelector('.inline-drawer-icon');
+    const content = document.querySelector('.inline-drawer-content');
+    const changes = [];
+    const observer = new MutationObserver(records => changes.push(...records));
+    observer.observe(outer, { attributes: true, attributeFilter: ['aria-expanded', 'aria-controls'] });
+    try {
+        const nested = document.createElement('div');
+        content.append(nested);
+        nested.innerHTML = inlineMarkup;
+        content.append(document.createElement('input'), document.createElement('textarea'));
+        await nextTask();
+        expect(changes).toHaveLength(0);
+        const control = nested.querySelector('.inline-drawer-icon');
+        expect(document.getElementById(control.getAttribute('aria-controls'))).toBe(nested.querySelector('.inline-drawer-content'));
+        expect(control.getAttribute('aria-expanded')).toBe('false');
+    } finally {
+        observer.disconnect();
+    }
+});
+
 test('top-level changes publish once through core and external writes, including a moved panel', async () => {
     await render(`<div class="drawer">
         <div class="drawer-toggle" title="Settings"><i class="drawer-icon closedIcon"></i></div>

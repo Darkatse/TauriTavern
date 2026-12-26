@@ -66,6 +66,7 @@ test('smooth streaming preserves Gemini usage-only terminal events and excludes 
     const chunks = [
         { candidates: [], usageMetadata: { promptTokenCount: 1000, cachedContentTokenCount: 700 } },
         { candidates: [{ content: { parts: [{ text: '' }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 1000, cachedContentTokenCount: 700 } },
+        { candidates: [{ content: { parts: [] } }, { index: 1, content: { parts: [{ text: 'secondary only' }] } }] },
     ];
     const { load, startHost, close } = await createFrontend();
     onTestFinished(close);
@@ -83,4 +84,36 @@ test('smooth streaming preserves Gemini usage-only terminal events and excludes 
     await writer.close();
     await consume;
     expect(output).toEqual(data);
+});
+
+test('smooth streaming preserves reasoning metadata and emits the attached answer only once', async () => {
+    const { load, startHost, close, window } = await createFrontend();
+    onTestFinished(close);
+    await startHost();
+    window.document.hasFocus = () => false;
+    const { SmoothEventSourceStream } = await load('scripts/sse-stream.js');
+    const chunk = delta => ({ choices: [{ index: 0, delta, logprobs: { content: [1, 2] } }] });
+    const nested = text => chunk({ content: [{ thinking: [{ text, signature: 'sig' }] }, { text: 'other' }] });
+    const secondary = { choices: [{ index: 1, delta: { content: 'second' } }] };
+    const gemini = parts => ({ candidates: [{ content: { role: 'model', parts } }] });
+    const input = [
+        chunk({ reasoning_content: '甲乙', content: 'body' }),
+        chunk({ reasoning: '丙丁' }), nested('戊己'), secondary,
+        gemini([{ text: 'AB', thought: true }, { text: '', thoughtSignature: 'sig' }, { text: 'CD' }]),
+    ];
+    const stream = new SmoothEventSourceStream();
+    const output = [];
+    const consume = (async () => {
+        for await (const event of stream.readable) output.push(JSON.parse(event.data));
+    })();
+    const writer = stream.writable.getWriter();
+    await writer.write(new TextEncoder().encode(input.map(data => `data: ${JSON.stringify(data)}\n\n`).join('')));
+    await writer.close();
+    await consume;
+    expect(output).toEqual([
+        chunk({ reasoning_content: '甲', content: '' }), chunk({ reasoning_content: '乙', content: 'body' }),
+        chunk({ reasoning: '丙', content: '' }), chunk({ reasoning: '丁' }), nested('戊'), nested('己'), secondary,
+        gemini([{ text: 'A', thought: true }]), gemini([{ text: 'B', thought: true }]),
+        gemini([{ text: '', thoughtSignature: 'sig' }]), gemini([{ text: 'C' }]), gemini([{ text: 'D' }]),
+    ]);
 });

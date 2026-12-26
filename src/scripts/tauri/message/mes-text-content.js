@@ -12,6 +12,6 @@ export function syncElementAttributes(target, source) {
         if (value === null) {
             throw new Error(`Chat message staged attribute disappeared: ${name}`);
         }
-        target.setAttribute(name, value);
+        if (target.getAttribute(name) !== value) target.setAttribute(name, value);
     }
 }

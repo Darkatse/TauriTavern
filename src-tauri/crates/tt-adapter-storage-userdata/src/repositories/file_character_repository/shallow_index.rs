@@ -30,35 +30,29 @@ struct CharacterShallowIndexEntrySignature {
     date_last_chat: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct CharacterShallowIndexSignature {
-    entries: Vec<CharacterShallowIndexEntrySignature>,
-}
-
 #[derive(Debug, Clone)]
 struct CharacterShallowIndexCachedCharacter {
     signature: CharacterShallowIndexEntrySignature,
     character: Character,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub(super) struct CharacterShallowIndexCache {
-    signature: CharacterShallowIndexSignature,
     characters: Vec<CharacterShallowIndexCachedCharacter>,
 }
 
 #[derive(Serialize, Deserialize)]
-struct PersistentShallowIndexSnapshot {
+struct PersistentShallowIndexSnapshot<C> {
     schema_version: u32,
-    entries: Vec<PersistentShallowIndexEntry>,
+    entries: Vec<PersistentShallowIndexEntry<C>>,
 }
 
 #[derive(Serialize, Deserialize)]
-struct PersistentShallowIndexEntry {
+struct PersistentShallowIndexEntry<C> {
     signature: CharacterShallowIndexEntrySignature,
     file_name: String,
     data_size: u64,
-    character: Character,
+    character: C,
 }
 
 #[derive(Debug)]
@@ -66,6 +60,15 @@ struct CharacterShallowIndexScanEntry {
     path: PathBuf,
     file_stem: String,
     signature: CharacterShallowIndexEntrySignature,
+}
+
+impl CharacterShallowIndexCache {
+    fn matches(&self, scan: &[CharacterShallowIndexScanEntry]) -> bool {
+        self.characters
+            .iter()
+            .map(|entry| &entry.signature)
+            .eq(scan.iter().map(|entry| &entry.signature))
+    }
 }
 
 impl FileCharacterRepository {
@@ -89,17 +92,10 @@ impl FileCharacterRepository {
         self.ensure_directory_exists().await?;
 
         let (scan_entries, scan_complete) = self.scan_shallow_index_entries().await?;
-        let signature = CharacterShallowIndexSignature {
-            entries: scan_entries
-                .iter()
-                .map(|entry| entry.signature.clone())
-                .collect(),
-        };
-
         let cached = self.shallow_index_cache.lock().await.clone();
         if scan_complete
             && let Some(cache) = &cached
-            && cache.signature == signature
+            && cache.matches(&scan_entries)
         {
             return Ok(Self::shallow_index_characters(cache));
         }
@@ -110,41 +106,38 @@ impl FileCharacterRepository {
             None
         };
         if let Some(cache) = &persistent_candidate
-            && cache.signature == signature
+            && cache.matches(&scan_entries)
         {
             let characters = Self::shallow_index_characters(cache);
             let mut memory_cache = self.shallow_index_cache.lock().await;
-            *memory_cache = persistent_candidate;
+            *memory_cache = persistent_candidate.map(Arc::new);
             return Ok(characters);
         }
 
         let previous_by_avatar = cached
-            .as_ref()
+            .as_deref()
             .or(persistent_candidate.as_ref())
             .map(Self::shallow_index_by_avatar)
             .unwrap_or_default();
-        let (mut indexed_characters, build_complete) = self
+        let (indexed_characters, build_complete) = self
             .build_shallow_index_characters(scan_entries, &previous_by_avatar)
             .await?;
 
-        let characters = indexed_characters
-            .iter()
-            .map(|entry| entry.character.clone())
-            .collect();
-
-        if scan_complete && build_complete {
-            let cache = CharacterShallowIndexCache {
-                signature,
-                characters: std::mem::take(&mut indexed_characters),
-            };
-            if let Err(error) = self.save_persistent_shallow_index(&cache).await {
-                tracing::warn!("Failed to persist character shallow index: {}", error);
-            }
-            let mut memory_cache = self.shallow_index_cache.lock().await;
-            *memory_cache = Some(cache);
+        if !scan_complete || !build_complete {
+            return Ok(indexed_characters
+                .into_iter()
+                .map(|entry| entry.character)
+                .collect());
         }
 
-        Ok(characters)
+        let cache = Arc::new(CharacterShallowIndexCache {
+            characters: indexed_characters,
+        });
+        if let Err(error) = self.save_persistent_shallow_index(&cache).await {
+            tracing::warn!("Failed to persist character shallow index: {}", error);
+        }
+        *self.shallow_index_cache.lock().await = Some(Arc::clone(&cache));
+        Ok(Self::shallow_index_characters(&cache))
     }
 
     fn shallow_index_characters(cache: &CharacterShallowIndexCache) -> Vec<Character> {
@@ -157,12 +150,11 @@ impl FileCharacterRepository {
 
     fn shallow_index_by_avatar(
         cache: &CharacterShallowIndexCache,
-    ) -> HashMap<String, CharacterShallowIndexCachedCharacter> {
+    ) -> HashMap<&str, &CharacterShallowIndexCachedCharacter> {
         cache
             .characters
             .iter()
-            .cloned()
-            .map(|entry| (entry.signature.avatar.clone(), entry))
+            .map(|entry| (entry.signature.avatar.as_str(), entry))
             .collect()
     }
 
@@ -198,17 +190,18 @@ impl FileCharacterRepository {
             }
         };
 
-        let snapshot = match serde_json::from_slice::<PersistentShallowIndexSnapshot>(&bytes) {
-            Ok(snapshot) => snapshot,
-            Err(error) => {
-                tracing::warn!(
-                    "Ignoring invalid character shallow index '{}': {}",
-                    self.shallow_index_path.display(),
-                    error
-                );
-                return None;
-            }
-        };
+        let snapshot =
+            match serde_json::from_slice::<PersistentShallowIndexSnapshot<Character>>(&bytes) {
+                Ok(snapshot) => snapshot,
+                Err(error) => {
+                    tracing::warn!(
+                        "Ignoring invalid character shallow index '{}': {}",
+                        self.shallow_index_path.display(),
+                        error
+                    );
+                    return None;
+                }
+            };
 
         if snapshot.schema_version != PERSISTENT_SHALLOW_INDEX_SCHEMA_VERSION {
             tracing::warn!(
@@ -218,14 +211,6 @@ impl FileCharacterRepository {
             );
             return None;
         }
-
-        let signature = CharacterShallowIndexSignature {
-            entries: snapshot
-                .entries
-                .iter()
-                .map(|entry| entry.signature.clone())
-                .collect(),
-        };
 
         let characters = snapshot
             .entries
@@ -245,10 +230,7 @@ impl FileCharacterRepository {
             })
             .collect();
 
-        Some(CharacterShallowIndexCache {
-            signature,
-            characters,
-        })
+        Some(CharacterShallowIndexCache { characters })
     }
 
     async fn save_persistent_shallow_index(
@@ -272,7 +254,7 @@ impl FileCharacterRepository {
                         signature: entry.signature.clone(),
                         file_name,
                         data_size: entry.character.data_size,
-                        character: entry.character.clone(),
+                        character: &entry.character,
                     })
                 })
                 .collect::<Result<Vec<_>, DomainError>>()?,
@@ -438,7 +420,7 @@ impl FileCharacterRepository {
     async fn build_shallow_index_characters(
         &self,
         scan_entries: Vec<CharacterShallowIndexScanEntry>,
-        previous_by_avatar: &HashMap<String, CharacterShallowIndexCachedCharacter>,
+        previous_by_avatar: &HashMap<&str, &CharacterShallowIndexCachedCharacter>,
     ) -> Result<(Vec<CharacterShallowIndexCachedCharacter>, bool), DomainError> {
         let mut results = vec![None; scan_entries.len()];
         let mut complete = true;
@@ -446,7 +428,7 @@ impl FileCharacterRepository {
         let mut jobs = JoinSet::new();
 
         for (index, entry) in scan_entries.into_iter().enumerate() {
-            if let Some(cached) = previous_by_avatar.get(&entry.signature.avatar)
+            if let Some(cached) = previous_by_avatar.get(entry.signature.avatar.as_str())
                 && let Some(reused) = Self::reuse_cached_shallow_character(cached, &entry.signature)
             {
                 results[index] = Some(reused);

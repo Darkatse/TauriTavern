@@ -5989,6 +5989,28 @@ body:not(.caption) .mes_img_caption {
     translate: var(--tt-drawer-hidden-translate);
 }
 
+/* Keep the original blur throughout the discrete close transition. The drawer can
+   stay mounted for extensions after its last visible frame. */
+:where(#top-settings-holder > .drawer) > .drawer-content.closedDrawer:not(.openDrawer) {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    transition-property: clip-path, translate, display, backdrop-filter;
+    transition-duration: var(--animation-duration-2x), var(--animation-duration-2x), var(--animation-duration-2x), 0s;
+    transition-delay: 0s, 0s, 0s, var(--animation-duration-2x);
+}
+
+/* Suspend only host decoration while the WebView is hidden. Leave drawer transitions,
+   extension animations and message/swipe completion events on their original clocks. */
+:root[data-tt-page-hidden] :is(#chat, #send_form, #top-bar, #top-settings-holder > .drawer > .drawer-content, .streaming-display, #options, #extensionsMenu, .popup .popper-modal, .tt-chat-input-editor),
+:root[data-tt-page-hidden] .tt-chat-input-editor::backdrop {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+}
+
+:root[data-tt-page-hidden] :is(.streaming-display-led, .PastChat_cross, #form_sheld.script_paused #send_textarea) {
+    animation-play-state: paused;
+}
+
 .drawer-content.openDrawer {
     display: block;
     overflow-y: auto;

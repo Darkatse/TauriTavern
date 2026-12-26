@@ -29,6 +29,7 @@ import { buildLegacyErrorPayload } from './ai-error-presenter.js';
  */
 
 const STREAM_FRAME_INTERVAL_MS = 10;
+const STREAM_FRAME_CHARS = 128 * 1024;
 const STREAM_RESPONSE_HEADERS = Object.freeze({
     'Content-Type': 'text/event-stream; charset=utf-8',
     'Cache-Control': 'no-cache',
@@ -162,6 +163,7 @@ export async function serveGenerationStream({
     let controllerRef = null;
     /** @type {string[]} */
     const pendingFrames = [];
+    let pendingChars = 0;
 
     const flushFrames = () => {
         if (!controllerRef || pendingFrames.length === 0) {
@@ -170,6 +172,7 @@ export async function serveGenerationStream({
 
         const framed = pendingFrames.map((data) => encodeSseDataFrame(data)).join('');
         pendingFrames.length = 0;
+        pendingChars = 0;
         controllerRef.enqueue(encoder.encode(framed));
     };
 
@@ -255,7 +258,10 @@ export async function serveGenerationStream({
                     return;
                 }
 
+                // Bound the temporary joined string even during a burst of large IPC reads.
+                if (pendingChars + event.data.length > STREAM_FRAME_CHARS) flushFrames();
                 pendingFrames.push(event.data);
+                pendingChars += event.data.length;
 
                 if (event.data === '[DONE]') {
                     sawDone = true;
@@ -264,7 +270,8 @@ export async function serveGenerationStream({
                 }
 
                 lifecycle.reportStreamChunk(event.data);
-                scheduleFlush();
+                if (pendingChars >= STREAM_FRAME_CHARS) flushFrames();
+                else scheduleFlush();
                 return;
             }
             case 'error': {
@@ -325,6 +332,10 @@ export async function serveGenerationStream({
             void pumpStream();
         },
         async cancel() {
+            // The reader has already closed the stream. Enqueuing pending frames here
+            // would throw before we can close the Rust session and finish the lifecycle.
+            controllerRef = null;
+            pendingFrames.length = 0;
             await closeStream({ cancelUpstream: true });
         },
     });

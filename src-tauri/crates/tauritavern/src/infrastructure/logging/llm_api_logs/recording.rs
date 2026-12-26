@@ -5,6 +5,7 @@ use std::time::Instant;
 
 use serde_json::Value;
 use tokio::io::AsyncWriteExt;
+use tokio::sync::oneshot;
 use tt_contracts::observability::LlmApiRawKindDto;
 use tt_domain::errors::DomainError;
 use tt_ports::generation_stream::GenerationStreamSender;
@@ -22,6 +23,32 @@ pub(super) struct GenerationLog<'a> {
     stream: bool,
     started: Instant,
     started_at_ms: i64,
+}
+
+// The wire body can borrow the live request. Serialize it only when generation ends,
+// including when the caller drops its future, so a slow stream doesn't keep a second
+// copy of the entire prompt. Only the owned result crosses into the file writer.
+struct StreamReport<'a> {
+    log: GenerationLog<'a>,
+    id: u64,
+    sender: Option<oneshot::Sender<(LlmApiLogMeta, String)>>,
+}
+
+impl StreamReport<'_> {
+    fn finish(&mut self, error: Option<&DomainError>) {
+        if let Some(sender) = self.sender.take() {
+            let meta = self.log.meta(self.id, error, Some(LlmApiRawKindDto::Sse));
+            let _ = sender.send((meta, self.log.request.raw()));
+        }
+    }
+}
+
+impl Drop for StreamReport<'_> {
+    fn drop(&mut self) {
+        if self.sender.is_some() {
+            self.finish(Some(&DomainError::generation_cancelled_by_user()));
+        }
+    }
 }
 
 impl<'a> GenerationLog<'a> {
@@ -53,9 +80,7 @@ impl<'a> GenerationLog<'a> {
         let request_raw = self.request.raw();
         let store = self.store;
         tauri::async_runtime::spawn(async move {
-            store
-                .finalize_entry(meta, &request_raw, response_raw.as_deref())
-                .await;
+            store.finalize_entry(meta, request_raw, response_raw).await;
         });
     }
 
@@ -71,15 +96,12 @@ impl<'a> GenerationLog<'a> {
     {
         let id = self.store.allocate_id();
         let store = Arc::clone(&self.store);
-        let request_raw = self.request.raw();
-        let started = self.started;
-        // A dropped generation never reports; the task below then finishes the entry as cancelled.
-        let cancelled = self.meta(
+        let (sender_report, outcome) = oneshot::channel();
+        let mut report = StreamReport {
+            log: self,
             id,
-            Some(&DomainError::generation_cancelled_by_user()),
-            Some(LlmApiRawKindDto::Sse),
-        );
-        let (report, outcome) = tokio::sync::oneshot::channel();
+            sender: Some(sender_report),
+        };
         let (tee, mut events) = tokio::sync::mpsc::unbounded_channel::<String>();
         tauri::async_runtime::spawn(async move {
             // Holds the file until its first error; events reach `sender` either way.
@@ -99,12 +121,8 @@ impl<'a> GenerationLog<'a> {
                 Ok(mut writer) => writer.flush().await,
                 Err(error) => Err(error),
             };
-            let meta = outcome.await.unwrap_or_else(|_| LlmApiLogMeta {
-                duration_ms: elapsed_ms(started),
-                ..cancelled
-            });
-            match recorded {
-                Ok(()) => store.finalize_entry(meta, &request_raw, None).await,
+            match recorded.and(outcome.await.map_err(std::io::Error::other)) {
+                Ok((meta, request_raw)) => store.finalize_entry(meta, request_raw, None).await,
                 Err(error) => {
                     tracing::error!(
                         "Failed to write LLM API SSE log file {}: {}",
@@ -117,7 +135,7 @@ impl<'a> GenerationLog<'a> {
         });
 
         let result = generate(tee).await;
-        let _ = report.send(self.meta(id, result.as_ref().err(), Some(LlmApiRawKindDto::Sse)));
+        report.finish(result.as_ref().err());
         result
     }
 

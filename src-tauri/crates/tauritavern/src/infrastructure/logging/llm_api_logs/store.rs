@@ -164,12 +164,17 @@ impl LlmApiLogStore {
         id: u64,
     ) -> Result<(LlmApiLogMeta, ExchangeViewDto), std::io::Error> {
         let meta = load_meta(meta_path(&self.log_root, id)).await?;
-        let request_raw = tokio::fs::read_to_string(request_raw_path(&self.log_root, id)).await?;
-        let request_value = serde_json::from_str::<Value>(&request_raw).map_err(|error| {
-            std::io::Error::other(format!("Failed to parse LLM API request JSON: {error}"))
-        })?;
         let kind = meta.request_kind();
-        let request = request_view(kind, &request_value, meta.http.clone());
+        // Release the raw text before projection, and the parsed request before
+        // loading and merging what can be another large stream of response data.
+        let request = {
+            let raw = tokio::fs::read_to_string(request_raw_path(&self.log_root, id)).await?;
+            let value = serde_json::from_str::<Value>(&raw).map_err(|error| {
+                std::io::Error::other(format!("Failed to parse LLM API request JSON: {error}"))
+            })?;
+            drop(raw);
+            request_view(kind, &value, meta.http.clone())
+        };
 
         let mut response = match meta.response_raw_kind {
             Some(LlmApiRawKindDto::Json) => {
@@ -181,12 +186,14 @@ impl LlmApiLogStore {
                             "Failed to parse LLM API response JSON: {error}"
                         ))
                     })?;
+                drop(response_raw);
                 Some(project_response_view(kind, &response_value, Some("")))
             }
             Some(LlmApiRawKindDto::Sse) => {
                 let sse_raw =
                     tokio::fs::read_to_string(response_raw_sse_path(&self.log_root, id)).await?;
                 let document = merge_stream_events(kind, sse_events(&sse_raw));
+                drop(sse_raw);
                 Some(project_response_view(kind, &document, None))
             }
             None => None,
@@ -226,8 +233,8 @@ impl LlmApiLogStore {
     pub(super) async fn finalize_entry(
         &self,
         meta: LlmApiLogMeta,
-        request_raw: &str,
-        response_json: Option<&str>,
+        request_raw: String,
+        response_json: Option<String>,
     ) {
         let persisted = async {
             persist_raw_files(&self.log_root, meta.id, request_raw, response_json).await?;
@@ -498,11 +505,12 @@ mod tests {
         );
         let (stream_tx, mut stream_rx) = tokio::sync::mpsc::unbounded_channel();
         let (_cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
+        let payload = json!({
+            "model": "gpt-5",
+            "messages": [{ "role": "user", "content": "Ping" }]
+        });
+        let expected_request = serde_json::to_string_pretty(&payload).unwrap();
         let generation = tokio::spawn(async move {
-            let payload = json!({
-                "model": "gpt-5",
-                "messages": [{ "role": "user", "content": "Ping" }]
-            });
             repo.generate_stream(
                 ChatCompletionSource::OpenAi,
                 &test_config(),
@@ -513,11 +521,14 @@ mod tests {
             )
             .await
         });
-        assert!(stream_rx.recv().await.is_some());
+        let first_event = stream_rx.recv().await.expect("first SSE event");
         generation.abort();
 
         let entry = published_rx.recv().await.expect("entry published");
         assert_eq!(entry.level, "WARN");
+        let raw = store.get_raw(entry.id).await.unwrap();
+        assert_eq!(raw.request_raw, expected_request);
+        assert_eq!(raw.response_raw, format!("{first_event}\n"));
         let response = store
             .get_view(entry.id)
             .await

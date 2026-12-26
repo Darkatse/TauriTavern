@@ -292,7 +292,7 @@ pub(super) fn error(status: StatusCode, message: &str) -> HostResourceResponse {
     response
 }
 
-fn base_response(status: StatusCode, body: Vec<u8>) -> HostResourceResponse {
+pub(super) fn base_response(status: StatusCode, body: Vec<u8>) -> HostResourceResponse {
     let mut response = Response::new(HostResourceResponseBody::Bytes(body));
     *response.status_mut() = status;
     response.headers_mut().insert(

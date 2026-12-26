@@ -58,6 +58,7 @@ import { renderTemplateAsync } from './templates.js';
 import { t } from './i18n.js';
 import { humanizedDateTime } from './RossAscends-mods.js';
 import { accountStorage } from './util/AccountStorage.js';
+import { hostPlatform } from './util/host-identity.js';
 import { MEDIA_DISPLAY, MEDIA_SOURCE, MEDIA_TYPE, SCROLL_BEHAVIOR, SWIPE_DIRECTION } from './constants.js';
 import { showCodeMirrorEditorFullscreen } from './tauri/codemirror-editor.js';
 
@@ -528,6 +529,29 @@ export async function appendFileContent(message, messageText) {
         return mergedFileTexts + messageText;
     }
     return messageText;
+}
+
+/**
+ * Populate the prompt text array in place. Ordinary messages need no promises,
+ * and iOS only downloads attachments from two messages at a time.
+ * @param {ChatMessage[]} messages
+ * @param {string[]} texts
+ */
+export async function appendPromptFiles(messages, texts) {
+    const limit = hostPlatform() === 'ios' ? 2 : Infinity;
+    const pending = [];
+    for (let i = 0; i < messages.length; i++) {
+        const message = messages[i];
+        const extra = message.extra;
+        if (message.role === 'tool' || (!extra?.files?.length && !(extra?.fileLength >= 0))) continue;
+
+        pending.push(appendFileContent(message, texts[i]).then(text => { texts[i] = text; }));
+        if (pending.length === limit) {
+            await Promise.all(pending);
+            pending.length = 0;
+        }
+    }
+    if (pending.length) await Promise.all(pending);
 }
 
 /**
@@ -1908,8 +1932,15 @@ export function registerFileConverter(mimeType, converter) {
 }
 
 export function addDOMPurifyHooks() {
-    // Allow target="_blank" in links
-    DOMPurify.addHook('afterSanitizeAttributes', function (node) {
+    DOMPurify.addHook('afterSanitizeAttributes', function (node, _, config) {
+        // Set the policy before the message HTML reaches the live document.
+        // A blob URL can be revoked as soon as its creator finishes rendering.
+        if (config.MESSAGE_DEFER_IMAGES && node.nodeName === 'IMG' && !node.hasAttribute('loading')
+            && !/^\s*blob:/i.test(node.getAttribute('src') ?? '') && !node.hasAttribute('srcset') && !node.closest('picture')) {
+            node.setAttribute('loading', 'lazy');
+            if (!node.hasAttribute('decoding')) node.setAttribute('decoding', 'async');
+        }
+        // Allow target="_blank" in links.
         if ('target' in node) {
             node.setAttribute('target', '_blank');
             node.setAttribute('rel', 'noopener');

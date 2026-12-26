@@ -61,6 +61,8 @@ iOS 的 Share Sheet 交接文件本身，接收方按文件名命名，不采用
 
 `<input type="file">` 与拖放沿用原有入口，内容经页面写入暂存。Android 的角色卡导入按钮例外，使用 `pickFiles`：文件框认不出 CHARX。新增的导入导出功能接入上述入口。
 
+同源窗口的下载桥按创建文档跟踪 Blob URL。任一同源窗口撤销 URL 或创建文档退出（`pagehide` 且 `persisted=false`）时，下载桥释放对应的 Blob 引用。切后台和进入浏览器往返缓存期间保留引用。已经点击的下载持有自己的 Blob，点击后立即撤销 URL 或移除 iframe 不影响本次交付。
+
 ## 5. 已知限制
 
 - 移动端 dialog 插件会把面板失败也报告为取消。

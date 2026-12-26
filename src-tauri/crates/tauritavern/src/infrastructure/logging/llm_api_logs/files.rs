@@ -76,8 +76,8 @@ pub(super) fn sse_events(raw: &str) -> impl Iterator<Item = Map<String, Value>> 
 pub(super) async fn persist_raw_files(
     log_root: &Path,
     id: u64,
-    request_raw: &str,
-    response_json: Option<&str>,
+    request_raw: String,
+    response_json: Option<String>,
 ) -> Result<(), std::io::Error> {
     tokio::fs::create_dir_all(log_root).await?;
     tokio::fs::write(request_raw_path(log_root, id), request_raw).await?;

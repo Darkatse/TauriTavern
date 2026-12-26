@@ -4,7 +4,7 @@ use candle_core::{D, DType, Module, Result, Tensor, bail};
 use candle_nn::{Activation, Embedding, Linear, VarBuilder, linear_no_bias};
 use serde::Deserialize;
 
-use super::layers::{Rope, Span, attend, token_embedding};
+use super::layers::{GatedMlp, Rope, Span, attend, token_embedding};
 
 #[derive(Deserialize)]
 pub(super) struct Config {
@@ -100,38 +100,12 @@ impl Module for Attention {
     }
 }
 
-struct Mlp {
-    gate_proj: Linear,
-    up_proj: Linear,
-    down_proj: Linear,
-    act: Activation,
-}
-
-impl Mlp {
-    fn new(cfg: &Config, vb: VarBuilder) -> Result<Self> {
-        let (hidden, intermediate) = (cfg.hidden_size, cfg.intermediate_size);
-        Ok(Self {
-            gate_proj: linear_no_bias(hidden, intermediate, vb.pp("gate_proj"))?,
-            up_proj: linear_no_bias(hidden, intermediate, vb.pp("up_proj"))?,
-            down_proj: linear_no_bias(intermediate, hidden, vb.pp("down_proj"))?,
-            act: cfg.hidden_activation,
-        })
-    }
-}
-
-impl Module for Mlp {
-    fn forward(&self, x: &Tensor) -> Result<Tensor> {
-        (x.apply(&self.gate_proj)?.apply(&self.act)? * x.apply(&self.up_proj)?)?
-            .apply(&self.down_proj)
-    }
-}
-
 struct Layer {
     input_layernorm: RmsNorm,
     attention: Attention,
     post_attention_layernorm: RmsNorm,
     pre_feedforward_layernorm: RmsNorm,
-    mlp: Mlp,
+    mlp: GatedMlp,
     post_feedforward_layernorm: RmsNorm,
 }
 
@@ -143,7 +117,12 @@ impl Layer {
             attention: Attention::new(cfg, rope, vb.pp("self_attn"))?,
             post_attention_layernorm: norm("post_attention_layernorm")?,
             pre_feedforward_layernorm: norm("pre_feedforward_layernorm")?,
-            mlp: Mlp::new(cfg, vb.pp("mlp"))?,
+            mlp: GatedMlp::new(
+                cfg.hidden_size,
+                cfg.intermediate_size,
+                cfg.hidden_activation,
+                vb.pp("mlp"),
+            )?,
             post_feedforward_layernorm: norm("post_feedforward_layernorm")?,
         })
     }

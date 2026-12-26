@@ -6,6 +6,7 @@ import { callGenericPopup, POPUP_RESULT, POPUP_TYPE } from '../../popup.js';
 import { getPresetManager } from '../../preset-manager.js';
 import { regexFromString } from '../../utils.js';
 import { lodash } from '../../../lib.js';
+import { hostPlatform } from '../../util/host-identity.js';
 import { gatedReplace } from '../../tauri/regex/gated-replace.js';
 import {
     applyV8RegexBatch,
@@ -494,6 +495,41 @@ export function getRegexedString(rawString, placement, { characterOverride, isMa
     return runRegexScripts(scripts, rawString, { characterOverride });
 }
 
+// WebKit can take a frame per worker round trip. Budget input text first,
+// and cap task metadata too when most of a chat consists of short messages.
+const IOS_REGEX_BATCH_CHARS = 256 * 1024;
+const IOS_REGEX_BATCH_TASKS = 512;
+
+/**
+ * Transfer worker results back into their original message positions. An
+ * oversized message travels alone so a regex can still match its entire text.
+ *
+ * @param {{ text: string; scripts: any[] }[]} workerTasks
+ * @param {number[]} workerIndexes
+ * @param {string[]} results
+ */
+async function applyRegexWorkerTasks(workerTasks, workerIndexes, results) {
+    const ios = hostPlatform() === 'ios';
+    for (let start = 0; start < workerTasks.length;) {
+        let end = workerTasks.length;
+        if (ios) {
+            end = start + 1;
+            let chars = workerTasks[start].text.length;
+            while (end < workerTasks.length && end - start < IOS_REGEX_BATCH_TASKS) {
+                chars += workerTasks[end].text.length;
+                if (chars > IOS_REGEX_BATCH_CHARS) break;
+                end++;
+            }
+        }
+        const batch = end - start === workerTasks.length ? workerTasks : workerTasks.slice(start, end);
+        const response = await applyV8RegexBatch(batch);
+        response.tasks.forEach((task, offset) => {
+            results[workerIndexes[start + offset]] = task.text;
+        });
+        start = end;
+    }
+}
+
 /**
  * Native-accelerated batch version of getRegexedString.
  * Existing SillyTavern-facing APIs remain synchronous; this is only for Tauri-owned async paths.
@@ -506,6 +542,7 @@ export async function getRegexedStringBatchAsync(items) {
     const workerIndexes = [];
     // Shared across tasks so the structured clone carries each script once.
     const portableScripts = new Map();
+    const lastScriptsByPlacement = new Map();
     // The loop below does not yield, so the allowed scripts are the same for every item.
     const allowedScripts = getAllowedRegexScripts();
 
@@ -539,8 +576,19 @@ export async function getRegexedStringBatchAsync(items) {
         });
         const inputHasMacros = hasMacroSyntax(rawString);
         if (portable.every(script => script && !(inputHasMacros && script.insertsCaptures))) {
+            // Long alternating chats usually share a script list per placement.
+            // Depth and other filters can change it, so compare in execution order.
+            const active = pausedRegexScriptKeys.size ? portable.filter(script => !pausedRegexScriptKeys.has(script.scriptKey)) : portable;
+            if (active.length === 0) {
+                results[index] = rawString;
+                continue;
+            }
+            const previous = lastScriptsByPlacement.get(placement);
+            if (previous?.length !== active.length || active.some((script, i) => script !== previous[i])) {
+                lastScriptsByPlacement.set(placement, active);
+            }
             workerIndexes.push(index);
-            workerTasks.push({ text: rawString, scripts: portable.filter(script => !pausedRegexScriptKeys.has(script.scriptKey)) });
+            workerTasks.push({ text: rawString, scripts: lastScriptsByPlacement.get(placement) });
         } else {
             results[index] = runRegexScripts(scripts, rawString, params);
         }
@@ -551,10 +599,7 @@ export async function getRegexedStringBatchAsync(items) {
     }
 
     try {
-        const response = await applyV8RegexBatch(workerTasks);
-        response.tasks.forEach((task, offset) => {
-            results[workerIndexes[offset]] = task.text;
-        });
+        await applyRegexWorkerTasks(workerTasks, workerIndexes, results);
     } catch (error) {
         if (!(error instanceof V8RegexTimeoutError)) {
             throw error;

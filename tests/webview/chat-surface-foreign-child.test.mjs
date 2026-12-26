@@ -1,4 +1,5 @@
-import { expect, test } from '@rstest/core';
+import { expect, onTestFinished, test } from '@rstest/core';
+import { installHostIdentity } from '../helpers/host-identity.mjs';
 import { importFrontend } from '../helpers/frontend.mjs';
 
 const { ChatSurfaceForeignChildError } = await importFrontend('tauri/main/adapters/chat-surface/chat-dom-adapter.js');
@@ -6,6 +7,7 @@ const { initializeChatVirtualization } = await importFrontend('tauri/main/servic
 const { installChatSurfaceRuntime } = await importFrontend('tauri/main/services/chat-surface/install.js');
 
 test('an element an extension puts in the bounded chat stops it and is named by tag, id and classes', async () => {
+    onTestFinished(installHostIdentity());
     initializeChatVirtualization({ chat_virtualization_enabled: true });
     const messages = [{ mes: 'first' }];
     const faults = [];

@@ -40,26 +40,7 @@ impl ChatRepository for FileChatRepository {
     }
 
     async fn get_chat(&self, character_name: &str, file_name: &str) -> Result<Chat, DomainError> {
-        // Try to get from cache first
-        let cache_key = self.get_cache_key(character_name, file_name)?;
-
-        {
-            let cache = self.memory_cache.lock().await;
-            if let Some(chat) = cache.get(&cache_key) {
-                return Ok(chat);
-            }
-        }
-
-        // If not in cache, read from file
-        let chat = self.read_chat_file(character_name, file_name).await?;
-
-        // Update cache
-        {
-            let mut cache = self.memory_cache.lock().await;
-            cache.set(cache_key, chat.clone());
-        }
-
-        Ok(chat)
+        self.read_chat_file(character_name, file_name).await
     }
 
     async fn get_character_chats(&self, character_name: &str) -> Result<Vec<Chat>, DomainError> {
@@ -141,7 +122,7 @@ impl ChatRepository for FileChatRepository {
                     .to_string();
 
                 let payload = read_payload(&path).await?;
-                let chat = self.parse_chat_from_payload("", &file_name, &payload)?;
+                let chat = self.parse_chat_from_payload("", &file_name, payload)?;
                 all_chats.push(chat);
             }
         }
@@ -176,12 +157,6 @@ impl ChatRepository for FileChatRepository {
             DomainError::InternalError(format!("Failed to delete chat file: {}", e))
         })?;
 
-        // Remove from cache
-        let cache_key = self.get_cache_key(character_name, file_name)?;
-        {
-            let mut cache = self.memory_cache.lock().await;
-            cache.remove(&cache_key);
-        }
         self.remove_summary_cache_for_path(&path).await;
         self.flush_summary_index_best_effort().await;
 
@@ -234,20 +209,6 @@ impl ChatRepository for FileChatRepository {
                 e
             })?;
 
-        // Update cache
-        let old_cache_key = self.get_cache_key(character_name, old_file_name)?;
-        let new_cache_key = self.get_cache_key(character_name, new_file_name)?;
-
-        {
-            let mut cache = self.memory_cache.lock().await;
-            if let Some(mut chat) = cache.get(&old_cache_key) {
-                chat.file_name = Some(committed_file_name.clone());
-                cache.remove(&old_cache_key);
-                cache.set(new_cache_key, chat);
-            } else {
-                cache.remove(&old_cache_key);
-            }
-        }
         self.remove_summary_cache_for_path(&old_path).await;
         self.remove_summary_cache_for_path(&new_path).await;
         self.flush_summary_index_best_effort().await;
@@ -301,8 +262,7 @@ impl ChatRepository for FileChatRepository {
 
         results.sort_by_key(|result| Reverse(result.date));
         if complete {
-            self.cache_search_results(search_cache_key, results.clone())
-                .await;
+            self.cache_search_results(search_cache_key, &results).await;
         }
         self.flush_summary_index_best_effort().await;
         Ok(results)
@@ -792,10 +752,6 @@ impl ChatRepository for FileChatRepository {
     }
 
     async fn clear_cache(&self) -> Result<(), DomainError> {
-        {
-            let mut cache = self.memory_cache.lock().await;
-            cache.clear();
-        }
         self.invalidate_content_provenance().await;
         self.clear_summary_cache().await;
         Ok(())

@@ -1,7 +1,8 @@
 import { invoke } from '../../../tauri-bridge.js';
 import { extractErrorText } from '../../util/command-error-utils.js';
 import { commitBytes } from '../../../tauri/main/services/files/byte-commit.js';
-import { jsonlRecordsToByteChunks, serializeChatPayload } from './jsonl.js';
+import { consumeTextFragments } from '../../../tauri/main/kernel/utf8.js';
+import { serializeChatPayload } from './jsonl.js';
 import { coldSourceForPayload } from './cold-swipes.js';
 
 const INTEGRITY = 'integrity';
@@ -66,7 +67,7 @@ export async function commitChatPayload({ target, payload, force, commitReason }
 async function commitChatRecords({ target, operation, records, commitReason }) {
     await commitBytes({
         begin: () => invokeChatCommit('begin_chat_commit', { target, operation }),
-        frames: maxChunkBytes => jsonlRecordsToByteChunks(records, { maxChunkBytes }),
+        frames: maxChunkBytes => consumeTextFragments(records, maxChunkBytes, '\n'),
         append: (body, options) => invokeChatCommit('append_chat_commit_chunk', body, options),
         finish: (sessionId, expectedSize) => invokeChatCommit('finish_chat_commit', {
             sessionId,

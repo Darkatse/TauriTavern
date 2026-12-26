@@ -1,8 +1,9 @@
 // @ts-check
 
-import { isTopLevelDrawerOpen, subscribeDrawerState } from '../../../../scripts/drawers.js';
+import { getTopLevelDrawerPanel, isTopLevelDrawerOpen, subscribeDrawerState } from '../../../../scripts/drawers.js';
 
 import { PanelRuntimeKind } from '../../services/panel-runtime/panel-runtime-kinds.js';
+import { bindDrawerVisibility, canParkPanelTree } from './panel-parking.js';
 
 /**
  * @typedef {import('../../services/embedded-runtime/embedded-runtime-manager.js').createEmbeddedRuntimeManager} createEmbeddedRuntimeManager
@@ -128,16 +129,6 @@ function registerDrawerParking(manager, { panelId, parkedSelector, pinnedSelecto
         throw new Error(`PanelParking: #${panelId} not found`);
     }
 
-    const drawer = host.closest('.drawer');
-    if (!(drawer instanceof HTMLElement)) {
-        throw new Error(`PanelParking(${panelId}): .drawer ancestor not found`);
-    }
-
-    const toggle = drawer.querySelector('.drawer-toggle');
-    if (!(toggle instanceof HTMLElement)) {
-        throw new Error(`PanelParking(${panelId}): .drawer-toggle not found`);
-    }
-
     const parkedRoot = host.querySelector(parkedSelector);
     if (!(parkedRoot instanceof HTMLElement)) {
         throw new Error(`PanelParking(${panelId}): parked root not found: ${parkedSelector}`);
@@ -249,6 +240,7 @@ function registerDrawerParking(manager, { panelId, parkedSelector, pinnedSelecto
 
     /** @param {string} reason */
     const dehydrate = (reason) => {
+        if (!canParkPanelTree(parkedRoot)) return;
         if (pinned) {
             pinned.park();
         }
@@ -264,32 +256,12 @@ function registerDrawerParking(manager, { panelId, parkedSelector, pinnedSelecto
         element: host,
         visibilityMode: 'manual',
         initialVisible: isTopLevelDrawerOpen(host),
+        isResident: () => parkedRoot.isConnected,
         hydrate,
         dehydrate,
     });
 
-    const onToggleClickCapture = () => {
-        manager.setVisible(slotId, true);
-        manager.reconcile();
-    };
-    toggle.addEventListener('click', onToggleClickCapture, true);
-
-    const unsubscribeDrawer = subscribeDrawerState(host, () => {
-        const open = isTopLevelDrawerOpen(host);
-        manager.setVisible(slotId, open);
-        if (open) {
-            manager.reconcile();
-        }
-    });
-
-    return {
-        drawerId: typeof drawer.id === 'string' ? drawer.id : '',
-        slotId,
-        dispose: () => {
-            unsubscribeDrawer();
-            toggle.removeEventListener('click', onToggleClickCapture, true);
-        },
-    };
+    bindDrawerVisibility(manager, slotId, host);
 }
 
 /**
@@ -307,54 +279,115 @@ export function installTopSettingsPanelParking({ manager }) {
         ...(manager.profile === 'compat' ? LEFT_NAV_COMPAT_ANCHORS : []),
     ];
 
-    const registrations = [
-        registerDrawerParking(manager, {
-            panelId: 'left-nav-panel',
-            parkedSelector: '.scrollableInner',
-            pinnedSelectors: leftNavPinnedSelectors,
-            afterHydrate: () => syncLeftNavMainApiUi(),
-        }),
-        // #AdvancedFormatting and #Backgrounds stay connected: code outside these drawers reads and writes them.
-        registerDrawerParking(manager, {
-            panelId: 'WorldInfo',
-            // compat parks only the entry list, which holds nearly all World Info DOM. The lorebook
-            // selects, pagination and editor buttons stay connected for the code that updates them.
-            parkedSelector: manager.profile === 'compat' ? '#world_popup_entries_list' : '#wi-holder',
-        }),
-        registerDrawerParking(manager, { panelId: 'user-settings-block', parkedSelector: '#user-settings-block-content' }),
-    ];
-
-    /** @type {Array<[string, string]>} */
-    const entries = [];
-    for (const r of registrations) {
-        if (r.drawerId) {
-            entries.push([r.drawerId, r.slotId]);
-        }
-    }
-    const slotByDrawerId = new Map(entries);
-
-    document.addEventListener('click', (event) => {
-        const target = event.target;
-        if (!(target instanceof Element)) {
-            return;
-        }
-
-        const opener = target.closest('.drawer-opener');
-        if (!(opener instanceof HTMLElement)) {
-            return;
-        }
-
-        const drawerId = String(opener.getAttribute('data-target') || '').trim();
-        const slotId = drawerId ? slotByDrawerId.get(drawerId) : null;
-        if (!slotId) {
-            return;
-        }
-
-        manager.setVisible(slotId, true);
-        manager.reconcile();
-    }, true);
+    registerDrawerParking(manager, {
+        panelId: 'left-nav-panel',
+        parkedSelector: '.scrollableInner',
+        pinnedSelectors: leftNavPinnedSelectors,
+        afterHydrate: () => syncLeftNavMainApiUi(),
+    });
+    // External updates use the live book selector and pagination even while closed.
+    // world-info.js holds an explicit reference to the entry list alone.
+    registerDrawerParking(manager, { panelId: 'WorldInfo', parkedSelector: '#world_popup_entries_list' });
+    registerDrawerParking(manager, { panelId: 'user-settings-block', parkedSelector: '#user-settings-block-content' });
 
     manager.reconcile();
 
     return { pinnedSelectors: leftNavPinnedSelectors };
+}
+
+// Only first-party lazy list thumbnails. In particular, group_avatar_preview,
+// editable images and chat avatars have consumers that read their live URL.
+const avatarListImages = [
+    '#rm_print_characters_block > .character_select > .avatar > img',
+    '#rm_group_members > .group_member > .avatar > img',
+    '#rm_group_add_members > .group_member > .avatar > img',
+    '#user_avatar_block > .avatar-container > .avatar > img',
+].join(', ');
+
+/** @param {HTMLElement} panel */
+function bindListThumbnails(panel) {
+    /** @type {WeakMap<HTMLImageElement, string>} */
+    const sources = new WeakMap();
+    /** @param {boolean} open */
+    function sync(open) {
+        for (const image of panel.querySelectorAll(avatarListImages)) {
+            if (!(image instanceof HTMLImageElement)) continue;
+            const src = image.getAttribute('src');
+            if (open) {
+                const previous = sources.get(image);
+                if (previous && src === null && !image.hasAttribute('srcset')) image.setAttribute('src', previous);
+                sources.delete(image);
+            } else if ((src?.startsWith('/thumbnail?type=avatar&') || src?.startsWith('/thumbnail?type=persona&'))
+                && image.getAttribute('loading') === 'lazy' && !image.hasAttribute('srcset')) {
+                sources.set(image, src);
+                image.removeAttribute('src');
+            }
+        }
+    }
+    function project() {
+        if (isTopLevelDrawerOpen(panel)) sync(true);
+        // display remains visible until the last frame of a discrete close.
+        else if (getComputedStyle(panel).display === 'none') sync(false);
+    }
+    /** @param {TransitionEvent} event */
+    function onTransitionEnd(event) {
+        if (event.target === panel && event.propertyName === 'display' && !isTopLevelDrawerOpen(panel)) project();
+    }
+    const unsubscribe = subscribeDrawerState(panel, project);
+    panel.addEventListener('transitionend', onTransitionEnd);
+    project();
+    return () => {
+        unsubscribe();
+        panel.removeEventListener('transitionend', onTransitionEnd);
+        sync(true);
+    };
+}
+
+// Image residency is independent of DOM parking. Leave the original rows,
+// their listeners and the drawer itself available even with parking disabled.
+export function installDrawerThumbnailRelease() {
+    const unsubscribers = Array.from(document.querySelectorAll('#right-nav-panel, #PersonaManagement'))
+        .filter(panel => panel instanceof HTMLElement)
+        .map(bindListThumbnails);
+    return () => { for (const unsubscribe of unsubscribers) unsubscribe(); };
+}
+
+// Hide only pre-existing, unfocused SillyTavern popouts while a transient drawer
+// covers them. Newly opened popouts belong to the current interaction.
+export function installDrawerPopoutParking() {
+    /** @type {Map<HTMLElement, { display: string; priority: string }>} */
+    const covered = new Map();
+    const panels = Array.from(document.querySelectorAll('#top-settings-holder > .drawer > .drawer-toggle'))
+        .map(toggle => toggle instanceof HTMLElement ? getTopLevelDrawerPanel(toggle) : null)
+        .filter(panel => panel instanceof HTMLElement);
+
+    function restore() {
+        for (const [node, previous] of covered) {
+            // Leave changes made by the popout's owner in place.
+            if (node.style.display === 'none' && node.style.getPropertyPriority('display') === 'important') {
+                node.style.setProperty('display', previous.display, previous.priority);
+            }
+        }
+        covered.clear();
+    }
+
+    function project() {
+        if (!panels.some(panel => isTopLevelDrawerOpen(panel) && !panel.classList.contains('pinnedOpen'))) {
+            restore();
+            return;
+        }
+        for (const node of document.querySelectorAll('#movingDivs > .draggable, #qr--popout')) {
+            if (!(node instanceof HTMLElement) || covered.has(node) || !canParkPanelTree(node)
+                || node.matches('.pinnedOpen, [aria-modal="true"], [hidden]') || !node.getClientRects().length) continue;
+            covered.set(node, { display: node.style.display, priority: node.style.getPropertyPriority('display') });
+            node.style.setProperty('display', 'none', 'important');
+        }
+    }
+
+    const unsubscribers = panels.map(panel => subscribeDrawerState(panel, project));
+    project();
+    return () => {
+        for (const unsubscribe of unsubscribers) unsubscribe();
+        restore();
+    };
 }

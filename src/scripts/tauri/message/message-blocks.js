@@ -32,17 +32,20 @@ const TAG = /<!--[\s\S]*?(?:-->|$)|<(\/?)([A-Za-z][\w:-]*)(?:[^>"']|"[^"]*"|'[^'
  * joined by line breaks are the text.
  *
  * @param {string} text
- * @param {Array<[number, number]>} spans Ranges, end exclusive, that no boundary may cut
+ * @param {(text: string) => Array<[number, number]>} [getSpans] Ranges, end exclusive, that no boundary may cut
  * @returns {string[]}
  */
-export function splitMessageBlocks(text, spans) {
-    if (LINK_DEFINITION.test(text)) {
+export function splitMessageBlocks(text, getSpans) {
+    // Only scan cross-line markup when a blank line could split the preview.
+    if (!/^[ \t]*\n/m.test(text) || LINK_DEFINITION.test(text)) {
         return [text];
     }
     const { starts, fences } = scanLines(text);
+    const candidates = outsideHtml(text, starts, fences);
+    if (!candidates.length) return [text];
     const blocks = [];
     let from = 0;
-    for (const start of outsideSpans(outsideHtml(text, starts, fences), spans)) {
+    for (const start of getSpans ? outsideSpans(candidates, getSpans(text)) : candidates) {
         blocks.push(text.slice(from, start - 1));
         from = start;
     }

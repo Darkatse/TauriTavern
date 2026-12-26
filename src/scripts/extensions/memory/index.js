@@ -166,14 +166,27 @@ function loadSettings() {
     switchSourceControls(extension_settings.memory.source);
 }
 
+/** Both automatic settings use the same text and tokenizer, including newlines between messages. */
+async function getChatMetrics(chat) {
+    const messages = [];
+    let messagesWordCount = 0;
+    for (const message of chat) {
+        if (message.is_system) continue;
+        const text = message.mes;
+        if (!text) continue;
+        messages.push(text);
+        messagesWordCount += extractAllWords(text).length;
+    }
+    const messagesTokenCount = await countSourceTokens(messages.join('\n'));
+    return { messageCount: messages.length, messagesWordCount, messagesTokenCount };
+}
+
 async function onPromptForceWordsAutoClick() {
     const context = getContext();
     const maxPromptLength = await getSourceContextSize();
-    const chat = context.chat;
-    const allMessages = chat.filter(m => !m.is_system && m.mes).map(m => m.mes);
-    const messagesWordCount = allMessages.map(m => extractAllWords(m)).flat().length;
-    const averageMessageWordCount = messagesWordCount / allMessages.length;
-    const tokensPerWord = await countSourceTokens(allMessages.join('\n')) / messagesWordCount;
+    const { messageCount, messagesWordCount, messagesTokenCount } = await getChatMetrics(context.chat);
+    const averageMessageWordCount = messagesWordCount / messageCount;
+    const tokensPerWord = messagesTokenCount / messagesWordCount;
     const wordsPerToken = 1 / tokensPerWord;
     const maxPromptLengthWords = Math.round(maxPromptLength * wordsPerToken);
     // How many words should pass so that messages will start be dropped out of context;
@@ -207,12 +220,9 @@ async function onPromptForceWordsAutoClick() {
 async function onPromptIntervalAutoClick() {
     const context = getContext();
     const maxPromptLength = await getSourceContextSize();
-    const chat = context.chat;
-    const allMessages = chat.filter(m => !m.is_system && m.mes).map(m => m.mes);
-    const messagesWordCount = allMessages.map(m => extractAllWords(m)).flat().length;
-    const messagesTokenCount = await countSourceTokens(allMessages.join('\n'));
+    const { messageCount, messagesWordCount, messagesTokenCount } = await getChatMetrics(context.chat);
     const tokensPerWord = messagesTokenCount / messagesWordCount;
-    const averageMessageTokenCount = messagesTokenCount / allMessages.length;
+    const averageMessageTokenCount = messagesTokenCount / messageCount;
     const targetSummaryTokens = Math.round(extension_settings.memory.promptWords * tokensPerWord);
     const promptTokens = await countSourceTokens(extension_settings.memory.prompt);
     const promptAllowance = maxPromptLength - promptTokens - targetSummaryTokens;
@@ -354,39 +364,24 @@ function onMaxMessagesPerRequestInput() {
  * @returns {string} Latest memory summary or empty string
  */
 function getLatestMemoryFromChat(chat) {
-    if (!Array.isArray(chat) || !chat.length) {
-        return '';
-    }
-
-    for (let index = chat.length - 2; index >= 0; index--) {
-        const mes = chat[index];
-        if (mes.extra && mes.extra.memory) {
-            return mes.extra.memory;
-        }
-    }
-
-    return '';
+    return getLatestSummaryMessage(chat)?.extra.memory ?? '';
 }
 
 /**
- * Get the index of the latest memory summary from the chat.
+ * Find the message that owns the latest committed summary.
  * @param {ChatMessage[]} chat Chat messages
- * @returns {number} Index of the latest memory summary or -1 if not found
+ * @returns {ChatMessage|null}
  */
-function getIndexOfLatestChatSummary(chat) {
-    if (!Array.isArray(chat) || !chat.length) {
-        return -1;
+function getLatestSummaryMessage(chat) {
+    if (!Array.isArray(chat)) return null;
+
+    // The newest message is excluded from the summary buffer.
+    for (let index = chat.length - 2; index >= 0; index--) {
+        const message = chat[index];
+        if (message.extra?.memory) return message;
     }
 
-    const reversedChat = chat.slice().reverse();
-    reversedChat.shift();
-    for (let mes of reversedChat) {
-        if (mes.extra && mes.extra.memory) {
-            return chat.indexOf(mes);
-        }
-    }
-
-    return -1;
+    return null;
 }
 
 /**
@@ -554,6 +549,26 @@ async function summarizeChat(context) {
 }
 
 /**
+ * The trigger includes the newest message and system messages, even though the
+ * raw prompt excludes them. Stop as soon as either threshold is satisfied.
+ * @param {ChatMessage[]} chat
+ */
+function hasReachedSummaryThreshold(chat) {
+    const { promptInterval, promptForceWords } = extension_settings.memory;
+    let words = 0;
+    for (let index = chat.length - 1; index >= 0; index--) {
+        const message = chat[index];
+        if (message.extra?.memory) break;
+        if (chat.length - index >= promptInterval) return true;
+        if (promptForceWords) {
+            words += extractAllWords(message.mes).length;
+            if (words >= promptForceWords) return true;
+        }
+    }
+    return false;
+}
+
+/**
  * Check if the chat should be summarized based on the current conditions.
  * Return summary prompt if it should be summarized.
  * @param {any} context ST context
@@ -588,31 +603,11 @@ async function getSummaryPromptForNow(context, force) {
         return '';
     }
 
-    let messagesSinceLastSummary = 0;
-    let wordsSinceLastSummary = 0;
-    let conditionSatisfied = false;
-    for (let i = context.chat.length - 1; i >= 0; i--) {
-        if (context.chat[i].extra && context.chat[i].extra.memory) {
-            break;
-        }
-        messagesSinceLastSummary++;
-        wordsSinceLastSummary += extractAllWords(context.chat[i].mes).length;
-    }
-
-    if (messagesSinceLastSummary >= extension_settings.memory.promptInterval) {
-        conditionSatisfied = true;
-    }
-
-    if (extension_settings.memory.promptForceWords && wordsSinceLastSummary >= extension_settings.memory.promptForceWords) {
-        conditionSatisfied = true;
-    }
-
-    if (!conditionSatisfied && !force) {
-        console.debug(`Summary conditions not satisfied (messages: ${messagesSinceLastSummary}, interval: ${extension_settings.memory.promptInterval}, words: ${wordsSinceLastSummary}, force words: ${extension_settings.memory.promptForceWords})`);
+    if (!force && !hasReachedSummaryThreshold(context.chat)) {
+        console.debug('Summary conditions not satisfied');
         return '';
     }
 
-    console.log('Summarizing chat, messages since last summary: ' + messagesSinceLastSummary, 'words since last summary: ' + wordsSinceLastSummary);
     const prompt = substituteParamsExtended(extension_settings.memory.prompt, { words: extension_settings.memory.promptWords });
 
     if (!prompt) {
@@ -757,41 +752,20 @@ async function summarizeChatMain(context, force, skipWIAN) {
  * @returns {Promise<{rawPrompt: string, lastUsedIndex: number}>} Raw summarization prompt
  */
 async function getRawSummaryPrompt(context, prompt) {
-    /**
-     * Get the memory string from the chat buffer.
-     * @param {boolean} includeSystem Include prompt into the memory string
-     * @returns {string} Memory string
-     */
-    function getMemoryString(includeSystem) {
-        const delimiter = '\n\n';
-        const stringBuilder = [];
-        const bufferString = chatBuffer.slice().join(delimiter);
-
-        if (includeSystem) {
-            stringBuilder.push(prompt);
-        }
-
-        if (latestSummary) {
-            stringBuilder.push(latestSummary);
-        }
-
-        stringBuilder.push(bufferString);
-
-        return stringBuilder.join(delimiter).trim();
-    }
-
-    const chat = context.chat.slice();
-    const latestSummary = getLatestMemoryFromChat(chat);
-    const latestSummaryIndex = getIndexOfLatestChatSummary(chat);
-    chat.pop(); // We always exclude the last message from the buffer
-    const chatBuffer = [];
+    const latest = getLatestSummaryMessage(context.chat);
+    const start = latest ? context.chat.indexOf(latest) + 1 : 0;
+    // Snapshot only the unsummarized range before asynchronous token counting.
+    const chat = context.chat.slice(start, -1);
+    // Count the full prompt with a single join. The request sends the system
+    // prompt separately and the message limit excludes both prefix entries.
+    const chatBuffer = [prompt];
+    if (latest) chatBuffer.push(latest.extra.memory);
+    const prefixLength = chatBuffer.length;
     const PADDING = 64;
     const PROMPT_SIZE = await getSourceContextSize();
     let latestUsedMessage = null;
 
-    for (let index = latestSummaryIndex + 1; index < chat.length; index++) {
-        const message = chat[index];
-
+    for (const message of chat) {
         if (!message) {
             break;
         }
@@ -803,7 +777,7 @@ async function getRawSummaryPrompt(context, prompt) {
         const entry = `${message.name}:\n${message.mes}`;
         chatBuffer.push(entry);
 
-        const tokens = await countSourceTokens(getMemoryString(true), PADDING);
+        const tokens = await countSourceTokens(chatBuffer.join('\n\n').trim(), PADDING);
 
         if (tokens > PROMPT_SIZE) {
             chatBuffer.pop();
@@ -812,13 +786,14 @@ async function getRawSummaryPrompt(context, prompt) {
 
         latestUsedMessage = message;
 
-        if (extension_settings.memory.maxMessagesPerRequest > 0 && chatBuffer.length >= extension_settings.memory.maxMessagesPerRequest) {
+        if (extension_settings.memory.maxMessagesPerRequest > 0 && chatBuffer.length - prefixLength >= extension_settings.memory.maxMessagesPerRequest) {
             break;
         }
     }
 
     const lastUsedIndex = context.chat.indexOf(latestUsedMessage);
-    const rawPrompt = getMemoryString(false);
+    chatBuffer.shift();
+    const rawPrompt = chatBuffer.join('\n\n').trim();
     return { rawPrompt, lastUsedIndex };
 }
 
@@ -925,10 +900,8 @@ async function callExtrasSummarizeAPI(text) {
 function onMemoryRestoreClick() {
     const context = getContext();
     const content = $('#memory_contents').val();
-    const reversedChat = context.chat.slice().reverse();
-    reversedChat.shift();
-
-    for (let mes of reversedChat) {
+    for (let index = context.chat.length - 2; index >= 0; index--) {
+        const mes = context.chat[index];
         if (mes.extra && mes.extra.memory == content) {
             delete mes.extra.memory;
             break;

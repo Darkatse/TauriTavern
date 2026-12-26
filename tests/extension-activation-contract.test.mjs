@@ -11,7 +11,20 @@ test('discovery excludes unavailable manifests and activation preserves required
     const invalid = 'third-party/LittleWhiteBox';
     const resourceUrl = (extension, path) => `/scripts/extensions/${extension}/${path}`;
     const manifest = { js: 'index.js', hooks: { activate: 'activate' } };
+    const additional = Array.from({ length: 12 }, (_, i) => `third-party/fixture-${i}`);
+    let pending = 0;
+    let peak = 0;
+    let activeExtensionActivations = 0;
+    let peakExtensionActivations = 0;
+    const activationCounts = new Map();
     let hookCalls = 0;
+    async function activateExtra(name) {
+        activeExtensionActivations++;
+        peakExtensionActivations = Math.max(peakExtensionActivations, activeExtensionActivations);
+        activationCounts.set(name, (activationCounts.get(name) ?? 0) + 1);
+        await Promise.resolve();
+        activeExtensionActivations--;
+    }
     const noop = () => {};
     const jquery = {
         append() { return this; },
@@ -30,6 +43,7 @@ test('discovery excludes unavailable manifests and activation preserves required
             event_types: { EXTENSIONS_FIRST_LOAD: 'extensions_first_load' },
         },
         './templates.js': { renderTemplateAsync: noop },
+        './util/host-identity.js': { hostPlatform: () => 'ios' },
         './popup-menu.js': { initPopupMenu: noop },
         './utils.js': {
             delay: noop,
@@ -51,6 +65,9 @@ test('discovery excludes unavailable manifests and activation preserves required
             },
         },
     };
+    for (const fixtureName of additional) {
+        dependencies[resourceUrl(fixtureName, 'index.js')] = { activate: () => activateExtra(fixtureName) };
+    }
 
     // Load the complete frontend module with its browser and host imports stubbed.
     const source = await readFile(new URL('../src/scripts/extensions.js', import.meta.url), 'utf8');
@@ -67,7 +84,7 @@ test('discovery excludes unavailable manifests and activation preserves required
         $: () => jquery,
         fetch: async url => {
             if (url === '/api/extensions/discover') {
-                return { ok: true, json: async () => [name, missing, invalid].map(name => ({ name, type: 'local' })) };
+                return { ok: true, json: async () => [name, missing, invalid, ...additional].map(name => ({ name, type: 'local' })) };
             }
             if (url === resourceUrl(missing, 'manifest.json')) {
                 return { ok: false, status: 404, statusText: 'Not Found' };
@@ -75,15 +92,24 @@ test('discovery excludes unavailable manifests and activation preserves required
             if (url === resourceUrl(invalid, 'manifest.json')) {
                 return { ok: true, json: async () => null };
             }
-            assert.equal(url, resourceUrl(name, 'manifest.json'));
-            return { ok: true, json: async () => manifest };
+            peak = Math.max(peak, ++pending);
+            return { ok: true, json: async () => {
+                await Promise.resolve();
+                pending--;
+                if (url === resourceUrl(name, 'manifest.json')) {
+                    return { ...manifest, hooks: { ...manifest.hooks, chatSurface: 'activate' } };
+                }
+                return { js: 'index.js', hooks: { activate: 'activate' }, display_name: url };
+            } };
         },
     });
 
     const discovered = await extensions.startOfflineExtensionsDiscovery();
-    assert.deepEqual(Array.from(discovered, extension => extension.name), [name]);
-    assert.deepEqual(Array.from(extensions.extensionNames), [name]);
-    assert.deepEqual(Object.keys(extensions.extensionTypes), [name]);
+    assert.ok(peak > 0 && peak <= 4, `iOS had ${peak} concurrent manifest reads`);
+    const available = [name, ...additional];
+    assert.deepEqual(Array.from(discovered, extension => extension.name), available);
+    assert.deepEqual(Array.from(extensions.extensionNames), available);
+    assert.deepEqual(Object.keys(extensions.extensionTypes), available);
     assert.equal(extensions.findExtension(missing), null);
     assert.equal(extensions.findExtension(invalid), null);
     await assert.rejects(extensions.activateRequiredChatSurfaceExtensions(), error => error === failure);
@@ -91,4 +117,6 @@ test('discovery excludes unavailable manifests and activation preserves required
 
     await assert.doesNotReject(extensions.activateDeferredThirdPartyExtensions());
     assert.equal(hookCalls, 2);
+    assert.deepEqual(additional.map(name => activationCounts.get(name)), Array.from({ length: additional.length }, () => 1));
+    assert.equal(peakExtensionActivations, 1);
 });

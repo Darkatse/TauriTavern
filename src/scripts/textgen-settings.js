@@ -26,7 +26,7 @@ import { BIAS_CACHE, createNewLogitBiasEntry, displayLogitBias, getLogitBiasList
 import { power_user, registerDebugFunction } from './power-user.js';
 import { getActiveManualApiSamplers, loadApiSelectedSamplers, isSamplerManualPriorityEnabled } from './samplerSelect.js';
 import { SECRET_KEYS, readSecretState, writeSecret } from './secrets.js';
-import { getEventSourceStream } from './sse-stream.js';
+import { getEventSourceStream, getStreamingLogprobData, readGenerationEvents } from './sse-stream.js';
 import { textCompletionTypes } from '../tauri/main/adapters/st/host-availability.js';
 import { applySavedModelProviders, getCurrentDreamGenModelTokenizer, getCurrentOpenRouterModelTokenizer, loadAphroditeModels, loadDreamGenModels, loadFeatherlessModels, loadGenericModels, loadInfermaticAIModels, loadLlamaCppModels, loadMancerModels, loadOllamaModels, loadOpenRouterModels, loadTabbyModels, loadTogetherAIModels, loadVllmModels, updateModelProvidersWarning } from './textgen-models.js';
 import { ENCODE_TOKENIZERS, TEXTGEN_TOKENIZERS, TOKENIZER_SUPPORTED_KEY, getTextTokens, getTokenizerBestMatch, tokenizers } from './tokenizers.js';
@@ -1261,30 +1261,21 @@ export async function generateTextGenWithStreaming(generate_data, signal, { show
     });
 
     if (!response.ok) {
-        tryParseStreamingError(response, await response.text(), { showErrors });
+        tryParseStreamingError(await response.text(), { showErrors });
         throw new GenerationError(`Got response status ${response.status}`);
     }
 
-    const eventStream = getEventSourceStream();
-    response.body.pipeThrough(eventStream);
-    const reader = eventStream.readable.getReader();
-
+    const events = response.body.pipeThrough(getEventSourceStream());
     return async function* streamData() {
         let text = '';
-        /** @type {import('./logprobs.js').TokenLogprobs | null} */
-        let logprobs = null;
         const swipes = [];
         const toolCalls = [];
         const state = { reasoning: '', usage: {} };
-        while (true) {
-            const { done, value } = await reader.read();
-            if (done) return;
-            if (value.data === '[DONE]') return;
+        yield* readGenerationEvents(events, signal, (data, value) => {
+            checkStreamingError(data, showErrors);
 
-            tryParseStreamingError(response, value.data, { showErrors });
-
-            let data = JSON.parse(value.data);
-
+            /** @type {import('./logprobs.js').TokenLogprobs | null} */
+            let logprobs = null;
             if (data?.choices?.[0]?.index > 0) {
                 const swipeIndex = data.choices[0].index - 1;
                 swipes[swipeIndex] = (swipes[swipeIndex] || '') + data.choices[0].text;
@@ -1293,15 +1284,18 @@ export async function generateTextGenWithStreaming(generate_data, signal, { show
                 const swipeIndex = data.index - 1;
                 swipes[swipeIndex] = (swipes[swipeIndex] || '') + data.content;
             } else {
-                const newText = data?.choices?.[0]?.text || data?.content || '';
-                text += newText;
-                logprobs = parseTextgenLogprobs(newText, data.choices?.[0]?.logprobs || data?.completion_probabilities);
+                text += data?.choices?.[0]?.text || data?.content || '';
+                const source = getStreamingLogprobData(value, data);
+                if (source) {
+                    const choice = source.choices?.[0];
+                    logprobs = parseTextgenLogprobs(choice?.text || source.content || '', choice?.logprobs || source.completion_probabilities);
+                }
                 state.reasoning += data?.choices?.[0]?.reasoning ?? data?.choices?.[0]?.thinking ?? '';
                 Object.assign(state.usage, data?.timings, data?.usage);
             }
 
-            yield { text, swipes, logprobs, toolCalls, state };
-        }
+            return { text, swipes, logprobs, toolCalls, state };
+        });
     };
 }
 
@@ -1385,21 +1379,22 @@ export function parseTabbyLogprobs(data) {
 
 /**
  * Parses errors in streaming responses and displays them in toastr.
- * @param {Response} response - Response from the server.
  * @param {string} decoded - Decoded response body.
  * @param {{ showErrors: boolean }} options
  * @returns {void} Nothing.
  * @throws {GenerationError} If the response contains an error message, throws GenerationError with the message.
  */
-function tryParseStreamingError(response, decoded, { showErrors }) {
-    let data = {};
-
+function tryParseStreamingError(decoded, { showErrors }) {
+    let data;
     try {
         data = JSON.parse(decoded);
     } catch {
-        // No JSON. Do nothing.
+        return;
     }
+    checkStreamingError(data, showErrors);
+}
 
+function checkStreamingError(data, showErrors) {
     const message = data?.error?.message || data?.error || data?.message || data?.detail;
 
     if (message) {

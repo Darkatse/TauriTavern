@@ -49,7 +49,7 @@ import {
 } from './http-utils.js';
 import { registerRoutes } from './routes/index.js';
 import { isEmbeddedRuntimeTakeoverDisabled } from './services/embedded-runtime/embedded-runtime-profile-state.js';
-import { installFrontendLogCapture, setFrontendLogBackendForwardingEnabled } from './services/dev-logging/frontend-log-capture.js';
+import { captureIframeLogs, installFrontendLogCapture, setFrontendLogBackendForwardingEnabled } from './services/dev-logging/frontend-log-capture.js';
 import { registerLifecycleFlushHandler } from './services/lifecycle/lifecycle-flush-service.js';
 import { preinstallPanelRuntime } from './services/panel-runtime/preinstall.js';
 import { runScheduledWebStorageCleanup } from './services/web-storage/web-storage.js';
@@ -162,7 +162,7 @@ function installSameOriginWindowPatches(interceptors, downloadBridge, { runtimeC
     };
 
     const watchIframe = (iframeElement) => {
-        if (!iframeElement || trackedIframes.has(iframeElement)) {
+        if (!(iframeElement instanceof HTMLIFrameElement) || trackedIframes.has(iframeElement)) {
             return;
         }
 
@@ -174,6 +174,7 @@ function installSameOriginWindowPatches(interceptors, downloadBridge, { runtimeC
             } catch {
                 // Ignore cross-origin access failures.
             }
+            captureIframeLogs(iframeElement);
         };
 
         iframeElement.addEventListener('load', patchFromIframe);
@@ -187,8 +188,10 @@ function installSameOriginWindowPatches(interceptors, downloadBridge, { runtimeC
 
         if (rootNode instanceof HTMLIFrameElement) {
             watchIframe(rootNode);
+            return;
         }
 
+        if (!rootNode.childElementCount) return;
         for (const iframeElement of rootNode.querySelectorAll('iframe')) {
             watchIframe(iframeElement);
         }
@@ -251,6 +254,11 @@ export function bootstrapTauriMain() {
     }
     const isMobile = isMobileHost();
     if (isMobile) installMobileRuntimeCompat();
+    if (hostPlatform() === 'ios') {
+        const syncVisibility = () => document.documentElement.toggleAttribute('data-tt-page-hidden', document.hidden);
+        syncVisibility();
+        document.addEventListener('visibilitychange', syncVisibility);
+    }
 
     installFrontendLogCapture();
     installDialogPolyfillCoverage();

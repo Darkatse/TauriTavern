@@ -13,6 +13,7 @@ import { accountStorage } from './util/AccountStorage.js';
 import { stripCommandErrorPrefixes } from './util/command-error-utils.js';
 import { toUserFacingErrorText } from './util/user-facing-error.js';
 import { SimpleMutex } from './util/SimpleMutex.js';
+import { hostPlatform } from './util/host-identity.js';
 import { initPopupMenu } from './popup-menu.js';
 import { createThirdPartyStylesheetResolver } from './extensions/runtime/third-party-runtime.js';
 import { createExtensionAssetLoader } from './extensions/runtime/asset-loader.js';
@@ -97,6 +98,27 @@ export const isOfficialExtension = (url) => {
 let requiresReload = false;
 let stateChanged = false;
 let saveMetadataTimeout = null;
+/** @type {any[] | null} */
+let primedQuickReplyPresets = null;
+
+/**
+ * Primes the quick-reply presets received in the startup settings snapshot so
+ * the quick-reply extension does not re-fetch the full `/api/settings/get` payload.
+ * @param {any[] | null | undefined} snapshot
+ */
+export function primeQuickReplyPresetsSnapshot(snapshot) {
+    primedQuickReplyPresets = Array.isArray(snapshot) ? snapshot : null;
+}
+
+/**
+ * Consumes and clears the primed quick-reply presets snapshot.
+ * @returns {any[] | null}
+ */
+export function consumeQuickReplyPresetsSnapshot() {
+    const snapshot = primedQuickReplyPresets;
+    primedQuickReplyPresets = null;
+    return snapshot;
+}
 
 export function cancelDebouncedMetadataSave() {
     if (saveMetadataTimeout) {
@@ -724,7 +746,7 @@ export function getExtensionManifest(name) {
  */
 async function getManifests(names) {
     const obj = {};
-    await Promise.all(names.map(async name => {
+    async function loadManifest(name) {
         try {
             const response = await fetch(getExtensionResourceUrl(name, 'manifest.json'));
             if (!response.ok) {
@@ -740,8 +762,13 @@ async function getManifests(names) {
         } catch (err) {
             console.warn('Could not load manifest.json for ' + name, err);
         }
-    }));
+    }
 
+    // Bound outstanding WebKit requests through JSON decoding, not just response headers.
+    const batchSize = hostPlatform() === 'ios' ? 4 : names.length;
+    for (let start = 0; start < names.length; start += batchSize) {
+        await Promise.all(names.slice(start, start + batchSize).map(loadManifest));
+    }
     return obj;
 }
 
@@ -875,13 +902,14 @@ async function activateExtensions({ parallelism = 1, includeExtension = () => tr
     let currentGroup = [];
     let currentOrder = null;
 
+    const batchSize = hostPlatform() === 'ios' ? 1 : parallelism;
     const flushGroup = async () => {
         if (currentGroup.length === 0) {
             return;
         }
 
-        for (let i = 0; i < currentGroup.length; i += parallelism) {
-            const chunk = currentGroup.slice(i, i + parallelism);
+        for (let i = 0; i < currentGroup.length; i += batchSize) {
+            const chunk = currentGroup.slice(i, i + batchSize);
             await Promise.all(chunk.map((entry) => activateSingleExtension(entry)));
 
             await delay(0);
@@ -2088,7 +2116,7 @@ export function doDailyExtensionUpdatesCheck() {
     }, 1);
 }
 
-const concurrencyLimit = 5;
+const concurrencyLimit = hostPlatform() === 'ios' ? 2 : 5;
 let activeRequestsCount = 0;
 const versionCheckQueue = [];
 

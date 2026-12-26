@@ -159,10 +159,26 @@ const saveGroupDebounced = debounce(async (group, reload) => {
 /** @type {Map<string, number>} */
 let groupChatQueueOrder = new Map();
 
+function validAutoModeDelay(seconds) {
+    return Number.isInteger(seconds) && seconds >= 1 && seconds <= 999;
+}
+
+function getAutoModeDelay(group) {
+    return validAutoModeDelay(group?.auto_mode_delay) ? group.auto_mode_delay : DEFAULT_AUTO_MODE_DELAY;
+}
+
 function setAutoModeWorker() {
     clearInterval(autoModeWorker);
-    const autoModeDelay = groups.find(x => x.id === selected_group)?.auto_mode_delay ?? DEFAULT_AUTO_MODE_DELAY;
-    autoModeWorker = setInterval(groupChatAutoModeWorker, autoModeDelay * 1000);
+    autoModeWorker = null;
+    if (!is_group_automode_enabled || !selected_group) return;
+    const group = groups.find(x => x.id === selected_group);
+    if (group) autoModeWorker = setInterval(groupChatAutoModeWorker, getAutoModeDelay(group) * 1000);
+}
+
+function setAutoModeEnabled(enabled) {
+    is_group_automode_enabled = enabled;
+    $('#rm_group_automode').prop('checked', enabled);
+    setAutoModeWorker();
 }
 
 /**
@@ -696,6 +712,7 @@ async function getFirstCharacterMessage(character) {
 function resetSelectedGroup() {
     selected_group = null;
     is_group_generating = false;
+    setAutoModeWorker();
 }
 
 /**
@@ -1422,7 +1439,7 @@ async function deleteGroup(id) {
 
     if (response.ok) {
         await clearChat();
-        selected_group = null;
+        resetSelectedGroup();
         delete tag_map[id];
         resetChatState();
         await printMessages();
@@ -1486,7 +1503,8 @@ async function groupChatAutoModeWorker() {
         return;
     }
 
-    if (!selected_group || is_send_press || is_group_generating) {
+    // Member loading can outlast the interval before generation itself starts.
+    if (!selected_group || is_send_press || is_group_generating || groupAutoModeAbortController) {
         return;
     }
 
@@ -1496,8 +1514,13 @@ async function groupChatAutoModeWorker() {
         return;
     }
 
-    groupAutoModeAbortController = new AbortController();
-    await generateGroupWrapper(true, 'auto', { signal: groupAutoModeAbortController.signal });
+    const controller = new AbortController();
+    groupAutoModeAbortController = controller;
+    try {
+        await generateGroupWrapper(true, 'auto', { signal: controller.signal });
+    } finally {
+        if (groupAutoModeAbortController === controller) groupAutoModeAbortController = null;
+    }
 }
 
 /**
@@ -1593,12 +1616,13 @@ async function onGroupGenerationModeInput(e) {
 }
 
 async function onGroupAutoModeDelayInput(e) {
-    if (openGroupId) {
-        let _thisGroup = groups.find((x) => x.id == openGroupId);
-        _thisGroup.auto_mode_delay = Number(e.target.value);
-        await editGroup(openGroupId, false, false);
-        setAutoModeWorker();
-    }
+    const delay = e.target.valueAsNumber;
+    const group = groups.find(x => x.id === openGroupId);
+    // An empty field while editing must never become a zero-delay interval.
+    if (!group || !validAutoModeDelay(delay) || group.auto_mode_delay === delay) return;
+    group.auto_mode_delay = delay;
+    if (group.id === selected_group) setAutoModeWorker();
+    await editGroup(group.id, false, false);
 }
 
 async function onGroupGenerationModeTemplateInput(e) {
@@ -1906,7 +1930,7 @@ function select_group_chats(groupId, skipAnimation) {
     $('#rm_group_submit').prop('disabled', !groupHasMembers);
     $('#rm_group_allow_self_responses').prop('checked', group && group.allow_self_responses);
     $('#rm_group_hidemutedsprites').prop('checked', group && group.hideMutedSprites);
-    $('#rm_group_automode_delay').val(group?.auto_mode_delay ?? DEFAULT_AUTO_MODE_DELAY);
+    $('#rm_group_automode_delay').val(getAutoModeDelay(group));
 
     $('#rm_group_generation_mode_join_prefix').val(group?.generation_mode_join_prefix ?? '').attr('setting', 'generation_mode_join_prefix');
     $('#rm_group_generation_mode_join_suffix').val(group?.generation_mode_join_suffix ?? '').attr('setting', 'generation_mode_join_suffix');
@@ -1933,7 +1957,6 @@ function select_group_chats(groupId, skipAnimation) {
     }
 
     updateFavButtonState(group?.fav ?? false);
-    setAutoModeWorker();
 
     // top bar
     if (group) {
@@ -2131,6 +2154,7 @@ export async function openGroupById(groupId, { chatId } = {}) {
             if (selected_group !== groupId || getCurrentChatId() !== targetChat) {
                 return false;
             }
+            setAutoModeWorker();
             if (chatId !== undefined) {
                 group.date_last_chat = Date.now();
                 await editGroup(groupId, true, false).catch(error => {
@@ -2189,7 +2213,7 @@ async function createGroup() {
     let allowSelfResponses = !!$('#rm_group_allow_self_responses').prop('checked');
     let activationStrategy = Number($('#rm_group_activation_strategy').find(':selected').val()) ?? group_activation_strategy.NATURAL;
     let generationMode = Number($('#rm_group_generation_mode').find(':selected').val()) ?? group_generation_mode.SWAP;
-    let autoModeDelay = Number($('#rm_group_automode_delay').val()) ?? DEFAULT_AUTO_MODE_DELAY;
+    const autoModeDelay = Number($('#rm_group_automode_delay').val());
     const members = newGroupMembers;
     const memberNames = characters.filter(x => members.includes(x.avatar)).map(x => x.name).join(', ');
 
@@ -2214,7 +2238,7 @@ async function createGroup() {
         fav: fav_grp_checked,
         chat_id: chatName,
         chats: chats,
-        auto_mode_delay: autoModeDelay,
+        auto_mode_delay: validAutoModeDelay(autoModeDelay) ? autoModeDelay : DEFAULT_AUTO_MODE_DELAY,
     };
 
     const createGroupResponse = await fetch('/api/groups/create', {
@@ -2467,18 +2491,13 @@ export async function saveGroupBookmarkChat(groupId, name, metadata, mesId, chat
 function onSendTextareaInput() {
     if (is_group_automode_enabled) {
         // Wait for current automode generation to finish
-        is_group_automode_enabled = false;
-        $('#rm_group_automode').prop('checked', false);
+        setAutoModeEnabled(false);
     }
 }
 
 function stopAutoModeGeneration() {
-    if (groupAutoModeAbortController) {
-        groupAutoModeAbortController.abort();
-    }
-
-    is_group_automode_enabled = false;
-    $('#rm_group_automode').prop('checked', false);
+    groupAutoModeAbortController?.abort();
+    if (is_group_automode_enabled) setAutoModeEnabled(false);
 }
 
 function setGroupMemberListPopoutOpen(open) {
@@ -2539,10 +2558,9 @@ jQuery(() => {
     $('#rm_group_submit').on('click', createGroup);
     $('#rm_group_scenario').on('click', setCharacterSettingsOverrides);
     $('#rm_group_automode').on('input', function () {
-        const value = $(this).prop('checked');
-        is_group_automode_enabled = value;
-        eventSource.once(event_types.GENERATION_STOPPED, stopAutoModeGeneration);
+        setAutoModeEnabled(this.checked);
     });
+    eventSource.on(event_types.GENERATION_STOPPED, stopAutoModeGeneration);
     $('#rm_group_hidemutedsprites').on('input', function () {
         const value = $(this).prop('checked');
         hideMutedSprites = value;
@@ -2557,7 +2575,11 @@ jQuery(() => {
     $('#rm_group_allow_self_responses').on('input', onGroupSelfResponsesClick);
     $('#rm_group_activation_strategy').on('change', onGroupActivationStrategyInput);
     $('#rm_group_generation_mode').on('change', onGroupGenerationModeInput);
-    $('#rm_group_automode_delay').on('input', onGroupAutoModeDelayInput);
+    $('#rm_group_automode_delay').on('input', onGroupAutoModeDelayInput).on('blur', function () {
+        if (!validAutoModeDelay(this.valueAsNumber)) {
+            this.value = getAutoModeDelay(groups.find(x => x.id === openGroupId));
+        }
+    });
     $('#rm_group_generation_mode_join_prefix').on('input', onGroupGenerationModeTemplateInput);
     $('#rm_group_generation_mode_join_suffix').on('input', onGroupGenerationModeTemplateInput);
     $('#group_avatar_button').on('input', uploadGroupAvatar);

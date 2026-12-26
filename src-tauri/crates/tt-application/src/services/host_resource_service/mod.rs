@@ -3,6 +3,7 @@ mod range;
 mod css_compat;
 mod response;
 mod route_classifier;
+mod startup_script;
 mod third_party;
 mod thumbnail;
 mod user_css;
@@ -91,6 +92,7 @@ pub fn is_host_resource_path(path: &str) -> bool {
 }
 
 pub struct HostResourceService {
+    startup_scripts: startup_script::StartupScripts,
     avatar_persona_original_images_enabled: AtomicBool,
     store: Arc<dyn HostResourceAssetStore>,
 }
@@ -101,6 +103,7 @@ impl HostResourceService {
         S: HostResourceAssetStore + 'static,
     {
         Self {
+            startup_scripts: startup_script::StartupScripts::default(),
             avatar_persona_original_images_enabled: AtomicBool::new(
                 avatar_persona_original_images_enabled,
             ),
@@ -114,6 +117,7 @@ impl HostResourceService {
         delivery: HostResourceDeliveryCapabilities,
     ) -> Option<HostResourceResponse> {
         let response = match classify_host_resource_route(request.uri().path())? {
+            HostResourceRoute::StartupScript => Some(self.startup_scripts.serve(request)),
             HostResourceRoute::UserCss => Some(user_css::serve_user_css(
                 self.store.as_ref(),
                 request,
@@ -220,6 +224,66 @@ mod tests {
                 Arc::new(AtomicUsize::new(0)),
             ))
         }
+    }
+
+    #[test]
+    fn startup_script_only_serves_current_page_sources_until_acknowledged() {
+        let service = HostResourceService::new(false, Arc::new(Store::default()));
+        let request = |method, key: &str| {
+            let mut request = test_support::request(method, "/_tt/settings/script");
+            request
+                .headers_mut()
+                .insert("x-tauritavern-script", HeaderValue::from_str(key).unwrap());
+            service.serve(&request, HostResourceDeliveryCapabilities::new(true))
+        };
+        assert_eq!(
+            test_support::body_bytes(&request(Method::GET, "probe")),
+            br#""tt-script-v1""#
+        );
+        let page = service.startup_page();
+        let original = br#""abc\ud800""#;
+        service
+            .publish_startup_scripts(
+                page,
+                [
+                    ("first".into(), original.to_vec()),
+                    ("second".into(), b"\"two\"".to_vec()),
+                ]
+                .into(),
+            )
+            .unwrap();
+        assert!(
+            service
+                .publish_startup_scripts(page, Default::default())
+                .is_err()
+        );
+        assert_eq!(
+            request(Method::GET, "missing").status(),
+            StatusCode::NOT_FOUND
+        );
+        let response = request(Method::GET, "first");
+        assert_eq!(response.headers()["cache-control"], "no-store");
+        assert_eq!(response.headers()["x-tauritavern-script"], "first");
+        assert_eq!(test_support::body_bytes(&response), original);
+        assert_eq!(
+            request(Method::DELETE, "first").status(),
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(
+            request(Method::GET, "first").status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(request(Method::GET, "second").status(), StatusCode::OK);
+        service.clear_startup_scripts();
+        assert_eq!(
+            request(Method::GET, "second").status(),
+            StatusCode::NOT_FOUND
+        );
+        assert!(
+            service
+                .publish_startup_scripts(page, Default::default())
+                .is_err()
+        );
     }
 
     #[test]

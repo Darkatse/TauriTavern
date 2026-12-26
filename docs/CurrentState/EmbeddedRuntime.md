@@ -11,7 +11,13 @@ Embedded Runtime（ER）按可见性和资源预算管理静态聊天中的 ifra
 | `off` | 关闭 ER，由扩展管理 iframe |
 | `auto` | 桌面宿主使用 `compat`，移动宿主使用 `mobile-safe` |
 | `compat` | 使用较宽松的驻留预算 |
-| `mobile-safe` | 使用较小的驻留预算，并扩大视口附近的预加载范围 |
+| `mobile-safe` | 使用较小的驻留预算；iOS 只在视口内分配名额，不将离屏页面挂到隐藏容器 |
+
+iOS 的 `auto` 和 `mobile-safe` 对可回收页面分配 4 个活跃 iframe 名额，软停车容量为 0。滚回时按原有冷恢复流程重新加载，页面内未保存的临时状态可能重置；需要较宽松预算时可选 `compat`。源码尚未就绪或读取失败的页面仍保留，名额不是进程内存硬上限。开启聊天 DOM 虚拟化时改由 ChatSurface 独立分配 4 个 runtime 名额，不启用 ER。
+
+iOS 没有保存过 `power_user.chat_truncation` 时，每页默认显示 25 条消息，已有设置（包括 0 表示全部）不变。只影响静态聊天的首次显示和默认翻页，不裁剪聊天数据、生成上下文或显式历史跳转。
+
+iOS 在挂载历史图片附件与正文图片之前请求懒加载、异步解码。正文图片保留显式加载与解码选择，跳过 Blob、srcset 和 picture。历史视频附件不预加载，音频附件只预取元数据。最新消息沿用原策略。实际加载时机由 WebKit 决定，原消息和导出内容保持不变。
 
 预算参数定义在 [embedded-runtime-profiles.js](../../src/tauri/main/services/embedded-runtime/embedded-runtime-profiles.js)，包括 slot 数量、iframe 数量、权重上限，以及软停车的容量和保留时间。
 
@@ -39,13 +45,17 @@ manager 根据可见性、优先级和预算选择驻留页面。`isResident()` 
 | 离开可见范围 | `.tt-runtime-ghost` 保留高度 |
 | 页面已移除且源码不可用 | 当前块显示重新打开聊天的提示 |
 
-`hydrate()` 和 `dehydrate()` 同步执行 DOM 操作。软停车池按 profile 暂存可复用的 iframe 元素；`dispose()` 释放该 slot 持有的元素、源码缓存和 URL。
+`hydrate()` 和 `dehydrate()` 同步执行 DOM 操作。manager 在替换本批 iframe 前集中读取可回收页面的高度，避免相邻占位引起反复布局。软停车池按 profile 暂存可复用的 iframe 元素。`dispose()` 释放该 slot 持有的元素、源码缓存和 URL。
+
+iOS 的历史正文图和受管本地 iframe 内图片按同批可见性记录先测量、再回收。聊天头像保留地址供标签更新。插件在离屏期间替换的内联图片恢复时使用新地址，并保留插件设置的尺寸。
 
 ### 源码与冷恢复
 
 Blob 页面在注册时开始读取原始源码。读取结果分为 `pending`、`ready`、`failed`；完成后通过 `onSourceSettled` 使当前 slot 失效，再由 manager 调度恢复或回收。
 
-恢复使用原 renderer 元素及其加载监听，Blob 地址由 slot 自己持有，并在同一来源内复用。来源替换或 slot 销毁时释放该地址，旧来源的读取结果也随之失效。
+恢复使用原 renderer 元素及其加载监听，Blob 地址由 slot 自己持有，并在同一来源内复用。来源替换或 slot 销毁时取消未完成的读取并释放该地址。首次调度集中测量还没有可见性回调的页面，避免按滚动到底部之前的旧位置回收。
+
+静态聊天重绘时，若前端源码块的内容和顺序不变，保留同层或父链可对应的常见 HTML 容器内的 JSR、LWB 页面，更新周边内容和容器属性。源码变化、父链变化或无法安全复用时，iframe 仍可能重建。此机制不改变冷恢复的行为。
 
 冷恢复会重新加载当前页面，缓存保存的是顶层源码，依赖资源仍由渲染器管理。恢复过程只处理当前 slot，不发送 `MESSAGE_UPDATED`，同楼其他页面不随这次恢复一起重建。
 

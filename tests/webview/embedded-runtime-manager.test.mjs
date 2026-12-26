@@ -1,5 +1,8 @@
 import { afterEach, expect, rs, test } from '@rstest/core';
 import { importFrontend } from '../helpers/frontend.mjs';
+import { HOSTS, installHostIdentity } from '../helpers/host-identity.mjs';
+
+const { resolveEmbeddedRuntimeProfile } = await importFrontend('tauri/main/services/embedded-runtime/embedded-runtime-profiles.js');
 
 const { createManagedIframeSlot } = await importFrontend('tauri/main/adapters/embedded-runtime/managed-iframe-slot.js');
 const { createEmbeddedRuntimeManager } = await importFrontend('tauri/main/services/embedded-runtime/embedded-runtime-manager.js');
@@ -82,6 +85,32 @@ test('EmbeddedRuntimeManager enforces budgets and chooses a stable active set', 
     expect(snap.activeIframes).toBe(1);
 });
 
+test('first reconciliation keeps the page scrolled into view after registration', () => {
+    rs.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
+    cleanups.push(installHostIdentity(HOSTS.ios));
+    const root = document.createElement('div');
+    root.style.cssText = 'width:300px;height:200px;overflow:auto';
+    root.innerHTML = '<div style="height:800px"></div><div><iframe style="height:150px;width:200px"></iframe></div>';
+    document.body.append(root);
+    const host = root.lastElementChild;
+    const iframe = host.querySelector('iframe');
+    const page = iframe.contentDocument;
+    const profile = resolveEmbeddedRuntimeProfile('auto');
+    const manager = createEmbeddedRuntimeManager({ root, profile });
+    const slot = createManagedIframeSlot({
+        id: 'tail', kind: profile.parkWhenHiddenKinds[0], host,
+        maxSoftParkedIframes: profile.maxSoftParkedIframes, softParkTtlMs: profile.softParkTtlMs,
+        onSourceSettled: () => manager.invalidate('tail'),
+    });
+    manager.register(slot);
+    cleanups.push(() => manager.unregister(slot.id));
+    root.scrollTop = root.scrollHeight;
+    rs.advanceTimersToNextFrame();
+    expect(host.querySelector('iframe')).toBe(iframe);
+    expect(iframe.contentDocument).toBe(page);
+    expect(manager.getPerfSnapshot()).toMatchObject({ activeIframes: 1, inViewport: 1 });
+});
+
 test('EmbeddedRuntimeManager invalidate() forces a re-hydrate for active candidates', async () => {
     let ts = 0;
     const now = () => (ts += 1);
@@ -115,15 +144,13 @@ test('EmbeddedRuntimeManager invalidate() forces a re-hydrate for active candida
     expect(() => manager.invalidate('missing')).toThrow(/slot not found/);
 });
 
-function setupManagedIframes() {
+function setupManagedIframes(profile = {
+    name: 'test', maxActiveWeight: 10, maxActiveIframes: 1, maxActiveSlots: 1,
+    maxSoftParkedIframes: 0, softParkTtlMs: 0,
+    parkWhenHiddenKinds: ['k'], rootMargin: '0px', threshold: 0,
+}) {
     rs.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
-    const manager = createEmbeddedRuntimeManager({
-        profile: {
-            name: 'test', maxActiveWeight: 10, maxActiveIframes: 1, maxActiveSlots: 1,
-            maxSoftParkedIframes: 0, softParkTtlMs: 0,
-            parkWhenHiddenKinds: ['k'], rootMargin: '0px', threshold: 0,
-        },
-    });
+    const manager = createEmbeddedRuntimeManager({ profile });
     const ids = [];
     cleanups.push(() => {
         for (const id of ids) manager.unregister(id);
@@ -135,14 +162,57 @@ function setupManagedIframes() {
         host.append(iframe);
         document.body.append(host);
         const slot = createManagedIframeSlot({
-            id, kind: 'k', host, maxSoftParkedIframes: 0, softParkTtlMs: 0,
+            id, kind: profile.parkWhenHiddenKinds[0], host,
+            maxSoftParkedIframes: profile.maxSoftParkedIframes, softParkTtlMs: profile.softParkTtlMs,
             onSourceSettled: () => manager.invalidate(id),
         });
         manager.register({ ...slot, visibilityMode: 'manual', initialVisible });
         ids.push(id);
-        return { host, iframe };
+        return { id, host, iframe };
     };
     return { manager, create };
+}
+
+test('parking several pages preserves their heights before a neighboring wrapper changes layout', () => {
+    const { manager, create } = setupManagedIframes();
+    const first = create('first', { srcdoc: '<p>first</p>' }, false);
+    const second = create('second', { srcdoc: '<p>second</p>' }, false);
+    first.host.className = 'tt-test-first';
+    second.iframe.style.border = 'none';
+    const style = document.createElement('style');
+    style.textContent = '.tt-test-first:has(iframe) + div iframe { height: 123px; }';
+    document.body.append(style);
+    cleanups.push(() => style.remove());
+    expect(second.iframe.getBoundingClientRect().height).toBe(123);
+    manager.reconcile();
+    expect(first.host.querySelector('iframe')).toBeNull();
+    expect(second.host.querySelector('.tt-runtime-ghost').style.minHeight).toBe('123px');
+    manager.setVisible('second', true);
+    manager.reconcile();
+    expect(second.host.querySelector('iframe')).toBe(second.iframe);
+});
+
+for (const [identity, profile, active, connected] of [
+    [HOSTS.ios, 'auto', 4, 4],
+    [HOSTS.ios, 'mobile-safe', 4, 4],
+    [HOSTS.ios, 'compat', 18, 24],
+    [HOSTS.android, 'auto', 8, 24],
+]) {
+    test(`${identity.platform} ${profile}: live message pages include frames in the hidden lot`, () => {
+        cleanups.push(installHostIdentity(identity));
+        const { manager, create } = setupManagedIframes(resolveEmbeddedRuntimeProfile(profile));
+        const frames = Array.from({ length: 24 }, (_, i) => create(`slot-${i}`, { srcdoc: `<p>${i}</p>` }, true));
+        manager.reconcile();
+        expect(manager.getPerfSnapshot().activeIframes).toBe(active);
+        expect(frames.filter(({ iframe }) => iframe.isConnected)).toHaveLength(connected);
+        const next = frames.find(({ host }) => !host.querySelector('iframe'));
+        for (const { id } of frames) manager.setVisible(id, id === next.id);
+        manager.reconcile();
+        expect(next.host.querySelector('iframe')).toBe(next.iframe);
+        if (connected === active) {
+            expect(frames.filter(({ iframe }) => iframe.contentWindow !== null)).toHaveLength(1);
+        }
+    });
 }
 
 // Advance a task boundary to drain the explicitly released source promises.

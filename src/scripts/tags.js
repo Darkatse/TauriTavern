@@ -2576,9 +2576,10 @@ function registerTagsSlashCommands() {
 export function applyCharacterTagsToMessageDivs({ mesIds = [] } = {}) {
     try {
         const ids = Array.isArray(mesIds) ? mesIds : (mesIds == null ? [] : [mesIds]);
-        const messages = ids.length > 0
-            ? $('#chat > ' + ids.map(id => `.mes[mesid="${id}"]`).join(', #chat > '))
-            : $('#chat').children('.mes');
+        // Match mounted roots once, even for a long history with deeply nested plugin content.
+        const requested = ids.length ? new Set(ids.map(String)) : null;
+        const mounted = $('#chat').children('.mes');
+        const messages = requested ? mounted.filter((_, row) => requested.has(row.getAttribute('mesid'))) : mounted;
 
         // Clear existing tags
         messages.each(function () {

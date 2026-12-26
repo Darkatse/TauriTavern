@@ -16,7 +16,15 @@
 
 格式由 `ChatCompletionProviderFormat` 统一判定：Custom 与 OpenCode 取连接设置，内建来源取来源与模型。例如原生 OpenAI 的 GPT-6 使用 Responses，直连、Bedrock 与 Vertex 上的 Claude 使用 Claude Messages。Custom 的 repository 再按 endpoint path 选择传输。
 
-响应中明确的 error（包括 HTTP 200 的 JSON error）在共同读取处转为错误，Legacy 与 Agent 走同一传播路径。流式前端只跳过非 JSON 帧。
+响应中明确的 error（包括 HTTP 200 的 JSON error）在共同读取处转为错误，Legacy 与 Agent 走同一传播路径。前端按 SSE 分隔符组装完整事件，只在收到事件结束符后拼接跨分片的数据。无数据的事件不派发。消费端在解析 JSON 失败时报告错误并取消读取。
+
+原生流会话按序号重放尚未确认的事件。每次 IPC 读取最多 64 个事件，以 256 KiB 的事件内容为分批目标。前端合并 SSE 事件时以 131072 个 UTF-16 码元为刷新目标。单条超限时仍整条传递。两个目标只约束单批临时数据，不改变原生重放上限，也不约束插件自行保留的内容。
+
+生成器读到流结尾或 `[DONE]` 时正常结束，原生会话按终止事件完成清理。插件提前退出、手动停止或消费失败会取消上游读取并释放读取锁。取消已关闭的前端流时清空待发数据，避免再次写入妨碍原生会话关闭。
+
+开启平滑流式输出时，前端根据下游读取速度逐字展开 SSE 帧。字符输出队列至多预留一个事件，避免慢插件处理上一字时积压整帧展开结果。这个限制只针对展开后的队列。原始帧、上游传输和插件自身保留的数据另计。取消读取时向上游传递原因，上游读取错误也会传给下游。
+
+逐字事件保留原有公开 `data` 结构。OpenAI、TextGen 和 NovelAI 消费者按原始帧读取一次词元概率，避免把整帧候选在每个字符上重复累计。仅含用量等元数据的帧仍直接传递。
 
 normalizer 把缓存读取数写入 `usage.prompt_tokens_details.cached_tokens`，缺失时不补零；Claude 的 `prompt_tokens` 包含缓存读取、缓存写入与未缓存输入。前端把缺失或不一致的计数视为未知，此时不显示缓存命中率。OpenAI 兼容的流式请求设置 `stream_options.include_usage=true`，usage 尾包可以没有 choices，读取要持续到流正常结束。
 

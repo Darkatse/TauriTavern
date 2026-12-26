@@ -1,10 +1,12 @@
 // @ts-check
 
 import libs from '../../../../lib.js';
+import { hostPlatform } from '../../../../scripts/util/host-identity.js';
 import { createChatDomAdapter } from '../../adapters/chat-surface/chat-dom-adapter.js';
 import { createChatScrollAdapter } from '../../adapters/chat-surface/chat-scroll-adapter.js';
 import { installFrontendSourceHandoff } from '../../adapters/chat-surface/frontend-source-handoff.js';
 import { createTanStackVirtualAdapter } from '../../adapters/chat-surface/tanstack-virtual-adapter.js';
+import { installOffscreenChatImageRelease } from './offscreen-images.js';
 import { DYNAMIC_THEME_CHANGED_EVENT } from '../dynamic-theme/constants.js';
 import { createBoundedChatSurface } from './bounded-chat-surface.js';
 import { createChatSurfaceController } from './chat-surface-controller.js';
@@ -22,6 +24,7 @@ export const CHAT_LAYOUT_CHANGED_EVENT = 'sillytavern:chat-layout-changed';
  *
  * @param {{
  *   root: HTMLElement;
+ *   managedRuntimeLimit?: number;
  *   getMessages: () => any[];
  *   prepareMaterializeOptions: (input: { messages: any[]; messageIds: number[] }) => Promise<Map<number, any>>;
  *   materializeMessage: (input: any) => any;
@@ -35,6 +38,7 @@ export const CHAT_LAYOUT_CHANGED_EVENT = 'sillytavern:chat-layout-changed';
  */
 export function installChatSurfaceRuntime({
     root,
+    managedRuntimeLimit,
     getMessages,
     prepareMaterializeOptions,
     materializeMessage,
@@ -49,6 +53,8 @@ export function installChatSurfaceRuntime({
         throw new TypeError('ChatSurface install requires a root element and materialization preparer');
     }
     installFrontendSourceHandoff(root);
+    const ios = hostPlatform() === 'ios';
+    const offscreenImages = installOffscreenChatImageRelease(root, { ios });
 
     /** @type {ReturnType<typeof createChatSurfaceController> | null} */
     let controller = null;
@@ -94,6 +100,7 @@ export function installChatSurfaceRuntime({
     const activeController = controller;
     const bounded = createBoundedChatSurface({
         controller: activeController,
+        visibleRuntimesOnly: ios,
         domAdapter,
         getMessages,
         createVirtualAdapter: options => createTanStackVirtualAdapter({ ...options, virtualCore: libs }),
@@ -121,10 +128,13 @@ export function installChatSurfaceRuntime({
         const messageIds = entries.map(entry => entry.messageId);
         const contents = await prepareMaterializeOptions({ messages, messageIds });
         for (const { messageId, message } of entries) {
+            // Drop each formatted body as it becomes DOM, before waiting on async processors.
+            const options = contents.get(messageId);
+            contents.delete(messageId);
             const element = activeController.getMessageElement(messageId);
             // A display refresh never replaces an editor or a superseded message.
             if (getMessages()[messageId] !== message || !canRefresh(message, element)) continue;
-            activeController.updateContent(element, prepareContentTransaction(element, contents.get(messageId).messageHtml));
+            activeController.updateContent(element, prepareContentTransaction(element, options.messageHtml));
             refreshMessageDetails(element);
         }
         await contentPreparation.ready(messageIds);
@@ -173,7 +183,10 @@ export function installChatSurfaceRuntime({
     /** @param {boolean} managed */
     function prepareRuntimeAdmission(managed) {
         if (activeController.getMountedMessageIds().length === 0) {
-            activeController.configureRuntimeAdmission({ mode: managed ? 'managed' : 'eager' });
+            const mode = managed ? 'managed' : 'eager';
+            activeController.configureRuntimeAdmission(managed && managedRuntimeLimit !== undefined
+                ? { mode, maxActive: managedRuntimeLimit }
+                : { mode });
         }
     }
 
@@ -187,11 +200,11 @@ export function installChatSurfaceRuntime({
     } = {}) {
         const managed = isBoundedView();
         const mountedBefore = activeController.getMountedMessageIds();
-        const replaceMessageIds = mountedBefore.filter(
-            messageId => messageId >= startIndex && messageId < messages.length,
-        );
 
         if (managed) {
+            const replaceMessageIds = mountedBefore.filter(
+                messageId => messageId >= startIndex && messageId < messages.length,
+            );
             const materializeOptionsByMessageId = await prepareMaterializeOptions({
                 messages,
                 messageIds: [...new Set([
@@ -205,6 +218,7 @@ export function installChatSurfaceRuntime({
             } else {
                 bounded.reconcile({ messages, replaceMessageIds, materializeOptionsByMessageId });
             }
+            materializeOptionsByMessageId.clear();
             await contentPreparation.ready(activeController.getMountedMessageIds());
             return Object.freeze({
                 bounded: true,
@@ -213,10 +227,9 @@ export function installChatSurfaceRuntime({
             });
         }
 
-        const mountedIds = activeController.getMountedMessageIds();
-        const nextIds = mountedIds.length === 0
+        const nextIds = mountedBefore.length === 0
             ? Array.from({ length: Math.max(0, messages.length - startIndex) }, (_value, index) => startIndex + index)
-            : mountedIds.filter(messageId => messageId < messages.length);
+            : mountedBefore.filter(messageId => messageId < messages.length);
         const replacements = nextIds.filter(messageId => messageId >= startIndex);
         const materializeOptionsByMessageId = await prepareMaterializeOptions({ messages, messageIds: replacements });
         prepareRuntimeAdmission(managed);
@@ -227,6 +240,7 @@ export function installChatSurfaceRuntime({
             frontendSourceHandoffEvent,
             materializeOptionsByMessageId,
         });
+        materializeOptionsByMessageId.clear();
         await contentPreparation.ready(activeController.getMountedMessageIds());
         return Object.freeze({
             bounded: false,
@@ -287,6 +301,7 @@ export function installChatSurfaceRuntime({
         render,
         rerenderMessage,
         resetEpoch,
+        getOffscreenImageParkedCount: offscreenImages.getParkedCount,
         scroll: activeController.scroll,
         setProjectionHeld,
     });

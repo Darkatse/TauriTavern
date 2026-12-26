@@ -89,8 +89,7 @@ impl GroupChatRepository for FileChatRepository {
 
         results.sort_by_key(|result| Reverse(result.date));
         if complete {
-            self.cache_search_results(search_cache_key, results.clone())
-                .await;
+            self.cache_search_results(search_cache_key, &results).await;
         }
         self.flush_summary_index_best_effort().await;
         Ok(results)

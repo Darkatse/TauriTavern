@@ -7,7 +7,12 @@ const CHAT_END_MESSAGES = 3;
 
 /** @param {HTMLElement} root */
 function directMessages(root) {
-    return /** @type {HTMLElement[]} */ ([...root.querySelectorAll(':scope > .mes')]);
+    // Projection checks only need message roots, even when a plugin adds a deep subtree.
+    const messages = [];
+    for (let child = root.firstElementChild; child; child = child.nextElementSibling) {
+        if (child.matches('.mes')) messages.push(/** @type {HTMLElement} */ (child));
+    }
+    return messages;
 }
 
 /** A direct child of the bounded chat that ChatSurface does not own, named by its tag, id and classes. */
@@ -81,17 +86,17 @@ export function createChatDomAdapter({
     }
 
     const observer = new MutationObserver((records) => {
-        const projectionChanged = records.some(record => (
-            record.type === 'attributes'
-            && record.target instanceof HTMLElement
-            && record.target.parentElement === root
-            && record.target.matches('.mes')
-        ) || (
-            record.target === root
-            && [...(record.addedNodes ?? []), ...(record.removedNodes ?? [])]
-                .some(node => node instanceof HTMLElement && node.matches('.mes'))
-        ));
         if (mutationGuardEnabled) {
+            const projectionChanged = records.some(record => (
+                record.type === 'attributes'
+                && record.target instanceof HTMLElement
+                && record.target.parentElement === root
+                && record.target.matches('.mes')
+            ) || (
+                record.target === root
+                && [...record.addedNodes, ...record.removedNodes]
+                    .some(node => node instanceof HTMLElement && node.matches('.mes'))
+            ));
             if (!projectionChanged) {
                 return;
             }
@@ -141,10 +146,13 @@ export function createChatDomAdapter({
 
     /** @param {HTMLElement} element @param {number} messageId */
     function setMessageId(element, messageId) {
-        element.setAttribute('mesid', String(messageId));
+        const id = String(messageId);
+        if (element.getAttribute('mesid') !== id) {
+            element.setAttribute('mesid', id);
+        }
         const display = element.querySelector('.mesIDDisplay');
-        if (display instanceof HTMLElement) {
-            display.textContent = `#${messageId}`;
+        if (display instanceof HTMLElement && display.textContent !== `#${id}`) {
+            display.textContent = `#${id}`;
         }
     }
 
@@ -354,7 +362,10 @@ export function createChatDomAdapter({
             if (!element) {
                 throw new Error(`ChatSurface bounded layout is missing message ${messageId}`);
             }
-            element.setAttribute('data-tt-virtual-index', String(messageId));
+            const index = String(messageId);
+            if (element.getAttribute('data-tt-virtual-index') !== index) {
+                element.setAttribute('data-tt-virtual-index', index);
+            }
         }
 
         const firstMessage = byMessageId.get(layout.projection.indices[0]);
@@ -373,11 +384,11 @@ export function createChatDomAdapter({
 
         const tail = layout.tailMessageId === null ? null : byMessageId.get(layout.tailMessageId);
         commitSpacer('middle', layout.middleSpacer, tail ?? null);
-        assertBoundedLayout(layout);
+        assertBoundedLayout(layout, byMessageId);
     }
 
-    /** @param {any} layout */
-    function assertBoundedLayout(layout) {
+    /** @param {any} layout @param {Map<number, HTMLElement>} byMessageId */
+    function assertBoundedLayout(layout, byMessageId) {
         const flow = [...root.children].filter(child => !child.matches('.style-pins'));
         const expected = [];
         if (layout.topSpacer.present) {
@@ -388,7 +399,8 @@ export function createChatDomAdapter({
             if (layout.middleSpacer.present && messageId === layout.tailMessageId && !viewportIds.has(messageId)) {
                 expected.push(middleSpacer);
             }
-            expected.push(root.querySelector(`:scope > .mes[mesid="${messageId}"]`));
+            const element = byMessageId.get(messageId);
+            expected.push(element?.matches('.mes') && element.getAttribute('mesid') === String(messageId) ? element : null);
         }
         if (
             flow.length !== expected.length

@@ -92,6 +92,12 @@ fi
 
 verify_ios_deployment_target
 
+if [ "${TAURITAVERN_SKIP_RUST_XCODE_SCRIPT:-0}" = "1" ]; then
+  echo "info: TAURITAVERN_SKIP_RUST_XCODE_SCRIPT=1; using prebuilt libapp.a and normalizing app icons."
+  normalize_ios_app_icons
+  exit 0
+fi
+
 if command -v pnpm >/dev/null 2>&1; then
   build_tauri_ios_target pnpm
   exit 0

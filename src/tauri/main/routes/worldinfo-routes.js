@@ -1,5 +1,5 @@
 import { commitBytes } from '../services/files/byte-commit.js';
-import { textFragmentsToByteChunks } from '../kernel/utf8.js';
+import { consumeTextFragments } from '../kernel/utf8.js';
 
 export function registerWorldInfoRoutes(router, context, { jsonResponse }) {
     function jsonBytes(bytes) {
@@ -48,7 +48,7 @@ export function registerWorldInfoRoutes(router, context, { jsonResponse }) {
         }
         await commitBytes({
             begin: () => context.invokeTransport('begin_world_info_commit'),
-            frames: maxBytes => textFragmentsToByteChunks([text], maxBytes),
+            frames: maxBytes => consumeTextFragments([text], maxBytes),
             append: (data, options) => context.invokeTransport('append_world_info_commit_chunk', data, options),
             finish: (sessionId, expectedSize) => context.invokeTransport('finish_world_info_commit', {
                 sessionId,

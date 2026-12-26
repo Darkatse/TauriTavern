@@ -5,6 +5,7 @@ use crate::client_asset_paths::{
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HostResourceRoute {
+    StartupScript,
     UserCss,
     ThirdPartyAsset,
     Thumbnail,
@@ -12,6 +13,10 @@ pub(crate) enum HostResourceRoute {
 }
 
 pub(crate) fn classify_host_resource_route(path: &str) -> Option<HostResourceRoute> {
+    if path == "/_tt/settings/script" {
+        return Some(HostResourceRoute::StartupScript);
+    }
+
     if path == USER_CSS_ROUTE {
         return Some(HostResourceRoute::UserCss);
     }

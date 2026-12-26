@@ -1,25 +1,12 @@
 import { cancelTtsPlay, eventSource, event_types, getCurrentChatId, isStreamingEnabled, name2, saveSettingsDebounced, substituteParams } from '../../../script.js';
-import { ModuleWorkerWrapper, extension_settings, getContext, renderExtensionTemplateAsync } from '../../extensions.js';
+import { extension_settings, getApiUrl, getContext, modules, renderExtensionTemplateAsync } from '../../extensions.js';
 import { delay, escapeRegex, getBase64Async, getStringHash, onlyUnique, regexFromString } from '../../utils.js';
-import { EdgeTtsProvider } from './edge.js';
-import { ElevenLabsTtsProvider } from './elevenlabs.js';
-import { SileroTtsProvider } from './silerotts.js';
-import { GptSovitsV2Provider } from './gpt-sovits-v2.js';
-import { GptSoVITSAdapterProvider } from './gpt-sovits-adapter.js';
-import { CoquiTtsProvider } from './coqui.js';
-import { SystemTtsProvider } from './system.js';
-import { NovelTtsProvider } from './novel.js';
+import {
+    getTtsProviderNames,
+    loadTtsProviderClass,
+    registerCustomTtsProvider,
+} from './provider-registry.js';
 import { power_user } from '../../power-user.js';
-import { OpenAITtsProvider } from './openai.js';
-import { OpenAICompatibleTtsProvider } from './openai-compatible.js';
-import { XTTSTtsProvider } from './xtts.js';
-import { VITSTtsProvider } from './vits.js';
-import { GSVITtsProvider } from './gsvi.js';
-import { SBVits2TtsProvider } from './sbvits2.js';
-import { AllTalkTtsProvider } from './alltalk.js';
-import { CosyVoiceProvider } from './cosyvoice.js';
-import { SpeechT5TtsProvider } from './speecht5.js';
-import { AzureTtsProvider } from './azure.js';
 import { SlashCommandParser } from '../../slash-commands/SlashCommandParser.js';
 import { SlashCommand } from '../../slash-commands/SlashCommand.js';
 import { ARGUMENT_TYPE, SlashCommandArgument, SlashCommandNamedArgument } from '../../slash-commands/SlashCommandArgument.js';
@@ -27,28 +14,18 @@ import { debounce_timeout } from '../../constants.js';
 import { SlashCommandEnumValue, enumTypes } from '../../slash-commands/SlashCommandEnumValue.js';
 import { enumIcons } from '../../slash-commands/SlashCommandCommonEnumsProvider.js';
 import { POPUP_TYPE, callGenericPopup } from '../../popup.js';
-import { GoogleTranslateTtsProvider } from './google-translate.js';
 import { accountStorage } from '../../util/AccountStorage.js';
-import { GoogleNativeTtsProvider } from './google-native.js';
-import { ChatterboxTtsProvider } from './chatterbox.js';
-import { KokoroTtsProvider } from './kokoro.js';
-import { TtsWebuiProvider } from './tts-webui.js';
-import { PollinationsTtsProvider } from './pollinations.js';
-import { MiniMaxTtsProvider } from './minimax.js';
-import { ElectronHubTtsProvider } from './electronhub.js';
-import { ChutesTtsProvider } from './chutes.js';
-import { VolcengineTtsProvider } from './volcengine.js';
-import { GrokTtsProvider } from './grok.js';
-import { MimoTtsProvider } from './mimo.js';
+import { hostPlatform } from '../../util/host-identity.js';
 
 const UPDATE_INTERVAL = 1000;
-const wrapper = new ModuleWorkerWrapper(moduleWorker);
+const IOS_AUDIO_LOOKAHEAD = 2;
 
 let voiceMapEntries = [];
 let voiceMap = {}; // {charName:voiceid, charName2:voiceid2}
 let lastChatId = null;
 let lastMessage = null;
 let lastMessageHash = null;
+let playbackTimer = null;
 let periodicMessageGenerationTimer = null;
 let lastPositionOfParagraphEnd = -1;
 let currentInitVoiceMapPromise = null;
@@ -109,10 +86,7 @@ export function registerTtsProvider(name, provider) {
     if (!provider || typeof provider !== 'function') {
         throw new Error(`TTS provider ${name} is not a valid provider class.`);
     }
-    if (ttsProviders[name]) {
-        throw new Error(`TTS provider ${name} is already registered.`);
-    }
-    ttsProviders[name] = provider;
+    registerCustomTtsProvider(name, provider);
     console.info(`Registered TTS provider: ${name}`);
     $('#tts_provider').append($('<option />').val(name).text(name));
 
@@ -122,40 +96,31 @@ export function registerTtsProvider(name, provider) {
     }
 }
 
-const ttsProviders = {
-    AllTalk: AllTalkTtsProvider,
-    Azure: AzureTtsProvider,
-    Chatterbox: ChatterboxTtsProvider,
-    Chutes: ChutesTtsProvider,
-    Coqui: CoquiTtsProvider,
-    'CosyVoice (Unofficial)': CosyVoiceProvider,
-    Edge: EdgeTtsProvider,
-    ElevenLabs: ElevenLabsTtsProvider,
-    'Electron Hub': ElectronHubTtsProvider,
-    'Google Translate': GoogleTranslateTtsProvider,
-    'Google Gemini TTS': GoogleNativeTtsProvider,
-    GSVI: GSVITtsProvider,
-    'GPT-SoVITS-Adapter': GptSoVITSAdapterProvider,
-    'GPT-SoVITS-V2 (Unofficial)': GptSovitsV2Provider,
-    Grok: GrokTtsProvider,
-    Kokoro: KokoroTtsProvider,
-    MiniMax: MiniMaxTtsProvider,
-    MiMo: MimoTtsProvider,
-    Novel: NovelTtsProvider,
-    OpenAI: OpenAITtsProvider,
-    'OpenAI Compatible': OpenAICompatibleTtsProvider,
-    Pollinations: PollinationsTtsProvider,
-    SBVits2: SBVits2TtsProvider,
-    Silero: SileroTtsProvider,
-    SpeechT5: SpeechT5TtsProvider,
-    System: SystemTtsProvider,
-    'TTS WebUI': TtsWebuiProvider,
-    VITS: VITSTtsProvider,
-    XTTSv2: XTTSTtsProvider,
-    Volcengine: VolcengineTtsProvider,
-};
 let ttsProvider;
 let ttsProviderName;
+let ttsProviderLoadGeneration = 0;
+/** @type {'idle' | 'loading' | 'ready' | 'failed'} */
+let ttsProviderState = 'idle';
+
+/** Follow the first matching Extras connection, including one established before provider import. */
+export function bindExtrasTtsEndpoint(moduleName, onEndpoint) {
+    let active = true;
+    function unbind() {
+        active = false;
+        eventSource.removeListener(event_types.EXTRAS_CONNECTED, onConnected);
+    }
+    function onConnected(available = modules) {
+        // EventEmitter can still be iterating an older listener snapshot after a switch.
+        if (!active || !(available.includes('tts') || available.includes(moduleName))) return;
+        const url = new URL(getApiUrl());
+        url.pathname = '/api/tts';
+        unbind();
+        onEndpoint(url.toString());
+    }
+    onConnected(modules);
+    if (active) eventSource.on(event_types.EXTRAS_CONNECTED, onConnected);
+    return unbind;
+}
 
 
 async function onNarrateOneMessage() {
@@ -211,13 +176,29 @@ async function onNarrateText(args, text) {
     return '';
 }
 
-async function moduleWorker() {
-    if (!extension_settings.tts.enabled) {
-        return;
-    }
+function canStartSynthesis() {
+    return ttsProviderState !== 'loading' && !currentTtsJob && ttsJobQueue.length > 0 && !audioPaused && !audioQueueFull();
+}
 
-    await Promise.all([processTtsQueue(), processAudioJobQueue()]);
-    updateUiAudioPlayState();
+function canStartPlayback() {
+    return extension_settings.tts.enabled && audioJobQueue.length > 0 && audioQueueProcessorReady && !audioPaused;
+}
+
+function schedulePlayback() {
+    if (extension_settings.tts.enabled && (canStartSynthesis() || canStartPlayback())) {
+        playbackTimer ??= setInterval(moduleWorker, UPDATE_INTERVAL);
+    } else if (playbackTimer !== null) {
+        clearInterval(playbackTimer);
+        playbackTimer = null;
+    }
+}
+
+async function moduleWorker() {
+    // Each queue claims its own job synchronously. Playback must be able to drain
+    // while synthesis is waiting for space or a cancelled provider is still busy.
+    const jobs = extension_settings.tts.enabled ? [processTtsQueue(), processAudioJobQueue()] : [];
+    updatePlaybackState();
+    await Promise.all(jobs);
 }
 
 function resetTtsPlayback() {
@@ -226,18 +207,17 @@ function resetTtsPlayback() {
 
     // Clear currently processing jobs
     currentTtsJob = null;
+    releaseAudioSource();
     currentAudioJob = null;
-
-    // Reset audio element
-    audioElement.currentTime = 0;
-    audioElement.src = '';
 
     // Clear any queue items
     ttsJobQueue.splice(0, ttsJobQueue.length);
     audioJobQueue.splice(0, audioJobQueue.length);
+    resumeAudioProducer();
 
     // Set audio ready to process again
     audioQueueProcessorReady = true;
+    updatePlaybackState();
 }
 
 function isTtsProcessing() {
@@ -254,8 +234,13 @@ function isTtsProcessing() {
     return processing;
 }
 
+// Keep the text at enqueue time without copying swipe history, attachments or plugin state.
+function snapshotNarrationMessage({ name, mes, is_user, swipe_id, extra }) {
+    return { name, mes, is_user, swipe_id, extra: { display_text: extra?.display_text } };
+}
+
 /**
- * Clones a message, attaches the chat message ID, then splits by paragraphs
+ * Snapshots narration fields, attaches the chat message ID, then splits by paragraphs
  * (if enabled) and adds each part to the TTS job queue.
  * @param {ChatMessage} message - The message object to be processed.
  * @param {number|null} [messageId=null] - The chat message index to associate with TTS events.
@@ -264,7 +249,7 @@ function isTtsProcessing() {
  * @returns {void}
  */
 function processAndQueueTtsMessage(message, messageId = null, { manual = false } = {}) {
-    const clone = structuredClone(message);
+    const clone = snapshotNarrationMessage(message);
     clone.id = messageId ?? null;
     clone.manual = manual ?? false;
 
@@ -317,7 +302,7 @@ audioElement.autoplay = true;
 
 /**
  * @type AudioJob[] Audio job queue
- * @typedef {{audioBlob: Blob | string, char: string}} AudioJob Audio job object
+ * @typedef {{audioBlob: Blob | string, char: string, objectUrl?: string}} AudioJob Audio job object
  */
 let audioJobQueue = [];
 /**
@@ -326,6 +311,28 @@ let audioJobQueue = [];
 let currentAudioJob;
 let audioPaused = false;
 let audioQueueProcessorReady = true;
+let audioSpaceAvailable;
+
+function audioQueueFull() {
+    return hostPlatform() === 'ios' && audioJobQueue.length >= IOS_AUDIO_LOOKAHEAD;
+}
+
+function resumeAudioProducer() {
+    audioSpaceAvailable?.();
+    audioSpaceAvailable = undefined;
+}
+
+function releaseAudioSource() {
+    audioElement.oncanplay = null;
+    audioElement.onended = null;
+    audioElement.onerror = null;
+    audioElement.removeAttribute('src');
+    audioElement.load();
+    // Providers own any URL they pass as a string, including their own blob URLs.
+    if (currentAudioJob?.objectUrl) {
+        URL.revokeObjectURL(currentAudioJob.objectUrl);
+    }
+}
 
 /**
  * Play audio data from audio job object.
@@ -341,11 +348,16 @@ async function playAudioData(audioJob) {
     }
     let src;
     if (audioBlob instanceof Blob) {
-        src = await getBase64Async(audioBlob);
-
         // VRM lip sync
         if (extension_settings.vrm?.enabled && typeof globalThis.vrmLipSync === 'function') {
             await globalThis.vrmLipSync(audioBlob, char);
+            if (currentAudioJob !== audioJob) return;
+        }
+        if (hostPlatform() === 'ios') {
+            audioJob.objectUrl = URL.createObjectURL(audioBlob);
+            src = audioJob.objectUrl;
+        } else {
+            src = await getBase64Async(audioBlob);
         }
     } else if (typeof audioBlob === 'string') {
         src = audioBlob;
@@ -367,11 +379,16 @@ async function playAudioData(audioJob) {
     };
     audioElement.onended = () => finish();
     audioElement.onerror = () => finish(new Error('TTS audio playback failed'));
-    audioElement.oncanplay = () => {
+    audioElement.oncanplay = async () => {
+        if (currentAudioJob !== audioJob) return;
         audioElement.oncanplay = null;
         console.debug('Starting TTS playback');
-        audioElement.playbackRate = extension_settings.tts.playback_rate;
-        audioElement.play().catch(finish);
+        try {
+            audioElement.playbackRate = extension_settings.tts.playback_rate;
+            await audioElement.play();
+        } catch (error) {
+            finish(error);
+        }
     };
     audioElement.src = src;
 }
@@ -383,15 +400,17 @@ globalThis.tts_preview = function (id) {
         audio.play();
     }
     else {
-        ttsProvider.previewTtsVoice(id);
+        ttsProvider?.previewTtsVoice(id);
     }
 };
 
 async function onTtsVoicesClick() {
+    const provider = ttsProvider;
+    if (!provider) return;
     let popupText = '';
 
     try {
-        const voiceIds = await ttsProvider.fetchTtsVoiceObjects();
+        const voiceIds = await provider.fetchTtsVoiceObjects();
 
         for (const voice of voiceIds) {
             popupText += `
@@ -408,23 +427,22 @@ async function onTtsVoicesClick() {
         popupText = 'Could not load voices list. Check your API key.';
     }
 
-    callGenericPopup(popupText, POPUP_TYPE.TEXT, '', { allowVerticalScrolling: true });
+    if (provider === ttsProvider) {
+        callGenericPopup(popupText, POPUP_TYPE.TEXT, '', { allowVerticalScrolling: true });
+    }
 }
 
-function updateUiAudioPlayState() {
-    if (extension_settings.tts.enabled == true) {
-        $('#ttsExtensionMenuItem').show();
-        let img;
-        // Give user feedback that TTS is active by setting the stop icon if processing or playing
-        if (!audioElement.paused || isTtsProcessing()) {
-            img = 'fa-solid fa-stop-circle extensionsMenuExtensionButton';
-        } else {
-            img = 'fa-solid fa-circle-play extensionsMenuExtensionButton';
-        }
-        $('#tts_media_control').attr('class', img);
-    } else {
-        $('#ttsExtensionMenuItem').hide();
+function updatePlaybackState() {
+    schedulePlayback();
+    const menu = $('#ttsExtensionMenuItem');
+    if (!extension_settings.tts.enabled) {
+        menu.hide();
+        return;
     }
+    if (menu[0]?.style.display === 'none') menu.show();
+    const icon = !audioElement.paused || isTtsProcessing() ? 'fa-stop-circle' : 'fa-circle-play';
+    const control = $('#tts_media_control');
+    if (!control.hasClass(icon)) control.attr('class', `fa-solid ${icon} extensionsMenuExtensionButton`);
 }
 
 function onAudioControlClicked() {
@@ -433,12 +451,14 @@ function onAudioControlClicked() {
     // Not pausing, doing a full stop to anything TTS is doing. Better UX as pause is not as useful
     if (!audioElement.paused || isTtsProcessing()) {
         resetTtsPlayback();
-    } else if (context.chat.length > 0) {
+        return;
+    }
+    if (context.chat.length > 0) {
         // Default play behavior if not processing or playing is to play the last message.
         const id = context.chat.length - 1;
         processAndQueueTtsMessage(context.chat[id], id, { manual: true });
     }
-    updateUiAudioPlayState();
+    updatePlaybackState();
 }
 
 function addAudioControl() {
@@ -454,45 +474,34 @@ function addAudioControl() {
         </div>`);
     $('#ttsExtensionMenuItem').attr('title', 'TTS play/pause').on('click', onAudioControlClicked);
     $('#ttsExtensionNarrateAll').attr('title', 'Narrate all messages in the current chat. Includes user messages, excludes hidden comments.').on('click', playFullConversation);
-    updateUiAudioPlayState();
+    updatePlaybackState();
 }
 
 function completeCurrentAudioJob(audioJob) {
     if (currentAudioJob !== audioJob) {
         return;
     }
+    releaseAudioSource();
     audioQueueProcessorReady = true;
     currentAudioJob = null;
-    // updateUiPlayState();
-    wrapper.update();
+    void moduleWorker();
 }
 
 /**
- * Accepts an HTTP response containing audio/mpeg data, and puts the data as a Blob() on the queue for playback
- * @param {Response} response
- * @param {string} char
+ * @param {Response | string} response Audio response or a provider-owned URL.
  * @returns {Promise<{audioBlob: Blob|string, mimeType: string}>}
  */
-async function addAudioJob(response, char) {
-    let audioBlob, mimeType;
-    if (typeof response === 'string') {
-        audioBlob = response;
-        mimeType = '';
-    } else {
-        audioBlob = await response.blob();
-        if (!audioBlob.type.startsWith('audio/')) {
-            throw `TTS received HTTP response with invalid data format. Expecting audio/*, got ${audioBlob.type}`;
-        }
-        mimeType = audioBlob.type;
+async function readAudioResponse(response) {
+    if (typeof response === 'string') return { audioBlob: response, mimeType: '' };
+    const audioBlob = await response.blob();
+    if (!audioBlob.type.startsWith('audio/')) {
+        throw `TTS received HTTP response with invalid data format. Expecting audio/*, got ${audioBlob.type}`;
     }
-    audioJobQueue.push({ audioBlob, char });
-    console.debug('Pushed audio job to queue.');
-    return { audioBlob, mimeType };
+    return { audioBlob, mimeType: audioBlob.type };
 }
 
 async function processAudioJobQueue() {
-    // Nothing to do, audio not completed, or audio paused - stop processing.
-    if (audioJobQueue.length == 0 || !audioQueueProcessorReady || audioPaused) {
+    if (!canStartPlayback()) {
         return;
     }
     let audioJob;
@@ -500,8 +509,11 @@ async function processAudioJobQueue() {
         audioQueueProcessorReady = false;
         audioJob = audioJobQueue.shift();
         currentAudioJob = audioJob;
+        schedulePlayback();
+        resumeAudioProducer();
         await playAudioData(audioJob);
     } catch (error) {
+        if (currentAudioJob !== audioJob) return;
         handleTtsProviderError(error);
         completeCurrentAudioJob(audioJob);
     }
@@ -514,45 +526,60 @@ async function processAudioJobQueue() {
 let ttsJobQueue = [];
 let currentTtsJob; // Null if nothing is currently being processed
 
-function completeTtsJob() {
-    console.info(`Current TTS job for ${currentTtsJob?.name} completed.`);
-    currentTtsJob = null;
-}
-
-async function tts(text, voiceId, char, voiceMapKey = null) {
-    const messageId = currentTtsJob?.id ?? null;
+async function tts(job, text, voiceId, char, voiceMapKey = null) {
+    const messageId = job.id ?? null;
 
     await eventSource.emit(event_types.TTS_JOB_STARTED, { messageId, characterName: char, text, voiceId });
+    if (currentTtsJob !== job) return;
 
     async function processResponse(response) {
         // RVC injection
-        if (typeof globalThis.rvcVoiceConversion === 'function' && extension_settings.rvc.enabled)
+        if (typeof globalThis.rvcVoiceConversion === 'function' && extension_settings.rvc.enabled) {
             response = await globalThis.rvcVoiceConversion(response, char, text);
+            if (currentTtsJob !== job) return;
+        }
 
-        const audioResult = await addAudioJob(response, char);
+        const { audioBlob, mimeType } = await readAudioResponse(response);
+        if (currentTtsJob !== job) return;
+        audioJobQueue.push({ audioBlob, char });
+        // A stream or an event listener can stay pending after this chunk is ready.
+        schedulePlayback();
         await eventSource.emit(event_types.TTS_AUDIO_READY, {
             messageId,
             characterName: char,
             text,
-            audio: audioResult.audioBlob,
-            mimeType: audioResult.mimeType,
+            audio: audioBlob,
+            mimeType,
         });
     }
 
     // voiceMapKey can also include segment qualifiers, e.g. '{char} ("Quotes")'
-    let response = await ttsProvider.generateTts(text, voiceId, voiceMapKey);
+    const response = await ttsProvider.generateTts(text, voiceId, voiceMapKey);
+    if (currentTtsJob !== job) return;
 
     // If async generator, process every chunk as it comes in
     if (typeof response[Symbol.asyncIterator] === 'function') {
         for await (const chunk of response) {
+            if (currentTtsJob !== job) return;
             await processResponse(chunk);
+            if (currentTtsJob !== job) return;
+            // Pause before asking the iterator for another chunk. The next
+            // dequeue or an explicit reset wakes the sole active producer.
+            if (audioQueueFull()) {
+                await new Promise(resolve => {
+                    audioSpaceAvailable = resolve;
+                    void processAudioJobQueue();
+                });
+                if (currentTtsJob !== job) return;
+            }
         }
     } else {
         await processResponse(response);
     }
 
-    await eventSource.emit(event_types.TTS_JOB_COMPLETE, { messageId, characterName: char });
-    completeTtsJob();
+    if (currentTtsJob === job) {
+        await eventSource.emit(event_types.TTS_JOB_COMPLETE, { messageId, characterName: char });
+    }
 }
 
 function parseMessageSegments(text) {
@@ -619,20 +646,23 @@ function parseMessageSegments(text) {
 }
 
 async function processTtsQueue() {
-    // Called each moduleWorker iteration to pull chat messages from queue
-    if (currentTtsJob || ttsJobQueue.length <= 0 || audioPaused) {
+    if (!canStartSynthesis()) {
+        return;
+    }
+    if (!ttsProvider || ttsProviderState === 'failed') {
+        // A failed selection has no consumer. Never accumulate or replay stale narration on retry.
+        ttsJobQueue.length = 0;
         return;
     }
 
     console.debug('New message found, running TTS');
-    currentTtsJob = ttsJobQueue.shift();
+    const job = ttsJobQueue.shift();
+    currentTtsJob = job;
 
     try {
         // Handle segmented jobs that already have processed text
-        if (currentTtsJob.segmentType && currentTtsJob.segmentText) {
-            const char = currentTtsJob.name;
-            const segmentText = currentTtsJob.segmentText;
-            const segmentType = currentTtsJob.segmentType;
+        if (job.segmentType && job.segmentText) {
+            const { name: char, segmentText, segmentType } = job;
 
             console.log(`TTS (${segmentType}): ${segmentText}`);
 
@@ -658,12 +688,11 @@ async function processTtsQueue() {
 
             if (voiceMapEntry === DISABLED_VOICE_MARKER) {
                 const storageKey = `tts_disabled_warned_${char}`;
-                if (!accountStorage.getItem(storageKey) || currentTtsJob.manual) {
+                if (!accountStorage.getItem(storageKey) || job.manual) {
                     accountStorage.setItem(storageKey, 'true');
                     toastr.info(`TTS voice for ${char} is disabled.`);
                 }
-                currentTtsJob = null;
-                setTimeout(() => wrapper.update(), 0);
+                if (ttsJobQueue.length) setTimeout(moduleWorker, 0);
                 return;
             }
 
@@ -672,6 +701,7 @@ async function processTtsQueue() {
             }
 
             const voice = await ttsProvider.getVoice(voiceMapEntry);
+            if (currentTtsJob !== job) return;
             const voiceId = voice.voice_id;
             if (voiceId == null) {
                 toastr.error(`Specified voice for ${char} was not found. Check the TTS extension settings.`);
@@ -679,12 +709,12 @@ async function processTtsQueue() {
             }
 
             // Pass the full voiceMapKey (e.g., "User ("Quotes")") as well with character name
-            await tts(segmentText, voiceId, char, voiceMapKey);
+            await tts(job, segmentText, voiceId, char, voiceMapKey);
             return;
         }
 
         // Process unsegmented job (first time processing)
-        let text = extension_settings.tts.narrate_translated_only ? (currentTtsJob?.extra?.display_text || currentTtsJob.mes) : currentTtsJob.mes;
+        let text = extension_settings.tts.narrate_translated_only ? (job.extra?.display_text || job.mes) : job.mes;
 
         // Substitute macros
         text = substituteParams(text);
@@ -725,13 +755,14 @@ async function processTtsQueue() {
 
         if (typeof ttsProvider?.processText === 'function') {
             text = await ttsProvider.processText(text);
+            if (currentTtsJob !== job) return;
         }
 
         // Collapse newlines and spaces into single space
         text = text.replace(/\s+/g, ' ').trim();
 
         console.log(`TTS: ${text}`);
-        const char = currentTtsJob.name;
+        const char = job.name;
 
         // Remove character name from start of the line if power user setting is disabled
         if (char && !power_user.allow_name2_display) {
@@ -741,7 +772,6 @@ async function processTtsQueue() {
 
         if (!text) {
             console.warn('Got empty text in TTS queue job.');
-            completeTtsJob();
             return;
         }
 
@@ -750,7 +780,6 @@ async function processTtsQueue() {
 
         if (segments.length === 0) {
             console.warn('No valid segments found in text.');
-            completeTtsJob();
             return;
         }
 
@@ -760,21 +789,19 @@ async function processTtsQueue() {
                 name: char,
                 segmentType: segments[i].type,
                 segmentText: segments[i].text,
-                is_user: currentTtsJob.is_user,
-                mes: currentTtsJob.mes,
-                extra: currentTtsJob.extra,
-                id: currentTtsJob.id,
-                manual: currentTtsJob.manual,
+                id: job.id,
+                manual: job.manual,
             };
             ttsJobQueue.unshift(segmentJob);
         }
 
-        // Clear current job so the segmented jobs can be processed
-        currentTtsJob = null;
-
     } catch (error) {
-        handleTtsProviderError(error);
-        currentTtsJob = null;
+        if (currentTtsJob === job) handleTtsProviderError(error);
+    } finally {
+        if (currentTtsJob === job) {
+            currentTtsJob = null;
+            updatePlaybackState();
+        }
     }
 }
 
@@ -872,6 +899,7 @@ async function playFullConversation() {
     if (ttsJobQueue.length === 0) {
         return toastr.info('No messages to narrate.');
     }
+    updatePlaybackState();
 }
 
 globalThis.playFullConversation = playFullConversation;
@@ -964,18 +992,20 @@ function handleTtsProviderError(error) {
     console.error(error);
 }
 
-function onRefreshClick() {
-    Promise.all([
-        ttsProvider.onRefreshClick(),
-        // updateVoiceMap()
-    ]).then(() => {
-        extension_settings.tts[ttsProviderName] = ttsProvider.settings;
+async function onRefreshClick() {
+    const provider = ttsProvider;
+    if (ttsProviderState === 'loading') return;
+    if (!provider || ttsProviderState === 'failed') return loadTtsProvider(extension_settings.tts.currentProvider);
+    try {
+        await provider.onRefreshClick();
+        if (provider !== ttsProvider) return;
+        extension_settings.tts[ttsProviderName] = provider.settings;
         saveSettingsDebounced();
         setTtsStatus('Successfully applied settings', true);
         console.info(`Saved settings ${ttsProviderName} ${JSON.stringify(ttsProvider.settings)}`);
-        initVoiceMap();
-        updateVoiceMap();
-    }).catch(error => {
+        await initVoiceMap();
+    } catch (error) {
+        if (provider !== ttsProvider) return;
         if (isTtsWarning(error)) {
             setTtsWarningStatus(error);
             return;
@@ -984,14 +1014,19 @@ function onRefreshClick() {
         toastr.error(String(error));
         console.error(error);
         setTtsStatus(getTtsErrorMessage(error), false);
-    });
+    }
 }
 
 function onEnableClick() {
     extension_settings.tts.enabled = $('#tts_enabled').is(
         ':checked',
     );
-    updateUiAudioPlayState();
+    if (!extension_settings.tts.enabled && currentAudioJob) {
+        completeCurrentAudioJob(currentAudioJob);
+    } else {
+        updatePlaybackState();
+    }
+    if (extension_settings.tts.enabled && ttsProviderState === 'ready') void initVoiceMap().catch(handleTtsProviderError);
     saveSettingsDebounced();
     $('body').toggleClass('tts', extension_settings.tts.enabled);
 }
@@ -1092,41 +1127,71 @@ function updateRegexPatternWarning() {
 // TTS Provider //
 //##############//
 
+function clearTtsProvider() {
+    const previous = ttsProvider;
+    $('#tts_provider_settings, #tts_voicemap_block').empty();
+    voiceMapEntries = [];
+    voiceMap = {};
+    currentInitVoiceMapPromise = null;
+    ttsProvider = undefined;
+    ttsProviderName = undefined;
+    try {
+        previous?.dispose?.();
+    } catch (error) {
+        console.error('Failed to dispose TTS provider', error);
+    }
+}
+
 async function loadTtsProvider(provider) {
-    //Clear the current config and add new config
-    $('#tts_provider_settings').html('');
+    // A new selection owns the UI and its voice map, even while importing.
+    const generation = ++ttsProviderLoadGeneration;
+    ttsProviderState = 'loading';
+    clearTtsProvider();
+    let mounted = false;
+    try {
+        if (!provider) return;
 
-    if (!provider) {
-        return;
+        extension_settings.tts.currentProvider = provider;
+        const Provider = await loadTtsProviderClass(provider);
+        if (generation !== ttsProviderLoadGeneration) return;
+
+        const instance = new Provider();
+        ttsProviderName = provider;
+        ttsProvider = instance;
+        $('#tts_provider_settings').append(instance.settingsHtml);
+        mounted = true;
+        extension_settings.tts[provider] ??= {};
+        await instance.loadSettings(extension_settings.tts[provider]);
+        if (generation !== ttsProviderLoadGeneration) return;
+        await initVoiceMap();
+    } catch (error) {
+        if (generation !== ttsProviderLoadGeneration) return;
+        // Some providers bind their endpoint controls before checking connectivity.
+        // Keep the form editable and let Refresh retry initialization with the saved edits.
+        if (!mounted) clearTtsProvider();
+        ttsProviderState = 'failed';
+        ttsJobQueue.length = 0;
+        setTtsStatus(`Failed to load TTS provider ${provider}. ${getTtsErrorMessage(error)}`, false);
+        console.error('Failed to load TTS provider', provider, error);
+    } finally {
+        if (generation === ttsProviderLoadGeneration) {
+            if (ttsProviderState === 'loading') ttsProviderState = ttsProvider ? 'ready' : 'idle';
+            updatePlaybackState();
+        }
     }
-
-    // Init provider references
-    extension_settings.tts.currentProvider = provider;
-    ttsProviderName = provider;
-    ttsProvider = new ttsProviders[provider];
-
-    // Init provider settings
-    $('#tts_provider_settings').append(ttsProvider.settingsHtml);
-    if (!(ttsProviderName in extension_settings.tts)) {
-        console.warn(`Provider ${ttsProviderName} not in Extension Settings, initiatilizing provider in settings`);
-        extension_settings.tts[ttsProviderName] = {};
-    }
-    await ttsProvider.loadSettings(extension_settings.tts[ttsProviderName]);
-    await initVoiceMap();
 }
 
 function onTtsProviderChange() {
-    if (typeof ttsProvider?.dispose === 'function') {
-        ttsProvider.dispose();
-    }
+    if (isTtsProcessing()) resetTtsPlayback();
     const ttsProviderSelection = $('#tts_provider').val();
     extension_settings.tts.currentProvider = ttsProviderSelection;
     $('#playback_rate_block').toggle(extension_settings.tts.currentProvider !== 'System');
-    loadTtsProvider(ttsProviderSelection);
+    return loadTtsProvider(ttsProviderSelection);
 }
 
 // Ensure that TTS provider settings are saved to extension settings.
 export function saveTtsProviderSettings() {
+    if (!ttsProvider) return;
     extension_settings.tts[ttsProviderName] = ttsProvider.settings;
     updateVoiceMap();
     saveSettingsDebounced();
@@ -1175,14 +1240,13 @@ async function onMessageEvent(messageId, lastCharIndex) {
         }
     }
 
-    // clone message object, as things go haywire if message object is altered below (it's passed by reference)
-    const message = structuredClone(context.chat[messageId]);
-    const hashNew = getStringHash(message?.mes ?? '');
-
     // Ignore prompt-hidden messages
-    if (message.is_system) {
+    const source = context.chat[messageId];
+    if (!source || source.is_system) {
         return;
     }
+    const message = snapshotNarrationMessage(source);
+    const hashNew = getStringHash(message.mes ?? '');
 
     // if no new messages, or same message, or same message hash, do nothing
     if (hashNew === lastMessageHash) {
@@ -1203,13 +1267,11 @@ async function onMessageEvent(messageId, lastCharIndex) {
         message.mes.indexOf(lastMessage.mes) !== -1;
 
     // if last message within current message, message got extended. only send diff to TTS.
+    const snapshot = { ...message };
     if (isLastMessageInCurrent()) {
-        const tmp = structuredClone(message);
         message.mes = message.mes.replace(lastMessage.mes, '');
-        lastMessage = tmp;
-    } else {
-        lastMessage = structuredClone(message);
     }
+    lastMessage = snapshot;
 
     // We're currently swiping. Don't generate voice
     if (!message || message.mes === '...' || message.mes === '') {
@@ -1238,6 +1300,7 @@ async function onMessageEvent(messageId, lastCharIndex) {
     } else {
         processAndQueueTtsMessage(message, messageId, { manual: false });
     }
+    updatePlaybackState();
 }
 
 async function onMessageDeleted() {
@@ -1252,7 +1315,7 @@ async function onMessageDeleted() {
         return;
     }
     lastMessageHash = messageHash;
-    lastMessage = context.chat.length ? structuredClone(context.chat[context.chat.length - 1]) : null;
+    lastMessage = context.chat.length ? snapshotNarrationMessage(context.chat[context.chat.length - 1]) : null;
 
     // stop any tts playback since message might not exist anymore
     resetTtsPlayback();
@@ -1308,13 +1371,9 @@ async function onPeriodicMessageGenerationTick() {
 
     const lastMessageId = context.chat.length - 1;
 
-    // the last message was from the user
-    if (context.chat[lastMessageId].is_user) {
-        return;
-    }
-
-    const lastMessage = structuredClone(context.chat[lastMessageId]);
-    const lastMessageText = lastMessage?.mes ?? '';
+    const message = context.chat[lastMessageId];
+    if (!message || message.is_user) return;
+    const lastMessageText = message.mes ?? '';
 
     // look for double ending lines which should indicate the end of a paragraph
     let newLastPositionOfParagraphEnd = lastMessageText
@@ -1487,6 +1546,8 @@ class VoiceMapEntry {
  * @returns {Promise} A promise that resolves when the initialization is complete.
  */
 export async function initVoiceMap(unrestricted = false) {
+    const provider = ttsProvider;
+    if (!provider || ttsProviderState === 'failed') return;
     // Preventing parallel execution
     if (currentInitVoiceMapPromise) {
         return currentInitVoiceMapPromise;
@@ -1495,10 +1556,11 @@ export async function initVoiceMap(unrestricted = false) {
     currentInitVoiceMapPromise = (async () => {
         const initialChatId = getCurrentChatId();
         try {
-            await initVoiceMapInternal(unrestricted);
+            await initVoiceMapInternal(unrestricted, provider);
         } finally {
-            currentInitVoiceMapPromise = null;
+            if (provider === ttsProvider) currentInitVoiceMapPromise = null;
         }
+        if (provider !== ttsProvider) return;
         const currentChatId = getCurrentChatId();
 
         if (initialChatId !== currentChatId) {
@@ -1513,8 +1575,9 @@ export async function initVoiceMap(unrestricted = false) {
 /**
  * Init voiceMapEntries for character select list.
  * @param {boolean} unrestricted - If true, will include all characters in voiceMapEntries, even if they are not in the current chat.
+ * @param {object} provider The instance that owns this request.
  */
-async function initVoiceMapInternal(unrestricted) {
+async function initVoiceMapInternal(unrestricted, provider) {
     // Gate initialization if not enabled or TTS Provider not ready. Prevents error popups.
     const enabled = $('#tts_enabled').is(':checked');
     if (!enabled) {
@@ -1523,8 +1586,9 @@ async function initVoiceMapInternal(unrestricted) {
 
     // Keep errors inside extension UI rather than toastr. Toastr errors for TTS are annoying.
     try {
-        await ttsProvider.checkReady();
+        await provider.checkReady();
     } catch (error) {
+        if (provider !== ttsProvider) return;
         if (isTtsWarning(error)) {
             setTtsWarningStatus(error);
             return;
@@ -1535,6 +1599,7 @@ async function initVoiceMapInternal(unrestricted) {
         return;
     }
 
+    if (provider !== ttsProvider) return;
     setTtsStatus('TTS Provider Loaded', true);
 
     // Clear existing voiceMap state
@@ -1559,11 +1624,13 @@ async function initVoiceMapInternal(unrestricted) {
     // Get voiceIds from provider
     let voiceIdsFromProvider;
     try {
-        voiceIdsFromProvider = await ttsProvider.fetchTtsVoiceObjects();
+        voiceIdsFromProvider = await provider.fetchTtsVoiceObjects();
     }
     catch {
-        toastr.error('TTS Provider failed to return voice ids.');
+        if (provider === ttsProvider) toastr.error('TTS Provider failed to return voice ids.');
+        return;
     }
+    if (provider !== ttsProvider) return;
 
     // Build UI using VoiceMapEntry objects
     for (const character of characters) {
@@ -1615,7 +1682,7 @@ export async function init() {
         });
 
         $('#tts_voices').on('click', onTtsVoicesClick);
-        for (const provider in ttsProviders) {
+        for (const provider of getTtsProviderNames()) {
             $('#tts_provider').append($('<option />').val(provider).text(provider));
         }
         $('#tts_provider').on('change', onTtsProviderChange);
@@ -1630,7 +1697,6 @@ export async function init() {
             void initVoiceMap().catch(handleTtsProviderError);
         }
     });
-    setInterval(wrapper.update.bind(wrapper), UPDATE_INTERVAL); // Init depends on all the things
     eventSource.on(event_types.MESSAGE_SWIPED, resetTtsPlayback);
     eventSource.on(event_types.CHAT_CHANGED, onChatChanged);
     eventSource.on(event_types.MESSAGE_DELETED, onMessageDeleted);

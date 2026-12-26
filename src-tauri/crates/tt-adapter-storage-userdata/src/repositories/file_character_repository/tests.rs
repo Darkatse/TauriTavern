@@ -1164,6 +1164,30 @@ async fn v2_data_metadata_is_canonical_for_full_and_shallow_reads() {
 }
 
 #[tokio::test]
+async fn memory_pressure_releases_idle_snapshots_and_preserves_the_persistent_index() {
+    let temp = tempfile::tempdir().expect("create temp dir");
+    let repository = repository_for_root(temp.path()).await;
+    create_character(&repository, "Alice").await;
+    let first = repository.find_all().await.expect("build index");
+    let path = shallow_index_path(temp.path());
+    let bytes = fs::read(&path).await.expect("read index");
+
+    let busy = repository.shallow_index_cache.lock().await;
+    let snapshot = Arc::downgrade(busy.as_ref().expect("cached index"));
+    repository.release_memory_cache();
+    drop(busy);
+    let reader = snapshot.upgrade().expect("busy cache stays available");
+    repository.release_memory_cache();
+    drop(reader);
+    assert!(snapshot.upgrade().is_none());
+    assert_eq!(fs::read(&path).await.expect("preserve index"), bytes);
+
+    let reloaded = repository.find_all().await.expect("reload index");
+    assert_eq!(json!(first), json!(reloaded));
+    assert_eq!(fs::read(&path).await.expect("reuse index"), bytes);
+}
+
+#[tokio::test]
 async fn missing_chat_identity_is_stable_and_incompatible_index_is_rebuilt() {
     let temp = tempfile::tempdir().expect("create temp dir");
     let repository = repository_for_root(temp.path()).await;

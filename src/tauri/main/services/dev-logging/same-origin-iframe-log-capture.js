@@ -1,36 +1,13 @@
 // @ts-check
 
+import { consoleErrorDescription } from './frontend-error-origin.js';
+
 /** @typedef {(level: 'debug' | 'info' | 'warn' | 'error', message: string, target?: string) => void} PushFn */
 
-/**
- * @param {HTMLIFrameElement} iframe
- */
-function describeIframeTarget(iframe) {
-    const id = String(iframe.id || '').trim();
-    if (id) {
-        return `iframe#${id}`;
-    }
-
-    const name = String(iframe.name || '').trim();
-    if (name) {
-        return `iframe:${name}`;
-    }
-
-    const title = String(iframe.title || '').trim();
-    if (title) {
-        return `iframe:${title}`;
-    }
-
-    const src = String(iframe.getAttribute('src') || '').trim();
-    if (src) {
-        return `iframe:${src}`;
-    }
-
-    if (String(iframe.srcdoc || '').trim()) {
-        return 'iframe:srcdoc';
-    }
-
-    return 'iframe';
+/** @param {string} message */
+function redactFrameUrls(message) {
+    // Stack locations can contain inline documents, temporary blob IDs or signed URLs.
+    return message.replace(/(?:\b(?:blob:|data:|file:|[a-z][\w+.-]*:\/\/)|\/\/)\S+/gi, '[url]');
 }
 
 /**
@@ -47,25 +24,29 @@ function isSameOriginIframe(iframe) {
 /**
  * @param {object} options
  * @param {PushFn} options.push
+ * @param {(target: string, message: string, description: string) => void} options.reportError
  * @param {(args: any[]) => string} options.formatConsoleArgs
  * @param {() => boolean} options.isConsoleCaptureEnabled
  */
-export function createSameOriginIframeLogCapture({ push, formatConsoleArgs, isConsoleCaptureEnabled }) {
-    /** @type {WeakMap<Window, Partial<Record<keyof Console, (...args: any[]) => void>>>} */
-    const originalConsoleByWindow = new WeakMap();
-    /** @type {WeakSet<Window>} */
+export function createSameOriginIframeLogCapture({ push, reportError, formatConsoleArgs, isConsoleCaptureEnabled }) {
+    /** @type {WeakMap<HTMLIFrameElement, string>} */
+    const targets = new WeakMap();
+    let nextFrameId = 1;
+    // A navigation can reuse the WindowProxy, but it replaces the document and listeners.
+    /** @type {WeakMap<Document, Partial<Record<keyof Console, (...args: any[]) => void>>>} */
+    const originalConsoleByDocument = new WeakMap();
+    /** @type {WeakSet<Document>} */
     const errorCaptureInstalled = new WeakSet();
-    let observerInstalled = false;
 
     /**
      * @param {Window} win
-     * @param {() => string} getTarget
+     * @param {string} target
      */
-    function installErrorCapture(win, getTarget) {
-        if (errorCaptureInstalled.has(win)) {
+    function installErrorCapture(win, target) {
+        if (errorCaptureInstalled.has(win.document)) {
             return;
         }
-        errorCaptureInstalled.add(win);
+        errorCaptureInstalled.add(win.document);
 
         win.addEventListener('error', (event) => {
             const message = String(event?.message || 'Unknown error');
@@ -78,31 +59,26 @@ export function createSameOriginIframeLogCapture({ push, formatConsoleArgs, isCo
                     : typeof errorMessage === 'string'
                         ? `\n${errorMessage}`
                         : '';
-            push('error', `${message}${details}`, getTarget());
+            reportError(target, redactFrameUrls(`${message}${details}`), redactFrameUrls(message).slice(0, 3072));
         });
 
         win.addEventListener('unhandledrejection', (event) => {
             const reason = event?.reason;
             const stack = reason && typeof reason === 'object' ? reason.stack : null;
             const message = reason && typeof reason === 'object' ? reason.message : null;
-            if (typeof stack === 'string' && stack) {
-                push('error', `Unhandled rejection: ${stack}`, getTarget());
-                return;
-            }
-            if (typeof message === 'string' && message) {
-                push('error', `Unhandled rejection: ${message}`, getTarget());
-                return;
-            }
-            push('error', `Unhandled rejection: ${String(reason)}`, getTarget());
+            const details = typeof stack === 'string' && stack ? stack : String(message || reason);
+            const diagnostic = redactFrameUrls(`Unhandled rejection: ${details}`);
+            const description = typeof message === 'string' && message ? redactFrameUrls(message) : diagnostic;
+            reportError(target, diagnostic, `rejection:${description.slice(0, 3072)}`);
         });
     }
 
     /**
      * @param {Window} win
-     * @param {() => string} getTarget
+     * @param {string} target
      */
-    function patchConsole(win, getTarget) {
-        if (originalConsoleByWindow.has(win)) {
+    function patchConsole(win, target) {
+        if (originalConsoleByDocument.has(win.document)) {
             return;
         }
 
@@ -118,40 +94,42 @@ export function createSameOriginIframeLogCapture({ push, formatConsoleArgs, isCo
             warn: consoleRef.warn?.bind(consoleRef),
             error: consoleRef.error?.bind(consoleRef),
         };
-        originalConsoleByWindow.set(win, original);
+        originalConsoleByDocument.set(win.document, original);
 
         if (original.debug) {
             consoleRef.debug = (...args) => {
                 original.debug?.(...args);
-                push('debug', formatConsoleArgs(args), getTarget());
+                push('debug', redactFrameUrls(formatConsoleArgs(args)), target);
             };
         }
 
         if (original.log) {
             consoleRef.log = (...args) => {
                 original.log?.(...args);
-                push('info', formatConsoleArgs(args), getTarget());
+                push('info', redactFrameUrls(formatConsoleArgs(args)), target);
             };
         }
 
         if (original.info) {
             consoleRef.info = (...args) => {
                 original.info?.(...args);
-                push('info', formatConsoleArgs(args), getTarget());
+                push('info', redactFrameUrls(formatConsoleArgs(args)), target);
             };
         }
 
         if (original.warn) {
             consoleRef.warn = (...args) => {
                 original.warn?.(...args);
-                push('warn', formatConsoleArgs(args), getTarget());
+                push('warn', redactFrameUrls(formatConsoleArgs(args)), target);
             };
         }
 
         if (original.error) {
             consoleRef.error = (...args) => {
                 original.error?.(...args);
-                push('error', formatConsoleArgs(args), getTarget());
+                const message = redactFrameUrls(formatConsoleArgs(args));
+                const description = redactFrameUrls(consoleErrorDescription(args, message));
+                reportError(target, message, `console.error:${description.slice(0, 3072)}`);
             };
         }
     }
@@ -160,7 +138,7 @@ export function createSameOriginIframeLogCapture({ push, formatConsoleArgs, isCo
      * @param {Window} win
      */
     function restoreConsole(win) {
-        const original = originalConsoleByWindow.get(win);
+        const original = originalConsoleByDocument.get(win.document);
         const consoleRef = /** @type {Console | undefined} */ (/** @type {any} */ (win).console);
         if (!original || !consoleRef) {
             return;
@@ -172,7 +150,7 @@ export function createSameOriginIframeLogCapture({ push, formatConsoleArgs, isCo
         if (original.warn) consoleRef.warn = original.warn;
         if (original.error) consoleRef.error = original.error;
 
-        originalConsoleByWindow.delete(win);
+        originalConsoleByDocument.delete(win.document);
     }
 
     /**
@@ -183,22 +161,19 @@ export function createSameOriginIframeLogCapture({ push, formatConsoleArgs, isCo
             return;
         }
 
-        if (iframe.dataset.ttDevlogIframeHooked !== '1') {
-            iframe.dataset.ttDevlogIframeHooked = '1';
-            iframe.addEventListener('load', () => {
-                tryInstall(iframe);
-            });
-        }
-
         const win = iframe.contentWindow;
         if (!win || !iframe.contentDocument) {
             return;
         }
 
-        const getTarget = () => describeIframeTarget(iframe);
-        installErrorCapture(win, getTarget);
+        let target = targets.get(iframe);
+        if (!target) {
+            target = `iframe#${nextFrameId++}`;
+            targets.set(iframe, target);
+        }
+        installErrorCapture(win, target);
         if (isConsoleCaptureEnabled()) {
-            patchConsole(win, getTarget);
+            patchConsole(win, target);
         }
     }
 
@@ -222,38 +197,8 @@ export function createSameOriginIframeLogCapture({ push, formatConsoleArgs, isCo
         }
     }
 
-    function installObserver() {
-        if (observerInstalled) {
-            return;
-        }
-        observerInstalled = true;
-
-        const observer = new MutationObserver((mutations) => {
-            for (const mutation of mutations) {
-                for (const node of mutation.addedNodes) {
-                    if (node instanceof HTMLIFrameElement) {
-                        tryInstall(node);
-                        continue;
-                    }
-                    if (node instanceof HTMLElement) {
-                        for (const iframe of node.querySelectorAll('iframe')) {
-                            if (iframe instanceof HTMLIFrameElement) {
-                                tryInstall(iframe);
-                            }
-                        }
-                    }
-                }
-            }
-        });
-
-        observer.observe(document.documentElement, { childList: true, subtree: true });
-    }
-
     return Object.freeze({
-        install: () => {
-            installObserver();
-            scan();
-        },
+        tryInstall,
         scan,
         restore,
     });

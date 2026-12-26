@@ -2,7 +2,7 @@
 
 /**
  * @typedef {import('../../services/embedded-runtime/types.js').EmbeddedRuntimeSlot} EmbeddedRuntimeSlot
- * @typedef {{ status: 'pending' } | { status: 'ready'; blob: Blob } | { status: 'failed'; error: unknown }} SourceCapture
+ * @typedef {{ status: 'pending'; controller: AbortController } | { status: 'ready'; blob: Blob } | { status: 'failed'; error: unknown }} SourceCapture
  * @typedef {{ iframe: HTMLIFrameElement; src: string; srcdoc: string | null; capture: SourceCapture | null; ownedUrl: string }} IframeSource
  */
 
@@ -93,10 +93,11 @@ export function createManagedIframeSlot({
     /** @type {number} */
     let lastMeasuredHeight = 0;
 
-    /** @param {IframeSource} reading */
-    const captureBlob = async (reading) => {
+    /** @param {IframeSource} reading @param {AbortSignal} signal */
+    const captureBlob = async (reading, signal) => {
         try {
-            const response = await fetch(reading.src);
+            const response = await fetch(reading.src, { signal });
+            if (source !== reading) return;
             if (!response.ok) {
                 throw new Error(`Embedded iframe source(${id}): HTTP ${response.status}`);
             }
@@ -115,12 +116,12 @@ export function createManagedIframeSlot({
     };
 
     const releaseSource = () => {
+        if (source?.capture?.status === 'pending') source.capture.controller.abort();
         if (source?.ownedUrl) URL.revokeObjectURL(source.ownedUrl);
         source = null;
     };
 
-    const ensureSource = () => {
-        const iframe = findHostIframe(host);
+    const ensureSource = (iframe = findHostIframe(host)) => {
         if (!iframe) {
             if (source) return source;
             throw new Error(`createManagedIframeSlot(${id}): iframe is missing`);
@@ -134,9 +135,9 @@ export function createManagedIframeSlot({
         releaseSource();
         source = {
             iframe, src, srcdoc, ownedUrl: '',
-            capture: srcdoc === null && src.startsWith('blob:') ? { status: 'pending' } : null,
+            capture: srcdoc === null && src.startsWith('blob:') ? { status: 'pending', controller: new AbortController() } : null,
         };
-        if (source.capture) void captureBlob(source);
+        if (source.capture?.status === 'pending') void captureBlob(source, source.capture.controller.signal);
         return source;
     };
 
@@ -257,7 +258,7 @@ export function createManagedIframeSlot({
     const hydrate = () => {
         if (disposed || !host.isConnected) return;
         const existing = findHostIframe(host);
-        const current = ensureSource();
+        const current = ensureSource(existing);
         if (existing) {
             dropParkedManagedIframe(id);
             removePlaceholders();
@@ -287,11 +288,11 @@ export function createManagedIframeSlot({
         removePlaceholders();
     };
 
-    /** @param {string} reason */
-    const dehydrate = (reason) => {
+    /** @param {string} reason @param {number} [measuredHeight] */
+    const dehydrate = (reason, measuredHeight) => {
         if (disposed) return;
         const iframe = findHostIframe(host);
-        const current = ensureSource();
+        const current = ensureSource(iframe);
         if (iframe) dropParkedManagedIframe(id);
         if (iframe && current.capture && current.capture.status !== 'ready') {
             // Keep the live page until we have enough source data to restore it.
@@ -310,7 +311,7 @@ export function createManagedIframeSlot({
             }
         }
 
-        const height = iframe ? measureIframeHeight(iframe) : lastMeasuredHeight || 240;
+        const height = iframe ? measuredHeight ?? measureIframeHeight(iframe) : lastMeasuredHeight || 240;
         const obsolete = reason === 'budget' ? findHostGhostPlaceholder(host) : findHostBudgetPlaceholder(host);
         obsolete?.remove();
         const placeholder = reason === 'budget'
@@ -336,6 +337,11 @@ export function createManagedIframeSlot({
         iframeCount: 1,
         isResident: () => !disposed && host.isConnected && findHostIframe(host) !== null,
         canHydrate,
+        measureHeight: () => {
+            if (source?.capture && source.capture.status !== 'ready') return;
+            const iframe = findHostIframe(host);
+            return iframe ? measureIframeHeight(iframe) : undefined;
+        },
         refresh: () => {
             if (!disposed) ensureSource();
         },
