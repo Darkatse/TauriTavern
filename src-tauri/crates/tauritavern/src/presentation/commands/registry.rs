@@ -128,6 +128,7 @@ pub fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         super::runtime_paths_commands::pick_data_root,
         super::settings_commands::begin_settings_commit,
         super::settings_commands::append_settings_commit_chunk,
+        super::settings_commands::append_settings_commit_script,
         super::settings_commands::finish_settings_commit,
         super::settings_commands::abort_settings_commit,
         super::settings_commands::get_sillytavern_settings,

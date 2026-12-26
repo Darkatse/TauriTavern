@@ -200,6 +200,29 @@ pub async fn append_settings_commit_chunk(
 }
 
 #[tauri::command]
+pub async fn append_settings_commit_script(
+    session_id: String,
+    offset: u64,
+    key: String,
+    max_frame_bytes: usize,
+    app_state: State<'_, Arc<AppState>>,
+    host_resources: State<'_, Arc<HostResourceService>>,
+) -> Result<u64, CommandError> {
+    app_state
+        .services
+        .settings_service
+        .append_startup_script(
+            host_resources.inner(),
+            &session_id,
+            offset,
+            &key,
+            max_frame_bytes,
+        )
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
 pub async fn finish_settings_commit(
     session_id: String,
     expected_size: u64,

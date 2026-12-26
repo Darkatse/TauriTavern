@@ -73,6 +73,25 @@ test('iOS mounts deferred history attachments without waiting for playback or im
     expect(photo.classList.contains('error')).toBe(false);
 });
 
+test('iOS defers inline history images without changing the newest message or explicit loading policies', async () => {
+    const { window, script } = await openFrontend(HOSTS.ios);
+    const inline = '![inline](/img/empty.png)';
+    script.chat.push(
+        message(inline),
+        message('<img src="/img/empty.png" loading="eager" decoding="sync">'),
+        message(inline),
+    );
+    await script.printMessages();
+    const [history, eager, latest] = window.document.querySelectorAll('#chat .mes_text img');
+    expect(history.getAttribute('loading')).toBe('lazy');
+    expect(history.getAttribute('decoding')).toBe('async');
+    expect(history.getAttribute('src')).toBe(latest.getAttribute('src'));
+    expect(eager.getAttribute('loading')).toBe('eager');
+    expect(eager.getAttribute('decoding')).toBe('sync');
+    expect(latest.hasAttribute('loading')).toBe(false);
+    expect(script.chat[0].mes).toBe(inline);
+});
+
 test('iOS resumes an active history video after a message redraw and leaves other videos deferred', async () => {
     const { window, script } = await openFrontend(HOSTS.ios);
     const media = ['playing', 'idle'].map(id => ({ type: 'video', url: 'data:video/mp4;base64,#' + id }));

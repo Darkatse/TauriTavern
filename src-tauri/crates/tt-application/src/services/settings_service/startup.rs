@@ -21,6 +21,8 @@ struct StartupSettingsDto {
 struct DeferredScript {
     path: Vec<usize>,
     key: String,
+    #[serde(rename = "byteLength")]
+    byte_length: usize,
 }
 
 impl SettingsService {
@@ -51,6 +53,30 @@ impl SettingsService {
             "Published startup script resources"
         );
         Ok(bytes)
+    }
+
+    /// Append the immutable JSON string, including its quotes and escapes. The
+    /// repository checks each frame limit and offset just as for an IPC chunk.
+    pub async fn append_startup_script(
+        &self,
+        resources: &HostResourceService,
+        session_id: &str,
+        mut offset: u64,
+        key: &str,
+        max_frame_bytes: usize,
+    ) -> Result<u64, ApplicationError> {
+        if max_frame_bytes < 4 {
+            return Err(ApplicationError::ValidationError(
+                "Invalid settings frame limit".into(),
+            ));
+        }
+        let bytes = resources.startup_script(key).ok_or_else(|| {
+            ApplicationError::NotFound("Saved script source expired; reload settings".into())
+        })?;
+        for chunk in bytes.chunks(max_frame_bytes) {
+            offset = self.append_commit(session_id, offset, chunk).await?;
+        }
+        Ok(offset)
     }
 }
 
@@ -149,7 +175,11 @@ fn project(settings: &mut String) -> (Vec<DeferredScript>, HashMap<String, Vec<u
         cursor = start + raw.len();
         let key = Uuid::new_v4().simple().to_string();
         sources.insert(key.clone(), raw.as_bytes().to_vec());
-        scripts.push(DeferredScript { path, key });
+        scripts.push(DeferredScript {
+            path,
+            key,
+            byte_length: raw.len(),
+        });
     }
     projected.push_str(&settings[cursor..]);
     *settings = projected;

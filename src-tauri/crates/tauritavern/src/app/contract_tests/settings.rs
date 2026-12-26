@@ -107,6 +107,62 @@ async fn startup_settings_reference_survives_cache_release_and_snapshot_restore(
 }
 
 #[tokio::test]
+async fn referenced_script_commit_writes_original_json_and_rejects_expired_or_unknown_sources() {
+    use tt_adapter_media::FilesystemHostResourceStore;
+    use tt_application::services::host_resource_service::HostResourceService;
+
+    let temp = tempfile::tempdir().unwrap();
+    let service = settings_service(temp.path());
+    let resources = HostResourceService::new(
+        false,
+        Arc::new(FilesystemHostResourceStore::from_data_root(temp.path())),
+    );
+    let raw = format!(r#""{}世界\ud800""#, "QUJD".repeat(10_000));
+    let original = r#"{"extension_settings":{"tavern_helper":{"script":{"scripts":[{"type":"script","enabled":false,"content":SOURCE}]}}}}"#.replace("SOURCE", &raw);
+    commit(&service, &original).await;
+    let snapshot = service.get_startup_settings(&resources).await.unwrap();
+    let data: Value = serde_json::from_slice(&snapshot).unwrap();
+    let source = &data["deferredScripts"][0];
+    let key = source["key"].as_str().unwrap();
+    let revision = serde_json::from_value(data["tauritavern_settings_revision"].clone()).unwrap();
+    let session = service.begin_commit(Some(revision)).await.unwrap();
+    let id = &session.session_id;
+    let prefix = br#"{"extension_settings":{"tavern_helper":{"script":{"scripts":[{"name":"renamed","enabled":true,"type":"script","content":"#;
+    let suffix = br#", "opaque":{"content":null}}]}}}}"#;
+    let offset = service.append_commit(id, 0, prefix).await.unwrap();
+    let end = service
+        .append_startup_script(&resources, id, offset, key, 4096)
+        .await
+        .unwrap();
+    assert_eq!(end - offset, source["byteLength"].as_u64().unwrap());
+    let total = service.append_commit(id, end, suffix).await.unwrap();
+    service.finish_commit(id, total).await.unwrap();
+    let saved = read_settings(&service).await;
+    assert!(saved.contains(&raw));
+    assert!(saved.contains(r#""name":"renamed""#));
+    assert!(saved.contains(r#""opaque":{"content":null}"#));
+
+    let pending = service.begin_commit(None).await.unwrap();
+    let id = &pending.session_id;
+    let offset = service.append_commit(id, 0, prefix).await.unwrap();
+    assert!(
+        service
+            .append_startup_script(&resources, id, offset, "unknown", 4096)
+            .await
+            .is_err()
+    );
+    resources.clear_startup_scripts();
+    assert!(
+        service
+            .append_startup_script(&resources, id, offset, key, 4096)
+            .await
+            .is_err()
+    );
+    service.abort_commit(id).await.unwrap();
+    assert_eq!(read_settings(&service).await, saved);
+}
+
+#[tokio::test]
 async fn restoring_a_snapshot_that_cannot_be_split_changes_nothing() {
     let temp = tempfile::tempdir().expect("create temp dir");
     let service = settings_service(temp.path());

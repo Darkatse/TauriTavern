@@ -24,8 +24,6 @@ dialog {
     /* Overflow visible so elements (like toasts) can appear outside of the dialog. '.popup-body' is hiding overflow for the real content. */
     overflow: visible;
 
-    /* Fix weird animation issue with font-scaling during popup open */
-    backface-visibility: hidden;
     -webkit-font-smoothing: subpixel-antialiased;
 
     /* Variables setup */
@@ -83,6 +81,12 @@ dialog {
     text-align: start;
 }
 
+/* Only retain a separate layer for the font scaling workaround during motion. */
+.popup[opening],
+.popup[closing] {
+    backface-visibility: hidden;
+}
+
 /* Opening animation */
 .popup[opening] {
     animation: pop-in var(--popup-animation-speed) ease-in-out;
@@ -108,7 +112,8 @@ dialog {
     background-color: var(--black30a);
 }
 
-body.no-blur .popup[open]::backdrop {
+body.no-blur .popup[open]::backdrop,
+:root[data-tt-page-hidden] .popup[open]::backdrop {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
 }

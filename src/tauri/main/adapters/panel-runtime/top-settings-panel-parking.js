@@ -295,30 +295,61 @@ export function installTopSettingsPanelParking({ manager }) {
     return { pinnedSelectors: leftNavPinnedSelectors };
 }
 
-// Character rows remain queryable while the drawer is closed. Release only the
-// host's local thumbnail, keeping plugin replacements and new list renders intact.
+// Only first-party lazy list thumbnails. In particular, group_avatar_preview,
+// editable images and chat avatars have consumers that read their live URL.
+const avatarListImages = [
+    '#rm_print_characters_block > .character_select > .avatar > img',
+    '#rm_group_members > .group_member > .avatar > img',
+    '#rm_group_add_members > .group_member > .avatar > img',
+    '#user_avatar_block > .avatar-container > .avatar > img',
+].join(', ');
+
 /** @param {HTMLElement} panel */
-function bindCharacterThumbnails(panel) {
+function bindListThumbnails(panel) {
     /** @type {WeakMap<HTMLImageElement, string>} */
     const sources = new WeakMap();
     /** @param {boolean} open */
     function sync(open) {
-        for (const image of panel.querySelectorAll('#rm_print_characters_block > .character_select > .avatar > img')) {
+        for (const image of panel.querySelectorAll(avatarListImages)) {
             if (!(image instanceof HTMLImageElement)) continue;
             const src = image.getAttribute('src');
             if (open) {
                 const previous = sources.get(image);
                 if (previous && src === null && !image.hasAttribute('srcset')) image.setAttribute('src', previous);
                 sources.delete(image);
-            } else if (src?.startsWith('/thumbnail?type=avatar&') && !image.hasAttribute('srcset')) {
+            } else if ((src?.startsWith('/thumbnail?type=avatar&') || src?.startsWith('/thumbnail?type=persona&'))
+                && image.getAttribute('loading') === 'lazy' && !image.hasAttribute('srcset')) {
                 sources.set(image, src);
                 image.removeAttribute('src');
             }
         }
     }
-    const unsubscribe = subscribeDrawerState(panel, () => sync(isTopLevelDrawerOpen(panel)));
-    sync(isTopLevelDrawerOpen(panel));
-    return () => { unsubscribe(); sync(true); };
+    function project() {
+        if (isTopLevelDrawerOpen(panel)) sync(true);
+        // display remains visible until the last frame of a discrete close.
+        else if (getComputedStyle(panel).display === 'none') sync(false);
+    }
+    /** @param {TransitionEvent} event */
+    function onTransitionEnd(event) {
+        if (event.target === panel && event.propertyName === 'display' && !isTopLevelDrawerOpen(panel)) project();
+    }
+    const unsubscribe = subscribeDrawerState(panel, project);
+    panel.addEventListener('transitionend', onTransitionEnd);
+    project();
+    return () => {
+        unsubscribe();
+        panel.removeEventListener('transitionend', onTransitionEnd);
+        sync(true);
+    };
+}
+
+// Image residency is independent of DOM parking. Leave the original rows,
+// their listeners and the drawer itself available even with parking disabled.
+export function installDrawerThumbnailRelease() {
+    const unsubscribers = Array.from(document.querySelectorAll('#right-nav-panel, #PersonaManagement'))
+        .filter(panel => panel instanceof HTMLElement)
+        .map(bindListThumbnails);
+    return () => { for (const unsubscribe of unsubscribers) unsubscribe(); };
 }
 
 // Hide only pre-existing, unfocused SillyTavern popouts while a transient drawer
@@ -354,8 +385,6 @@ export function installDrawerPopoutParking() {
     }
 
     const unsubscribers = panels.map(panel => subscribeDrawerState(panel, project));
-    const characters = panels.find(panel => panel.id === 'right-nav-panel');
-    if (characters) unsubscribers.push(bindCharacterThumbnails(characters));
     project();
     return () => {
         for (const unsubscribe of unsubscribers) unsubscribe();

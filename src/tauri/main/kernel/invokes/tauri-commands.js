@@ -226,6 +226,7 @@ export {};
  *   | 'save_theme'
  *   | 'begin_settings_commit'
  *   | 'append_settings_commit_chunk'
+ *   | 'append_settings_commit_script'
  *   | 'finish_settings_commit'
  *   | 'abort_settings_commit'
  *   | 'set_image_metadata_folder_thumbnails'

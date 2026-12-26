@@ -42,8 +42,9 @@ function contentId(content) {
 /** @param {HTMLElement | null} control @param {HTMLElement} content @param {boolean} open */
 function projectDisclosure(control, content, open) {
     if (!control || !isInstance(content)) return;
-    control.setAttribute('aria-controls', contentId(content));
-    control.setAttribute('aria-expanded', String(open));
+    const id = contentId(content);
+    if (control.getAttribute('aria-controls') !== id) control.setAttribute('aria-controls', id);
+    if (control.getAttribute('aria-expanded') !== String(open)) control.setAttribute('aria-expanded', String(open));
 }
 
 /** @param {HTMLElement} panel */
@@ -217,10 +218,25 @@ function initializeDrawer(element) {
     if (element.matches('.inline-drawer')) initializeInlineDrawer(element);
 }
 
-/** @param {Element} root */
-function initializeSubtree(root) {
-    initializeDrawer(root);
-    root.querySelectorAll('.drawer, .inline-drawer').forEach(initializeDrawer);
+const drawerSelector = '.drawer, .inline-drawer';
+
+/** @param {MutationRecord[]} mutations */
+function discoverDrawers(mutations) {
+    // A plugin can mount hundreds of controls under one inline drawer in one
+    // task. Project its final state once, without replaying disclosure writes.
+    const drawers = new Set();
+    for (const { addedNodes } of mutations) {
+        for (const node of addedNodes) {
+            if (!isElement(node) || !node.isConnected) continue;
+            const owner = node.parentElement?.closest(drawerSelector);
+            if (owner) drawers.add(owner);
+            if (node.matches(drawerSelector)) drawers.add(node);
+            if (node.firstElementChild) {
+                for (const drawer of node.querySelectorAll(drawerSelector)) drawers.add(drawer);
+            }
+        }
+    }
+    drawers.forEach(initializeDrawer);
 }
 
 /** Discover instances; observe only their state-bearing elements, including moved panels. */
@@ -238,16 +254,7 @@ export function initDrawers() {
             projectInlineDrawer(drawer, parts);
         }
     });
-    initializeSubtree(document.body);
-    const discoveryObserver = new MutationObserver(mutations => {
-        for (const { addedNodes } of mutations) {
-            for (const node of addedNodes) {
-                if (!isElement(node)) continue;
-                const drawer = node.parentElement?.closest('.drawer, .inline-drawer');
-                if (drawer) initializeDrawer(drawer);
-                initializeSubtree(node);
-            }
-        }
-    });
+    document.body.querySelectorAll(drawerSelector).forEach(initializeDrawer);
+    const discoveryObserver = new MutationObserver(discoverDrawers);
     discoveryObserver.observe(document.body, { childList: true, subtree: true });
 }

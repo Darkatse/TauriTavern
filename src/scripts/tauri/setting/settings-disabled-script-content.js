@@ -3,6 +3,7 @@
 import { gunzipSync, gzipSync } from '../../../lib.js';
 import { invoke } from '../../../tauri-bridge.js';
 import { hostPlatform } from '../../util/host-identity.js';
+import { bindScriptSource } from './settings-persistence.js';
 
 const MIN_CONTENT_LENGTH = 16_384;
 const MAX_DECODED_CHUNK = 16_384;
@@ -10,7 +11,7 @@ const utf8Decoder = new TextDecoder('utf-8', { ignoreBOM: true });
 const SCRIPT_RESOURCE = 'tauri://localhost/_tt/settings/script';
 const SCRIPT_HEADER = 'X-TauriTavern-Script';
 
-/** @typedef {{ path: number[], key: string }} DeferredScript */
+/** @typedef {{ path: number[], key: string, byteLength: number }} DeferredScript */
 
 /** An extension can read content synchronously from the first settings event. @param {string} key */
 function readScript(key) {
@@ -101,25 +102,25 @@ function unpackContent(packed) {
 }
 
 /**
- * A script has exactly one source: a page resource, packed local bytes or a live value.
+ * Keep the original Rust source for saving even after the first public read.
+ * A local edit replaces that source without reading it first.
  * @param {Record<string, any>} script
- * @param {string | null} [key]
+ * @param {DeferredScript} [reference]
  */
-function installScriptContent(script, key = null) {
+function installScriptContent(script, reference) {
+    let key = reference?.key;
     let enabled = script.enabled;
     let packed = key ? null : packContent(script.content);
     /** @type {any} */
     let activeContent = null;
 
     function releaseSource() {
-        if (!key) return;
-        const savedKey = key;
-        key = null;
+        if (!reference) return;
         // Failed cleanup only retains the original bytes until the next page load.
         try {
             const request = new XMLHttpRequest();
             request.open('DELETE', SCRIPT_RESOURCE, true);
-            request.setRequestHeader(SCRIPT_HEADER, savedKey);
+            request.setRequestHeader(SCRIPT_HEADER, reference.key);
             request.send();
         } catch {
             console.warn('Saved script resource retained until reload');
@@ -131,7 +132,7 @@ function installScriptContent(script, key = null) {
         const value = readScript(key);
         if (enabled === false) packed = packContent(value);
         else activeContent = value;
-        releaseSource();
+        key = undefined;
         return value;
     }
 
@@ -143,9 +144,12 @@ function installScriptContent(script, key = null) {
             packed = enabled === false && typeof value === 'string' && value.length >= MIN_CONTENT_LENGTH
                 ? packContent(value) : null;
             activeContent = packed ? null : value;
-            releaseSource();
+            key = undefined;
+            detach?.();
         },
     });
+
+    const detach = reference && bindScriptSource(script, reference, releaseSource);
 
     Object.defineProperty(script, 'enabled', {
         enumerable: true,
@@ -157,7 +161,7 @@ function installScriptContent(script, key = null) {
             if (enabled === false && value !== false && (key || packed)) {
                 activeContent = key ? readScript(key) : readContent();
                 packed = null;
-                releaseSource();
+                key = undefined;
             } else if (enabled !== false && value === false && typeof activeContent === 'string') {
                 if (activeContent.length >= MIN_CONTENT_LENGTH) {
                     packed = packContent(activeContent);
@@ -184,7 +188,9 @@ export function parseSettingsSnapshot(serializedSettings, deferredScripts = []) 
         return value;
     });
     const bindings = new Map();
-    for (const { path, key } of deferredScripts) {
+    const keys = new Set();
+    for (const reference of deferredScripts) {
+        const { path, key, byteLength } = reference;
         let item = settings.extension_settings?.tavern_helper?.script;
         for (const index of path) {
             if (!Array.isArray(item?.scripts) || !Number.isSafeInteger(index) || index < 0) {
@@ -193,11 +199,13 @@ export function parseSettingsSnapshot(serializedSettings, deferredScripts = []) 
             item = item.scripts[index];
         }
         if (item?.type !== 'script' || typeof item.enabled !== 'boolean' || item.content !== null
-            || !/^[a-f0-9]{32}$/.test(key) || bindings.has(item)) {
+            || !/^[a-f0-9]{32}$/.test(key) || bindings.has(item) || keys.has(key)
+            || !Number.isSafeInteger(byteLength) || byteLength < 2) {
             throw new Error('Inconsistent startup script reference');
         }
-        bindings.set(item, key);
+        keys.add(key);
+        bindings.set(item, reference);
     }
-    for (const [item, key] of bindings) installScriptContent(item, key);
+    for (const [item, reference] of bindings) installScriptContent(item, reference);
     return settings;
 }

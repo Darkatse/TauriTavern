@@ -2,7 +2,7 @@
 
 /**
  * @typedef {import('../../services/embedded-runtime/types.js').EmbeddedRuntimeSlot} EmbeddedRuntimeSlot
- * @typedef {{ status: 'pending' } | { status: 'ready'; blob: Blob } | { status: 'failed'; error: unknown }} SourceCapture
+ * @typedef {{ status: 'pending'; controller: AbortController } | { status: 'ready'; blob: Blob } | { status: 'failed'; error: unknown }} SourceCapture
  * @typedef {{ iframe: HTMLIFrameElement; src: string; srcdoc: string | null; capture: SourceCapture | null; ownedUrl: string }} IframeSource
  */
 
@@ -93,10 +93,11 @@ export function createManagedIframeSlot({
     /** @type {number} */
     let lastMeasuredHeight = 0;
 
-    /** @param {IframeSource} reading */
-    const captureBlob = async (reading) => {
+    /** @param {IframeSource} reading @param {AbortSignal} signal */
+    const captureBlob = async (reading, signal) => {
         try {
-            const response = await fetch(reading.src);
+            const response = await fetch(reading.src, { signal });
+            if (source !== reading) return;
             if (!response.ok) {
                 throw new Error(`Embedded iframe source(${id}): HTTP ${response.status}`);
             }
@@ -115,6 +116,7 @@ export function createManagedIframeSlot({
     };
 
     const releaseSource = () => {
+        if (source?.capture?.status === 'pending') source.capture.controller.abort();
         if (source?.ownedUrl) URL.revokeObjectURL(source.ownedUrl);
         source = null;
     };
@@ -134,9 +136,9 @@ export function createManagedIframeSlot({
         releaseSource();
         source = {
             iframe, src, srcdoc, ownedUrl: '',
-            capture: srcdoc === null && src.startsWith('blob:') ? { status: 'pending' } : null,
+            capture: srcdoc === null && src.startsWith('blob:') ? { status: 'pending', controller: new AbortController() } : null,
         };
-        if (source.capture) void captureBlob(source);
+        if (source.capture?.status === 'pending') void captureBlob(source, source.capture.controller.signal);
         return source;
     };
 

@@ -6001,7 +6001,8 @@ body:not(.caption) .mes_img_caption {
 
 /* Suspend only host decoration while the WebView is hidden. Leave drawer transitions,
    extension animations and message/swipe completion events on their original clocks. */
-:root[data-tt-page-hidden] :is(#chat, #send_form, #top-bar, #top-settings-holder > .drawer > .drawer-content, .streaming-display) {
+:root[data-tt-page-hidden] :is(#chat, #send_form, #top-bar, #top-settings-holder > .drawer > .drawer-content, .streaming-display, #options, #extensionsMenu, .popup .popper-modal, .tt-chat-input-editor),
+:root[data-tt-page-hidden] .tt-chat-input-editor::backdrop {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
 }

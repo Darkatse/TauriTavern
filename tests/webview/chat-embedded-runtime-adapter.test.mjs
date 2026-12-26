@@ -258,10 +258,14 @@ for (const change of ['replacement', 'source attributes']) {
         const oldRead = Promise.withResolvers();
         const newRead = Promise.withResolvers();
         const nativeFetch = window.fetch.bind(window);
-        rs.spyOn(window, 'fetch').mockImplementation(url => {
-            if (url === 'blob:old') return oldRead.promise;
+        let oldSignal;
+        rs.spyOn(window, 'fetch').mockImplementation((url, options) => {
+            if (url === 'blob:old') {
+                oldSignal = options.signal;
+                return oldRead.promise;
+            }
             if (url === 'blob:new') return newRead.promise;
-            return nativeFetch(url);
+            return nativeFetch(url, options);
         });
         const chat = createChat();
         const { message, wrapper, iframe } = createJsrMessage({ orphaned: true });
@@ -280,10 +284,13 @@ for (const change of ['replacement', 'source attributes']) {
             current.src = 'blob:new';
             if (change === 'replacement') iframe.replaceWith(current);
             await nextTask();
+            expect(oldSignal.aborted).toBe(true);
             newRead.resolve(fetched('<p>new</p>'));
             await nextTask();
-            oldRead.resolve(fetched('<p>old</p>'));
+            const staleBody = rs.fn(async () => new Blob(['old']));
+            oldRead.resolve({ ok: true, blob: staleBody });
             await nextTask();
+            expect(staleBody).not.toHaveBeenCalled();
             rs.advanceTimersToNextFrame();
 
             current.remove();

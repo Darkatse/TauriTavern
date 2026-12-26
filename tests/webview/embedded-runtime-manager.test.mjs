@@ -85,6 +85,32 @@ test('EmbeddedRuntimeManager enforces budgets and chooses a stable active set', 
     expect(snap.activeIframes).toBe(1);
 });
 
+test('first reconciliation keeps the page scrolled into view after registration', () => {
+    rs.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
+    cleanups.push(installHostIdentity(HOSTS.ios));
+    const root = document.createElement('div');
+    root.style.cssText = 'width:300px;height:200px;overflow:auto';
+    root.innerHTML = '<div style="height:800px"></div><div><iframe style="height:150px;width:200px"></iframe></div>';
+    document.body.append(root);
+    const host = root.lastElementChild;
+    const iframe = host.querySelector('iframe');
+    const page = iframe.contentDocument;
+    const profile = resolveEmbeddedRuntimeProfile('auto');
+    const manager = createEmbeddedRuntimeManager({ root, profile });
+    const slot = createManagedIframeSlot({
+        id: 'tail', kind: profile.parkWhenHiddenKinds[0], host,
+        maxSoftParkedIframes: profile.maxSoftParkedIframes, softParkTtlMs: profile.softParkTtlMs,
+        onSourceSettled: () => manager.invalidate('tail'),
+    });
+    manager.register(slot);
+    cleanups.push(() => manager.unregister(slot.id));
+    root.scrollTop = root.scrollHeight;
+    rs.advanceTimersToNextFrame();
+    expect(host.querySelector('iframe')).toBe(iframe);
+    expect(iframe.contentDocument).toBe(page);
+    expect(manager.getPerfSnapshot()).toMatchObject({ activeIframes: 1, inViewport: 1 });
+});
+
 test('EmbeddedRuntimeManager invalidate() forces a re-hydrate for active candidates', async () => {
     let ts = 0;
     const now = () => (ts += 1);

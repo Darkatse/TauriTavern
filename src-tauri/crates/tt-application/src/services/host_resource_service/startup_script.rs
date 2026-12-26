@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use http::header::{CONTENT_LENGTH, CONTENT_TYPE};
 use http::{HeaderValue, Method, Request, StatusCode};
@@ -15,7 +15,7 @@ pub(super) struct StartupScripts(Mutex<Page>);
 #[derive(Default)]
 struct Page {
     generation: u64,
-    scripts: Option<HashMap<String, Vec<u8>>>,
+    scripts: Option<HashMap<String, Arc<Vec<u8>>>>,
 }
 
 impl HostResourceService {
@@ -44,14 +44,28 @@ impl HostResourceService {
                 "Startup settings page changed or already loaded".into(),
             ));
         }
-        page.scripts = Some(scripts);
+        page.scripts = Some(
+            scripts
+                .into_iter()
+                .map(|(key, bytes)| (key, Arc::new(bytes)))
+                .collect(),
+        );
         Ok(())
+    }
+
+    pub(crate) fn startup_script(&self, key: &str) -> Option<Arc<Vec<u8>>> {
+        self.startup_scripts.lookup(key)
     }
 }
 
 impl StartupScripts {
+    fn lookup(&self, key: &str) -> Option<Arc<Vec<u8>>> {
+        let page = self.0.lock().expect("startup scripts");
+        page.scripts.as_ref()?.get(key).cloned()
+    }
+
     pub(super) fn serve(&self, request: &Request<Vec<u8>>) -> HostResourceResponse {
-        // Keep capabilities out of URLs and logs. Only the IPC response carries real keys.
+        // Keep capabilities out of URLs and logs. The IPC response issues the keys.
         let missing = || response::error(StatusCode::NOT_FOUND, "Unknown script resource");
         let Some(key) = request
             .headers()
@@ -63,14 +77,13 @@ impl StartupScripts {
         let bytes = match *request.method() {
             Method::GET if key == "probe" => br#""tt-script-v1""#.to_vec(),
             Method::GET => {
-                let page = self.0.lock().expect("startup scripts");
-                let Some(bytes) = page.scripts.as_ref().and_then(|scripts| scripts.get(key)) else {
+                let Some(bytes) = self.lookup(key) else {
                     return missing();
                 };
-                bytes.clone()
+                bytes.as_ref().clone()
             }
             Method::DELETE => {
-                // Acknowledge only after a successful decode or explicit replacement.
+                // A replacement can release the source after all captured saves finish.
                 let mut page = self.0.lock().expect("startup scripts");
                 if let Some(scripts) = &mut page.scripts {
                     scripts.remove(key);

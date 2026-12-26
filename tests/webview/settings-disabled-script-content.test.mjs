@@ -9,7 +9,7 @@ test('projected scripts keep inline assets and edits intact, and a missing sourc
     await startHost();
     const { parseSettingsSnapshot } = await load('scripts/tauri/setting/settings-disabled-script-content.js');
     const { captureSettingsSaveState, saveSettingsSnapshot } = await load('scripts/tauri/setting/settings-persistence.js');
-    const references = [0, 1, 2, 3, 4].map(index => ({ path: [0, index], key: String(index).repeat(32) }));
+    const references = [0, 1, 2, 3, 4].map(index => ({ path: [0, index], key: String(index).repeat(32), byteLength: 2 }));
     const scripts = references.map((_, index) => ({ id: 'same', type: 'script', enabled: index >= 3, content: null, extra: { keep: true } }));
     const folder = { type: 'folder', scripts };
     const wire = JSON.stringify({ extension_settings: { tavern_helper: { script: { scripts: [folder] } } } });
@@ -17,6 +17,10 @@ test('projected scripts keep inline assets and edits intact, and a missing sourc
     const last = repeatedContent('last');
     const active = 'const src = "' + repeatedContent('') + '"; const bytes = atob(src.split(",")[1]);';
     const sources = new Map([[references[0].key, first], [references[3].key, active]]);
+    const encode = content => new window.TextEncoder().encode(JSON.stringify(content));
+    references[0].byteLength = encode(first).byteLength;
+    references[2].byteLength = encode(last).byteLength;
+    references[3].byteLength = encode(active).byteLength;
     const reads = [];
     window.XMLHttpRequest = class {
         open(method, url, async) {
@@ -33,13 +37,20 @@ test('projected scripts keep inline assets and edits intact, and a missing sourc
             this.responseText = JSON.stringify(sources.get(this.key));
         }
     };
-    const saved = [];
-    window.fetch = async (_url, { body }) => {
-        saved.push(JSON.parse(body));
-        return window.Response.json({ tauritavern_settings_revision: { token: 'next' } });
+    const invoke = window.__TAURI__.core.invoke;
+    const readSnapshot = async () => new window.Response(await invoke('get_sillytavern_settings')).json();
+    const initial = await readSnapshot();
+    const appended = [];
+    window.__TAURI__.core.invoke = async (command, args, options) => {
+        if (command !== 'append_settings_commit_script') return invoke(command, args, options);
+        if (!sources.has(args.key)) throw { NotFound: 'Expired script' };
+        appended.push(args.key);
+        return invoke('append_settings_commit_chunk', encode(sources.get(args.key)), {
+            headers: { 'session-id': args.sessionId, offset: String(args.offset) },
+        });
     };
     const settings = parseSettingsSnapshot(wire, references);
-    captureSettingsSaveState(settings, { token: 'initial' });
+    captureSettingsSaveState(settings, initial.tauritavern_settings_revision);
     const children = settings.extension_settings.tavern_helper.script.scripts[0].scripts;
     expect(Object.keys(children[0])).toEqual(Object.keys(scripts[0]));
     children[1].content = 'replacement';
@@ -61,22 +72,29 @@ test('projected scripts keep inline assets and edits intact, and a missing sourc
     expect(() => { children[2].enabled = true; }).toThrow();
     expect(children[2].enabled).toBe(false);
     await expect(saveSettingsSnapshot(settings, {})).rejects.toThrow();
-    expect(saved).toEqual([]);
+    expect((await readSnapshot()).settings).toBe(initial.settings);
+    expect(reads.filter(key => key === references[2].key)).toHaveLength(1);
     sources.set(references[2].key, last);
+    children[2].name = 'renamed';
     children.reverse();
+    appended.length = 0;
     await saveSettingsSnapshot(settings, {});
+    await saveSettingsSnapshot(settings, {});
+    expect(appended).toEqual([2, 0, 2, 0].map(index => references[index].key));
+    expect(reads.filter(key => key === references[2].key)).toHaveLength(1);
+    const saved = JSON.parse((await readSnapshot()).settings);
     const expected = [
         { ...scripts[4], content: 'active replacement' },
         { ...scripts[3], content: active + ' // edited' },
-        { ...scripts[2], content: last },
+        { ...scripts[2], content: last, name: 'renamed' },
         { ...scripts[1], content: 'replacement' },
         { ...scripts[0], content: first },
     ];
-    expect(saved[0].extension_settings.tavern_helper.script.scripts[0].scripts).toEqual(expected);
+    expect(saved.extension_settings.tavern_helper.script.scripts[0].scripts).toEqual(expected);
     expect(structuredClone(children)).toEqual(expected);
     expect(JSON.parse(JSON.stringify(children))).toEqual(expected);
     expect(reads.filter(key => key === references[3].key)).toHaveLength(1);
-    expect(sources.size).toBe(0);
+    expect(sources.size).toBe(2);
 });
 
 test('large disabled script settings remain lossless through edits, JSON save, and enable cycles', async () => {

@@ -6,7 +6,7 @@ import { compareEmbeddedRuntimeSlotRank, normalizeEmbeddedRuntimeProfile, normal
  * @typedef {import('./types.js').EmbeddedRuntimeAppliedState} EmbeddedRuntimeAppliedState
  * @typedef {import('./types.js').EmbeddedRuntimeSlot} EmbeddedRuntimeSlot
  * @typedef {import('./types.js').EmbeddedRuntimeProfile} EmbeddedRuntimeProfile
- * @typedef {{ slot: ReturnType<typeof normalizeEmbeddedRuntimeSlot>; appliedState: EmbeddedRuntimeAppliedState; parkReason: string; visible: boolean; inViewport: boolean; lastVisibleAt: number; lastTouchedAt: number }} SlotRecord
+ * @typedef {{ slot: ReturnType<typeof normalizeEmbeddedRuntimeSlot>; appliedState: EmbeddedRuntimeAppliedState; parkReason: string; visible: boolean | null; inViewport: boolean; lastVisibleAt: number; lastTouchedAt: number }} SlotRecord
  */
 
 /**
@@ -48,13 +48,18 @@ export function createEmbeddedRuntimeManager({ profile, now = () => Date.now(), 
         parkReasonChange: 0,
     };
 
-    const observer = new IntersectionObserver((entries) => {
-        const ts = now();
+    function readViewport() {
         const rootBounds = rootElement ? rootElement.getBoundingClientRect() : null;
         const rootTop = Number(rootBounds?.top) || 0;
         const rootRight = Number(rootBounds?.right) || (Number(globalThis.innerWidth) || 0);
         const rootBottom = Number(rootBounds?.bottom) || (Number(globalThis.innerHeight) || 0);
         const rootLeft = Number(rootBounds?.left) || 0;
+        return { rootTop, rootRight, rootBottom, rootLeft };
+    }
+
+    const observer = new IntersectionObserver((entries) => {
+        const ts = now();
+        const { rootTop, rootRight, rootBottom, rootLeft } = readViewport();
         let changed = false;
         for (const entry of entries) {
             const target = entry.target;
@@ -71,7 +76,7 @@ export function createEmbeddedRuntimeManager({ profile, now = () => Date.now(), 
             if (!record) {
                 continue;
             }
-            if (record.slot.visibilityMode !== 'intersection') {
+            if (record.slot.visibilityMode !== 'intersection' || record.slot.visibilityTarget !== target) {
                 continue;
             }
 
@@ -163,6 +168,7 @@ export function createEmbeddedRuntimeManager({ profile, now = () => Date.now(), 
 
         /** @type {Array<{ id: string; inViewport: boolean; visible: boolean; priority: number; lastVisibleAt: number; lastTouchedAt: number }>} */
         const desired = [];
+        let viewport;
 
         for (const [id, record] of slots.entries()) {
             if (record.appliedState === 'disposed') {
@@ -171,6 +177,19 @@ export function createEmbeddedRuntimeManager({ profile, now = () => Date.now(), 
             if (!record.slot.element.isConnected) {
                 unregister(id);
                 continue;
+            }
+
+            // Chat opening can scroll to the tail after registration but before
+            // the first frame. Sample any unobserved slots together, before
+            // parking writes, so we don't tear down the newly visible pages.
+            if (record.visible === null) {
+                viewport ??= readViewport();
+                const { rootTop, rootRight, rootBottom, rootLeft } = viewport;
+                const rect = record.slot.visibilityTarget.getBoundingClientRect();
+                record.inViewport = rect.bottom > rootTop && rect.top < rootBottom && rect.right > rootLeft && rect.left < rootRight;
+                record.visible = rect.bottom > rootTop - rootMarginPx.top && rect.top < rootBottom + rootMarginPx.bottom
+                    && rect.right > rootLeft - rootMarginPx.left && rect.left < rootRight + rootMarginPx.right;
+                if (record.visible) record.lastVisibleAt = startedAt;
             }
 
             const keepAliveWhenHidden = !normalizedProfile.parkWhenHiddenKinds.has(record.slot.kind);
@@ -373,34 +392,13 @@ export function createEmbeddedRuntimeManager({ profile, now = () => Date.now(), 
             normalizedSlot.visibilityTarget.dataset.ttRuntimeSlotId = normalizedSlot.id;
         }
 
-        let visible = false;
-        let inViewport = false;
-        if (normalizedSlot.visibilityMode === 'manual') {
-            visible = normalizedSlot.initialVisible;
-            inViewport = normalizedSlot.initialVisible;
-        } else {
-            const rect = normalizedSlot.visibilityTarget.getBoundingClientRect();
-            const rootBounds = rootElement ? rootElement.getBoundingClientRect() : null;
-            const rootTop = Number(rootBounds?.top) || 0;
-            const rootRight = Number(rootBounds?.right) || (Number(globalThis.innerWidth) || 0);
-            const rootBottom = Number(rootBounds?.bottom) || (Number(globalThis.innerHeight) || 0);
-            const rootLeft = Number(rootBounds?.left) || 0;
-            inViewport = rect.bottom > rootTop && rect.top < rootBottom && rect.right > rootLeft && rect.left < rootRight;
-            const bounds = {
-                top: rootTop - rootMarginPx.top,
-                right: rootRight + rootMarginPx.right,
-                bottom: rootBottom + rootMarginPx.bottom,
-                left: rootLeft - rootMarginPx.left,
-            };
-            visible = rect.bottom > bounds.top && rect.top < bounds.bottom && rect.right > bounds.left && rect.left < bounds.right;
-        }
-
+        const visible = normalizedSlot.visibilityMode === 'manual' ? normalizedSlot.initialVisible : null;
         slots.set(normalizedSlot.id, {
             slot: normalizedSlot,
             appliedState: 'cold',
             parkReason: '',
             visible,
-            inViewport,
+            inViewport: visible ?? false,
             lastVisibleAt: visible ? now() : 0,
             lastTouchedAt: 0,
         });

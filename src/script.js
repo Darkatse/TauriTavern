@@ -3102,6 +3102,11 @@ export function getMediaIndex(mes) {
     return value;
 }
 
+/** @param {number} messageId */
+function deferHistoryMediaOnIos(messageId) {
+    return messageId >= 0 && messageId < chat.length - 1 && hostPlatform() === 'ios';
+}
+
 /**
  * Appends image or file to the message element.
  * @param {ChatMessage} mes Message object
@@ -3123,8 +3128,7 @@ export function appendMediaToMessage(mes, messageElement, scrollBehavior = SCROL
     const mediaPromises = [];
     // Keep the newest message eager. Historical attachments must be mounted before
     // WebKit can decide whether to fetch them, so never wait for their full data.
-    const deferHistoryMedia = hasMedia && hostPlatform() === 'ios'
-        && Number(messageElement.attr('mesid')) < chat.length - 1;
+    const deferHistoryMedia = hasMedia && deferHistoryMediaOnIos(Number(messageElement.attr('mesid')));
 
     function watchMedia(media) {
         const element = media[0];
@@ -3453,7 +3457,10 @@ function getMessageFormattingArgs(message, messageId) {
         isToolFloor || message.is_system,
         message.is_user,
         messageId,
-        message.extra?.uses_system_ui ? { MESSAGE_ALLOW_SYSTEM_UI: true } : {},
+        {
+            MESSAGE_ALLOW_SYSTEM_UI: Boolean(message.extra?.uses_system_ui),
+            MESSAGE_DEFER_IMAGES: deferHistoryMediaOnIos(messageId),
+        },
     ];
 }
 

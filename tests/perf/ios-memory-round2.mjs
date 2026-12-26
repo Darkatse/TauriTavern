@@ -15,6 +15,8 @@ const sourceRoot = path.resolve(value('--source', 'src'));
 const output = path.resolve(value('--output', '.cache/ios-round2/profile.json'));
 assert.ok(!existsSync(output), 'Evidence must never overwrite an earlier run');
 const idleMs = Number(value('--idle-ms', '8000'));
+const nativeImageLoading = args.includes('--native-image-loading');
+const requestedImages = new Set();
 const worldInfoPerPage = Number(value('--world-info-per-page', '1000'));
 const origin = 'https://round2.invalid';
 const MiB = 1048576;
@@ -97,7 +99,7 @@ const settingsText = JSON.stringify(settings);
 const inputs = { settingsBytes: Buffer.byteLength(settingsText), disabledScriptBytes: scripts.filter(s => !s.enabled).reduce((n, s) => n + Buffer.byteLength(s.content), 0),
     inlineResources: scripts.reduce((n, s) => n + (s.content.match(/data:image/g) || []).length, 0),
     chatBytes: Buffer.byteLength(chatText), messages: count, loreEntries: 1000, worldInfoPerPage,
-    chatVirtualizationEnabled: runtime.chat_virtualization_enabled, panelRuntime: runtime.panel_runtime_profile,
+    chatVirtualizationEnabled: runtime.chat_virtualization_enabled, panelRuntime: runtime.panel_runtime_profile, nativeImageLoading,
     settingsDigest: createHash('sha256').update(settingsText).digest('hex'), chatDigest: createHash('sha256').update(chatText).digest('hex') };
 
 const browser = await webkit.launch({ headless: true });
@@ -120,7 +122,10 @@ await context.route('**/*', async route => {
         if (file.startsWith(path.resolve('tests/helpers') + path.sep) && existsSync(file) && statSync(file).isFile())
             return route.fulfill({ contentType: 'text/javascript', body: readFileSync(file) });
     }
-    if (imageBytes.has(pathname)) return route.fulfill({ contentType: 'image/png', body: imageBytes.get(pathname) });
+    if (imageBytes.has(pathname)) {
+        requestedImages.add(pathname);
+        return route.fulfill({ contentType: 'image/png', body: imageBytes.get(pathname) });
+    }
     if (/^\/(thumbnail|backgrounds\/|User Avatars\/|characters\/)/.test(pathname)) return route.fulfill({ contentType: 'image/png', body: png(16, 0) });
     if (pathname === '/css/user.css') return route.fulfill({ contentType: 'text/css', body: '' });
     const file = path.resolve(sourceRoot, pathname.slice(1));
@@ -267,15 +272,15 @@ try {
             heapSnapshotProcessDelta,
             webkitProcessStats: hostProcessDeltas, webkitProcessTotals,
             idleCallbacksPerSecond: Object.fromEntries(Object.keys(activityBefore).map(k => [k, (activityAfter[k]-activityBefore[k]) / sampleSeconds])),
-            ...dom };
+            uniqueChatImagesRequested: requestedImages.size, ...dom };
         stages.push(result); console.log(JSON.stringify(result)); return result;
     }
     await snapshot('home');
-    await snapshot('chat', () => appFrame.evaluate(async () => {
+    await snapshot('chat', () => appFrame.evaluate(async nativeLoading => {
         const main = window.round2Main;
         await main.selectCharacterById(0, { chatFile: 'review-chat' });
-        document.querySelectorAll('#chat .mes_text img').forEach(image => { image.loading = 'eager'; });
-    }));
+        if (!nativeLoading) document.querySelectorAll('#chat .mes_text img').forEach(image => { image.loading = 'eager'; });
+    }, nativeImageLoading));
     await snapshot('world-info-default-page-25', () => appFrame.evaluate(async () => {
         const { setTopLevelDrawerOpen } = await import('/scripts/drawers.js');
         setTopLevelDrawerOpen(document.getElementById('WorldInfo'), true);
@@ -315,12 +320,15 @@ try {
         const firstImage = chat.querySelector('.mes_text img');
         firstImage?.scrollIntoView({ block: 'center' });
         await new Promise(resolve => setTimeout(resolve, 1000));
+        await firstImage?.decode();
         return { records: main.chat.length, firstMessagePresent: !!chat.querySelector('.mes[mesid="0"]'),
             firstImageSource: firstImage?.getAttribute('src')?.startsWith('https://round2.invalid/') ?? false,
+            firstImageWidth: firstImage?.naturalWidth,
             scriptBytes: (await import('/scripts/extensions.js')).extension_settings.tavern_helper.script.scripts.reduce((n,s) => n+s.content.length,0) };
     });
     assert.equal(recovery.records, count); assert.equal(recovery.firstMessagePresent, true);
     assert.equal(recovery.firstImageSource, true, 'A parked distant chat image is restored when scrolled into view');
+    assert.equal(recovery.firstImageWidth, 1024, 'The recovered image actually decoded');
     assert.ok(recovery.scriptBytes >= 18e6);
     await appFrame.evaluate(async () => {
         window.round2QuickReply.editorPopup.completeCancelled();
