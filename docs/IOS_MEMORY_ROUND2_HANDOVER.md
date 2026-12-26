@@ -1,6 +1,8 @@
 # TauriTavern · iOS 18.6 第二轮深度优化方向与交接文档
 
-> **当前状态（2026-12-26 UTC+08:00）**：第一轮候选包（`ios-memory-dev` 提交 `20e52e7`，Codemagic Build #2）已签名装机并在同台 iPhone 16 Pro Max（iOS 18.6）完成 17.5 分钟、1982 条连续样本的同配置对照实测。第一轮优化已实证压低发送/切后台峰值并修复后台保活被拒，但 `WebContent` 常驻仍高达 `1270–1331 MiB`、聊天静置 CPU 仍达 `32–38%`（GPU `23–37%`）、插线持续升温至 `32.89 °C`。下一步进入**第二轮深度降内存与降功耗优化**。
+**最新接手入口为 [Gemini 第二轮真机实测交接](./GEMINI_IOS_ROUND2_DEVICE_TEST_HANDOVER.md)，并附有[可复制提示词](./GEMINI_IOS_ROUND2_DEVICE_TEST_PROMPT.md)。第二轮候选代码为 `af96dfddc83a56c3561351bf9d8be883dd946df9`，第二轮 IPA 尚未生成，真机验收尚未开始。后文第一轮与早期第二轮记录按历史时点阅读。**
+
+> **第一轮历史状态（2026-12-26 UTC+08:00）**：第一轮候选包（`ios-memory-dev` 提交 `20e52e7`，Codemagic Build #2）已签名装机并在同台 iPhone 16 Pro Max（iOS 18.6）完成 17.5 分钟、1982 条连续样本的同配置对照实测。第一轮优化已实证压低发送/切后台峰值并修复后台保活被拒，但 `WebContent` 常驻仍高达 `1270–1331 MiB`、聊天静置 CPU 仍达 `32–38%`（GPU `23–37%`）、插线持续升温至 `32.89 °C`。这些记录用于第二轮复测参照，需另记本次设备与运行构建状态。
 
 相关文档：
 - [第一轮 WDA 原版基线与候选 20e52e7 复测验收表](./IOS_MEMORY_WDA_BASELINE_HANDOVER.md)
@@ -134,9 +136,9 @@
 
 功能提交包括 cd2847a201a1813db2fd43df0e5b640e913b0cc2、e2e1a66c829e4ebf95a5292bf177ba2321d0894c 和 d440f4a10aaaf32096b23345339690f5af8d2906。额外提交补齐离线剖面、类型修正和 WebKit 本地化测试。
 
-同场景首页 JS 堆下降 11.655 MiB，聊天 JS 堆下降 13.025 MiB，Quick Reply 静置 rAF 从 64.625 次/秒降到 0。聊天阶段 WebKit 进程工作集复测上升，图片内存估算不代表真实分配，因此聊天物理内存仍未证明下降。世界信息 1000 条压力页节点数保持 98,726。没有修改 panel_runtime_profile 或卸载可编辑条目。
+同场景首页 JS 堆下降 11.655 MiB，聊天 JS 堆下降 13.025 MiB，Quick Reply 静置 rAF 从 64.625 次/秒降到 0。聊天阶段 WebKit 进程工作集复测上升，图片内存估算不代表真实分配，因此聊天物理内存仍未证明下降。后续新增 iOS 世界信息单页 100 条上限，当前剖面 1000 条设置渲染 60,924 个节点，旧累计压力页为 98,726 个节点。旧累计基线包含前轮源差异，不能把全部差值归因分页。没有修改 panel_runtime_profile。
 
-Rstest Chromium 和 WebKit 各 470/470 通过。Node contract tests 352 通过、2 跳过。WSL Rust 格式和边界检查通过，除 tauritavern 主 crate 外的 workspace tests 1232 项通过。主 crate 测试被缺失的 GLib、GObject、GIO 开发包阻断。
+上一执行阶段的 Rstest Chromium 和 WebKit 各为 102 个文件、473/473 通过。Node contract tests 352 通过、2 跳过。WSL Rust 格式、边界检查和 workspace tests 均成功退出。旧稿的 Rust 精确计数日志当前不可复核，本次交接不重复保证该数字。
 
 Codemagic 任务空间处于登出状态，已干净关闭。未触发构建，第二轮 IPA 未生成。此前三份交接文档中的其他本地改动均保留。
 
@@ -147,5 +149,5 @@ Codemagic 任务空间处于登出状态，已干净关闭。未触发构建，�
 - 新增 iOS 世界书单页上限为 100 条，桌面端配置保持原有 1000 条选项。世界书条目仍可通过分页、筛选、编辑、排序和打开条目访问。
 - 新增事件监听器重复错误限流，保留首个完整诊断并按签名汇总后续重复错误，不会阻断其他监听器。
 - 新增回归：事件错误边界和世界书分页 WebView 测试通过。完整 Chromium/WebKit 均为 102 个文件、473/473。
-- 完整 Rust workspace tests 已通过 1232 项。WSL 测试依赖已安装在 Ubuntu 环境中。
+- 上一执行会话的完整 Rust workspace tests 成功退出，WSL 测试依赖已安装在 Ubuntu 环境中。旧稿精确计数的完整日志当前不可复核，最新交接不重复保证该数字。本次仅整理文档，未重跑门禁。
 - 当前离线分页剖面：`D:\杂活文件\TT-iOS-实测\round2-offline-20261226\world-info-page-current.json`。1000 条设置在 iOS 上渲染 100 条页，DOM 60,924 个节点；旧 1000 条压力页为 98,726 个节点。

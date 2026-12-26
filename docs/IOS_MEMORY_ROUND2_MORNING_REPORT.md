@@ -1,5 +1,7 @@
 # TauriTavern iOS 18.6 第二轮晨间交付报告
 
+**真机接手请从 [Gemini 第二轮真机实测交接](./GEMINI_IOS_ROUND2_DEVICE_TEST_HANDOVER.md) 开始，使用[配套提示词](./GEMINI_IOS_ROUND2_DEVICE_TEST_PROMPT.md)。当前候选代码为 `af96dfddc83a56c3561351bf9d8be883dd946df9`。本报告的桌面剖面与既有自动化结果均不代表第二轮已经装机验收。**
+
 日期为 2026-12-26。当前交付为部分完成，未签名 IPA 和真机验收尚未完成。代码回归与本机 Rust 环境复核已在继续会话中补齐。
 
 ## 执行摘要
@@ -22,7 +24,7 @@
 | 离线剖面 | `tests/perf/ios-memory-round2.mjs` | `4651f24b1a802395e20780faeaaa05f6780c3eb8` | 生成固定脱敏场景，只访问本地夹具或拦截请求，并检查滚入视口后的图片源恢复。 |
 | WebKit 本地化回归 | `tests/webview/web-host-session.test.mjs` | `eb93f0ca4518e05bd80c09b3dad6f8a2b97c1e8f` | API 错误标记测试改为接受本地化标记并验证错误消息，修复 WebKit 环境语言导致的脆弱断言。 |
 
-世界信息面板没有独立代码改动。现有列表只创建当前页 DOM，压力脚本把 `WI_PerPage` 设置为 1000。默认页数为 25。移除缓存克隆或卸载可编辑行可能影响扫描隔离、编辑、焦点、扩展钩子和滚动恢复，因此本轮没有引入这类行为风险。
+提交 `af96dfddc83a56c3561351bf9d8be883dd946df9` 新增 iOS 世界信息单页 100 条上限和事件重复错误日志限流，并包含分页、编辑、排序、筛选、定位、焦点及事件派发回归。世界信息默认页数仍为 25，桌面页数选项保留。没有移除全部条目、卸载可编辑行或强制改变 `panel_runtime_profile`。日志限流不会停止失败监听器的执行，不能据日志数减少判定第三方异常根因已修复。
 
 ## 离线 WebKit 对照
 
@@ -59,7 +61,7 @@
 - `pnpm run check:platform`、`check:frontend`、`check:types`、`check:lint`、`check:logging-boundaries` 和 `pnpm run web:build` 均通过。
 - 继续会话的完整 Rstest Chromium 回归为 102 个文件、473/473 通过。完整 WebKit 回归为 102 个文件、473/473 通过。新增事件错误边界和世界书分页回归均包含在内。
 - `pnpm run test:perf` 通过。Node contract tests 为 352 通过、0 失败、2 跳过。`node --test tests/cold-swipes.test.mjs` 为 3/3 通过。
-- WSL `cargo fmt --check`、Rust crate 边界检查和完整 workspace Rust tests 均通过。完整 Rust workspace 测试结果为 1232 项通过、0 失败。
+- 上一执行会话记录 WSL `cargo fmt --check`、Rust crate 边界检查和完整 workspace Rust tests 均成功退出。旧稿 Rust 精确总数的完整计数日志当前不可复核，此处不重复保证该数字。本次文档整理未重跑这些门禁。
 - 为解除原先环境阻塞，在 WSL Ubuntu 安装了 `libglib2.0-dev`、`libgtk-3-dev` 和 `libwebkit2gtk-4.1-dev`。这些是本机测试依赖，不是项目源文件。
 - `pnpm test` 顶层包装在含中文的工作目录中，Node `--run` 仍未找到 package.json，因此使用组成命令直接运行。合同测试通过前将 Git `usr/bin` 加入进程 PATH，以提供 `sh`。
 
@@ -68,8 +70,9 @@
 当前工作树新增 `src/scripts/pagination.js` 的可选页数上限、iOS 世界书编辑器的 100 条单页上限，以及对应的事件错误边界和分页回归测试。桌面端仍保留 1000 条页数选项。
 
 - 回归文件：`tests/webview/eventemitter-error-boundary.test.mjs`、`tests/webview/world-info-pagination.test.mjs`。
-- 当前工作树剖面：`D:\杂活文件\TT-iOS-实测\round2-offline-20261226\world-info-page-current.json`。
-- 在同一 1000 条脱敏世界书场景中，iOS 25 条默认页的 DOM 为 57,774 个节点，1000 条设置被限制为 100 条页后为 60,924 个节点；未限制的旧压力页为 98,726 个节点。当前 capped 100 条页相对旧压力页减少 37,802 个节点，JS 堆从 112.986 MiB 降到 93.228 MiB，Inspector 页面内存中位数从 1153.172 MiB 降到 942.996 MiB。
+- 候选路径剖面为 `D:\杂活文件\TT-iOS-实测\round2-offline-20261226\world-info-page-current.json`。其中 iOS 25 条默认页的 DOM 为 57,774 个节点，1000 条设置被限制为 100 条页后为 60,924 个节点。该文件使用短窗口，只作为功能与渲染规模证据。
+- `world-info-cumulative-baseline-older-src.json` 与 `world-info-p1-optimized.json` 分别记录世界书阶段 98,726 / 60,924 个节点、JS 堆 112.986 / 93.228 MiB、Inspector 页面内存中位数 1153.172 / 942.996 MiB。前者的源快照早于第二轮多项优化，因此这些数值是累计差异，不能全部归因于分页。精确当前提交快照的独立对照未跑通，不能把它写成分页净收益。
+- JSON 的 `head` 记录运行时 Git HEAD，`sourceRoot` 可指向独立快照或当时未提交的工作树，二者需要一起解释。不得仅用 `head` 字段证明被测代码版本。
 - 120 条聊天记录、首条消息、滚动恢复图片和 18,720,000 字节脚本内容均通过恢复检查。当前数据仍是 Windows 桌面 Playwright WebKit 夹具，不能替代 iPhone 18.6 实测。
 
 ## Codemagic 与 IPA
