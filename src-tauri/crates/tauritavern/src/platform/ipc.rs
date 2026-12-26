@@ -1,4 +1,4 @@
-//! WebView transfer budgets. Receivers consume these values without knowing the OS.
+//! IPC script and WebView transfer budgets. Receivers consume the budgets without knowing the OS.
 
 use super::identity::HOST_IDENTITY;
 use tt_contracts::host::HostPlatform;
@@ -24,3 +24,9 @@ pub const SMALL_ASSET_UPLOAD_CHUNK_BYTES: u64 = match HOST_IDENTITY.platform {
         4 * 1024 * 1024
     }
 };
+
+pub fn initialization_script() -> String {
+    let platform =
+        serde_json::to_string(&HOST_IDENTITY.platform).expect("platform is serializable");
+    include_str!("ipc-protocol.js").replace("__HOST_PLATFORM__", &platform)
+}

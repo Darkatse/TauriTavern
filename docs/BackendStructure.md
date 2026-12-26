@@ -244,6 +244,10 @@ setup 不会因用户数据失败。宿主设置与 iOS 策略的启动快照（
 
 `pnpm run check:platform` 检查各 crate 源码是否遵守以上约束，报错指向本节。
 
+### 6.5 IPC 脚本
+
+`platform/ipc-protocol.js` 经 `Builder::invoke_system` 取代 Tauri 自带的 IPC 脚本，行为差异见 [FrontendHostContract §4.1](FrontendHostContract.md#41-拦截范围事实)。文件头记录 Tauri baseline，升级 Tauri 时与 upstream 比较。
+
 ## 7. Adapter 边界
 
 adapter 是外层细节，但不是可以任意堆放的 common bucket。一个 adapter crate 应当对应一个清晰的 bounded context 或一组稳定变化原因。

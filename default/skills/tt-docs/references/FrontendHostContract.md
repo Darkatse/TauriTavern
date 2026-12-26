@@ -236,6 +236,8 @@ ESM `/scripts/secrets.js` 的 `writeSecret`、`deleteSecret`、`readSecretState`
 - 仅拦截 **same-origin** 请求（包含被 patch 的同源 iframe/window）。
 - 是否接管由 `router.canHandle(method, pathname)` 决定（仅看 `url.pathname`）。
 
+宿主 IPC 使用页面启动时的原生 `fetch`，不经过 `window.fetch`：页面脚本替换 `window.fetch` 只影响 HTTP 请求，包括第一方的 `/api/*`。
+
 ### 4.2 未命中行为（Public）
 
 - `/api/*` 整个命名空间由宿主接管：未实现的端点（任意 method）与未返回响应的 handler 都返回 `404` JSON（`{ error: "Unsupported endpoint: <path>" }`，`statusText` 同为该文本）。开发态与生产态一致。

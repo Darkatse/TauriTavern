@@ -44,6 +44,7 @@ pub(crate) fn run() {
     // run setup to publish managed state and create the window, then expose the
     // fixed command registry.
     plugins::install(tauri::Builder::default())
+        .invoke_system(crate::platform::ipc::initialization_script())
         .setup(setup::setup)
         .invoke_handler(invoke_handler())
         .on_page_load(|webview, payload| {
