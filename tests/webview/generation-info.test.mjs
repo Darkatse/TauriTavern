@@ -84,3 +84,26 @@ test('smooth streaming preserves Gemini usage-only terminal events and excludes 
     await consume;
     expect(output).toEqual(data);
 });
+
+test('smooth streaming emits the answer next to nested Mistral reasoning only once', async () => {
+    const { load, startHost, close } = await createFrontend();
+    onTestFinished(close);
+    await startHost();
+    const { SmoothEventSourceStream } = await load('scripts/sse-stream.js');
+    const chunk = content => ({ choices: [{ index: 0, delta: { content } }] });
+    const thinking = text => ({ thinking: [{ text, signature: 'sig' }] });
+    const stream = new SmoothEventSourceStream();
+    const output = [];
+    const consume = (async () => {
+        for await (const event of stream.readable) output.push(JSON.parse(event.data));
+    })();
+    const writer = stream.writable.getWriter();
+    await writer.write(new TextEncoder().encode(`data: ${JSON.stringify(chunk([thinking('戊己'), { text: 'other' }]))}\n\n`));
+    await writer.close();
+    await consume;
+    // Concatenating the text parts of every event must yield "other", not "otherother".
+    expect(output).toEqual([
+        chunk([thinking('戊')]),
+        chunk([thinking('己'), { text: 'other' }]),
+    ]);
+});
