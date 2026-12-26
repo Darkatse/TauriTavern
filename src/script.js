@@ -2313,6 +2313,16 @@ export async function deleteLastMessage() {
     await deleteMessage(chat.length - 1);
 }
 
+/** @param {HTMLElement | null | undefined} element */
+function deletionLeavesReaderAtEnd(element) {
+    const root = chatElement[0];
+    const below = root.scrollHeight - root.scrollTop - root.clientHeight;
+    if (!element) return below < 5;
+    const { top, bottom } = element.getBoundingClientRect();
+    const removed = Math.max(0, bottom - Math.max(top, root.getBoundingClientRect().top));
+    return below - removed < 5;
+}
+
 /**
  * Deletes a message from the chat by its ID, optionally asking for confirmation.
  * @param {number|string} id The ID of the message to delete.
@@ -2359,12 +2369,15 @@ export async function deleteMessage(id, swipeDeletionIndex = undefined, askConfi
     }
 
     const deletedMessage = chat[index];
+    const staysAtEnd = deletionLeavesReaderAtEnd(element);
     deleteItemizedPromptForMessage(index);
     chat.splice(index, 1);
 
     chat_metadata.tainted = true;
 
     updateViewMessageIds();
+    // Messages joining the rendered end replace their estimated height.
+    if (staysAtEnd) setChatScrollTop(getChatScrollHeight());
     saveChatDebounced();
     void cleanupDeletedMessageStates([deletedMessage]);
 

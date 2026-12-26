@@ -26,7 +26,9 @@ async function openChatOfTallReplies() {
     const records = [{ user_name: 'User', character_name: 'Review', chat_metadata: { integrity: 'review-integrity' } }];
     for (let i = 0; i < 40; i++) {
         records.push({ name: 'User', is_user: true, is_system: false, mes: 'Go on.', send_date: '2026-01-01T12:00:00Z', extra: {} });
-        records.push({ name: 'Review', is_user: false, is_system: false, mes: reply, send_date: '2026-01-01T12:00:00Z', extra: {} });
+        for (let j = 0; j < 2; j++) {
+            records.push({ name: 'Review', is_user: false, is_system: false, mes: reply, send_date: '2026-01-01T12:00:00Z', extra: {} });
+        }
     }
     fixture.chatFiles.set('review-chat', records.map(record => JSON.stringify(record)).join('\n'));
     await Promise.race([main.reloadCurrentChat(), failed]);
@@ -43,8 +45,22 @@ test('sending after a tall reply keeps the reader at the end', async () => {
     expect(errors).toEqual([]);
 });
 
-test('deleting a tall last reply keeps the reader at the end', async () => {
+test('deleting the last message leaves a reader further up in place', async () => {
     await openChatOfTallReplies();
+    chat.scrollTop -= 2 * chat.querySelector('.last_mes').offsetHeight;
+    await settle();
+    const top = chat.scrollTop;
+    await Promise.race([main.deleteLastMessage(), failed]);
+    await settle();
+    expect(chat.scrollTop).toBe(top);
+    expect(errors).toEqual([]);
+});
+
+test('deleting a tall last reply from its top keeps the reader at the end', async () => {
+    chat.style.overflowAnchor = 'none'; // Safari before 27 has no scroll anchoring.
+    await openChatOfTallReplies();
+    chat.querySelector('.last_mes').scrollIntoView();
+    await settle();
     await Promise.race([main.deleteLastMessage(), failed]);
     await settle();
     expect(distanceFromEnd()).toBeLessThan(1);
