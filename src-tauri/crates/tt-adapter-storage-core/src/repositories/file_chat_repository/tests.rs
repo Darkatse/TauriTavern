@@ -3039,6 +3039,8 @@ async fn cold_swipes_round_trip_retains_source_across_metadata_publish_reorder_a
         let source = repository.open_swipe_source(target.clone()).await.unwrap();
         let projected = read_chat_stream(source.clone().projection(7)).await;
         assert_eq!(projected[1]["swipes"], json!([null, null, "active two"]));
+        // Plugins inspect metadata synchronously, before any swipe text is hydrated.
+        assert_eq!(projected[1]["swipe_info"], original[1]["swipe_info"]);
         assert_eq!(
             projected[1]["tt_swipe_cold"],
             json!({"sourceId":7,"record":1})

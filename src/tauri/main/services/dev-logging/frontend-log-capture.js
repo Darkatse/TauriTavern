@@ -1,6 +1,7 @@
 // @ts-check
 
 import { invoke } from '../../../../tauri-bridge.js';
+import { consoleErrorDescription, describeErrorOrigin } from './frontend-error-origin.js';
 import { createSameOriginIframeLogCapture } from './same-origin-iframe-log-capture.js';
 import { trimFrontendLogEntriesInPlace } from './frontend-log-retention.js';
 
@@ -8,73 +9,59 @@ const CONSOLE_CAPTURE_STORAGE_KEY = 'tt:devConsoleCapture';
 
 const FLUSH_INTERVAL_MS = 250;
 const MAX_MESSAGE_CHARS = 3072;
+const ERROR_WINDOW_MS = 10_000;
+const MAX_ERROR_SIGNATURES = 64;
 
 /** @typedef {'debug' | 'info' | 'warn' | 'error'} FrontendLogLevel */
 /** @typedef {{ id: number, timestampMs: number, level: FrontendLogLevel, message: string, target?: string }} FrontendLogEntry */
 
 const DEFAULT_LOG_TARGET = 'main';
 
+/** @type {Map<string, { target: string, firstId: number, repeats: number }>} */
+const errorReports = new Map();
+let reportTimer = /** @type {ReturnType<typeof setTimeout> | null} */ (null);
+
+function finishErrorWindow() {
+    reportTimer = null;
+    const reports = Array.from(errorReports.values());
+    errorReports.clear();
+    for (const { target, firstId, repeats } of reports) {
+        if (repeats) push('warn', `Repeated third-party error suppressed (firstId=${firstId}, count=${repeats})`, target);
+    }
+}
+
 /**
+ * Collapse attributed errors before retention, subscribers and IPC.
+ * @param {string} message
  * @param {string | undefined} stack
+ * @param {string} description
+ * @param {boolean} [fromConsole]
  */
-function stackToLines(stack) {
-    if (typeof stack !== 'string' || !stack) {
-        return [];
+function captureError(message, stack, description, fromConsole = false) {
+    if (pageUnloading) return;
+    const { target, frame } = describeErrorOrigin(stack);
+    if (!frame) {
+        push('error', message, fromConsole ? DEFAULT_LOG_TARGET : target);
+        return;
     }
-    return stack.split('\n').map((line) => line.trim());
+    reportError(target, message, `${frame.slice(0, MAX_MESSAGE_CHARS)}\0${description.slice(0, MAX_MESSAGE_CHARS)}`);
 }
 
-/**
- * Best-effort semantic source detection aligned with SillyTavern extension conventions.
- * @param {string[]} stackLines
- */
-function detectLogTargetFromStack(stackLines) {
-    const thirdPartyLine = stackLines.find((line) => line.includes('/scripts/extensions/third-party/'));
-    if (thirdPartyLine) {
-        const match = thirdPartyLine.match(/\/scripts\/extensions\/third-party\/([^/]+)\//);
-        return match ? `3p:${match[1]}` : '3p';
+/** @param {string} target @param {string} message @param {string} description */
+function reportError(target, message, description) {
+    if (pageUnloading) return;
+    const signature = `${target}\0${description}`;
+    const report = errorReports.get(signature);
+    if (report) {
+        report.repeats++;
+        return;
     }
-
-    const extensionLine = stackLines.find((line) => line.includes('/scripts/extensions/'));
-    if (extensionLine) {
-        const match = extensionLine.match(/\/scripts\/extensions\/([^/]+)\//);
-        return match ? `ext:${match[1]}` : 'ext';
+    // Unrelated diagnostics still pass through when the tracking budget is exhausted.
+    if (errorReports.size < MAX_ERROR_SIGNATURES) {
+        errorReports.set(signature, { target, firstId: nextId, repeats: 0 });
+        reportTimer ??= setTimeout(finishErrorWindow, ERROR_WINDOW_MS);
     }
-
-    const scriptsLine = stackLines.find((line) => line.includes('/scripts/'));
-    if (scriptsLine) {
-        const match = scriptsLine.match(/\/(scripts\/[^?#):]+?\.(?:js|mjs|cjs))/);
-        if (match) {
-            return match[1];
-        }
-    }
-
-    const tauriLine = stackLines.find((line) =>
-        line.includes('/tauri/') && !line.includes('/services/dev-logging/'),
-    );
-    if (tauriLine) {
-        const match = tauriLine.match(/\/(tauri\/[^?#):]+?\.(?:js|mjs|cjs))/);
-        if (match) {
-            return match[1];
-        }
-    }
-
-    return DEFAULT_LOG_TARGET;
-}
-
-function detectCurrentLogTarget() {
-    return DEFAULT_LOG_TARGET;
-}
-
-/**
- * @param {unknown} error
- */
-function detectLogTargetFromError(error) {
-    const stack = error && typeof error === 'object' ? /** @type {any} */ (error).stack : null;
-    if (typeof stack === 'string' && stack) {
-        return detectLogTargetFromStack(stackToLines(stack));
-    }
-    return DEFAULT_LOG_TARGET;
+    push('error', message, target);
 }
 
 /** @type {FrontendLogEntry[]} */
@@ -347,6 +334,7 @@ async function flushPending() {
 
 const iframeLogCapture = createSameOriginIframeLogCapture({
     push,
+    reportError,
     formatConsoleArgs,
     isConsoleCaptureEnabled: () => consoleCaptureEnabled,
 });
@@ -361,22 +349,18 @@ function captureWindowErrors() {
             : typeof errorMessage === 'string'
                 ? `\n${errorMessage}`
                 : '';
-        push('error', `${message}${details}`, detectLogTargetFromError(event?.error));
+        captureError(`${message}${details}`, errorStack, message);
     });
 
     globalThis.addEventListener('unhandledrejection', (event) => {
         const reason = event?.reason;
         const stack = reason && typeof reason === 'object' ? reason.stack : null;
         const message = reason && typeof reason === 'object' ? reason.message : null;
-        if (typeof stack === 'string' && stack) {
-            push('error', `Unhandled rejection: ${stack}`, detectLogTargetFromError(reason));
-            return;
-        }
-        if (typeof message === 'string' && message) {
-            push('error', `Unhandled rejection: ${message}`, detectLogTargetFromError(reason));
-            return;
-        }
-        push('error', `Unhandled rejection: ${String(reason)}`, detectLogTargetFromError(reason));
+        const details = typeof stack === 'string' && stack ? stack
+            : typeof message === 'string' && message ? message : String(reason);
+        const name = typeof reason?.name === 'string' ? reason.name : '';
+        const description = typeof message === 'string' && message ? message : details.split('\n', 1)[0];
+        captureError(`Unhandled rejection: ${details}`, stack, `Unhandled rejection: ${name} ${description}`);
     });
 }
 
@@ -396,35 +380,39 @@ function patchConsole() {
     if (originalConsole.debug) {
         console.debug = (...args) => {
             originalConsole?.debug?.(...args);
-            push('debug', formatConsoleArgs(args), detectCurrentLogTarget());
+            push('debug', formatConsoleArgs(args), DEFAULT_LOG_TARGET);
         };
     }
 
     if (originalConsole.log) {
         console.log = (...args) => {
             originalConsole?.log?.(...args);
-            push('info', formatConsoleArgs(args), detectCurrentLogTarget());
+            push('info', formatConsoleArgs(args), DEFAULT_LOG_TARGET);
         };
     }
 
     if (originalConsole.info) {
         console.info = (...args) => {
             originalConsole?.info?.(...args);
-            push('info', formatConsoleArgs(args), detectCurrentLogTarget());
+            push('info', formatConsoleArgs(args), DEFAULT_LOG_TARGET);
         };
     }
 
     if (originalConsole.warn) {
         console.warn = (...args) => {
             originalConsole?.warn?.(...args);
-            push('warn', formatConsoleArgs(args), detectCurrentLogTarget());
+            push('warn', formatConsoleArgs(args), DEFAULT_LOG_TARGET);
         };
     }
 
     if (originalConsole.error) {
         console.error = (...args) => {
             originalConsole?.error?.(...args);
-            push('error', formatConsoleArgs(args), detectCurrentLogTarget());
+            const message = formatConsoleArgs(args);
+            // Only the opt-in console error hook needs a caller stack for plain strings.
+            // Never export that extra stack. Preserve the native console above.
+            const stack = message.includes('/scripts/extensions/third-party/') ? message : new Error().stack;
+            captureError(message, stack, `console.error: ${consoleErrorDescription(args, message)}`, true);
         };
     }
 }
@@ -447,15 +435,18 @@ export function installFrontendLogCapture() {
     globalThis.addEventListener('pagehide', (event) => {
         if (!event.persisted) {
             pageUnloading = true;
+            if (reportTimer !== null) clearTimeout(reportTimer);
+            errorReports.clear();
         }
     });
     captureWindowErrors();
-    iframeLogCapture.install();
 
     if (consoleCaptureEnabled) {
         patchConsole();
     }
 }
+
+export const captureIframeLogs = iframeLogCapture.tryInstall;
 
 /** @param {boolean} enabled */
 export function setFrontendLogBackendForwardingEnabled(enabled) {

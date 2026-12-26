@@ -1,8 +1,9 @@
 // @ts-check
 
-import { isTopLevelDrawerOpen, subscribeDrawerState } from '../../../../scripts/drawers.js';
+import { isTopLevelDrawerOpen } from '../../../../scripts/drawers.js';
 
 import { PanelRuntimeKind } from '../../services/panel-runtime/panel-runtime-kinds.js';
+import { bindDrawerVisibility, parkChildrenInto, restoreChildren } from './panel-parking.js';
 
 /**
  * @typedef {import('../../services/embedded-runtime/embedded-runtime-manager.js').createEmbeddedRuntimeManager} createEmbeddedRuntimeManager
@@ -12,6 +13,9 @@ import { PanelRuntimeKind } from '../../services/panel-runtime/panel-runtime-kin
 const ALWAYS_CONNECTED_EXTENSION_CONTAINER_IDS = new Set([
     'regex_container',
     'qr_container',
+    'tts_container', // Chat changes read the provider controls to rebuild voice mappings.
+    'sd_container', // Image commands validate live model and sampler options.
+    'summarize_container', // Summary updates and popout return target the live editor.
 ]);
 
 /**
@@ -27,27 +31,6 @@ function mustGetElementById(id) {
 }
 
 /**
- * @param {HTMLElement} host
- * @param {DocumentFragment} frag
- */
-function parkChildrenInto(host, frag) {
-    while (host.firstChild) {
-        frag.appendChild(host.firstChild);
-    }
-}
-
-/**
- * @param {HTMLElement} host
- * @param {DocumentFragment} frag
- */
-function restoreChildren(host, frag) {
-    if (!frag.firstChild) {
-        return;
-    }
-    host.appendChild(frag);
-}
-
-/**
  * Park extension settings DOM under `#rm_extensions_block` while the
  * drawer is closed, keeping the mount containers connected for compatibility.
  *
@@ -60,16 +43,6 @@ export function installExtensionsSubtreeGates({ manager }) {
 
     const host = mustGetElementById('rm_extensions_block');
     const alwaysConnectedContainerIds = ALWAYS_CONNECTED_EXTENSION_CONTAINER_IDS;
-
-    const drawer = host.closest('.drawer');
-    if (!(drawer instanceof HTMLElement)) {
-        throw new Error('PanelRuntime(extensions): .drawer ancestor not found');
-    }
-
-    const toggle = drawer.querySelector('.drawer-toggle');
-    if (!(toggle instanceof HTMLElement)) {
-        throw new Error('PanelRuntime(extensions): .drawer-toggle not found');
-    }
 
     const containers = Array.from(host.querySelectorAll('.extension_container')).filter((el) => el instanceof HTMLElement);
     /** @type {Map<HTMLElement, DocumentFragment>} */
@@ -101,27 +74,7 @@ export function installExtensionsSubtreeGates({ manager }) {
         },
     });
 
-    const onToggleClickCapture = () => {
-        manager.setVisible(slotId, true);
-        manager.reconcile();
-    };
-    toggle.addEventListener('click', onToggleClickCapture, true);
-
-    const unsubscribeDrawer = subscribeDrawerState(host, () => {
-        const open = isTopLevelDrawerOpen(host);
-        manager.setVisible(slotId, open);
-        if (open) {
-            manager.reconcile();
-        }
-    });
-
+    const dispose = bindDrawerVisibility(manager, slotId, host);
     manager.reconcile();
-
-    return {
-        slotId,
-        dispose: () => {
-            unsubscribeDrawer();
-            toggle.removeEventListener('click', onToggleClickCapture, true);
-        },
-    };
+    return { slotId, dispose };
 }

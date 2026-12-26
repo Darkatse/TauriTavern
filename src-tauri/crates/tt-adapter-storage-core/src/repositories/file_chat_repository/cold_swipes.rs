@@ -175,14 +175,15 @@ fn project(input: &[u8], source_id: u32, record: usize, output: &mut Vec<u8>) ->
         && info.iter().all(|v| v.get().starts_with('{'))
     {
         let mut cold_swipes = vec![None; swipes.len()];
-        let mut cold_info = vec![None; info.len()];
         cold_swipes[index] = Some(swipes[index]);
-        cold_info[index] = Some(info[index]);
+        // Extensions synchronously inspect swipe_info[i].extra while streaming.
+        // Keep each original object editable even when its text is still cold.
+        let live_info: Vec<_> = info.into_iter().map(Some).collect();
         write_message(
             output,
             &fields,
             &cold_swipes,
-            &cold_info,
+            &live_info,
             Some(&ColdReference { source_id, record }),
         )?;
     } else {

@@ -131,6 +131,7 @@ pub fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         super::settings_commands::finish_settings_commit,
         super::settings_commands::abort_settings_commit,
         super::settings_commands::get_sillytavern_settings,
+        super::settings_commands::get_startup_settings,
         super::settings_commands::create_settings_snapshot,
         super::settings_commands::get_settings_snapshots,
         super::settings_commands::load_settings_snapshot,

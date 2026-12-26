@@ -1,6 +1,7 @@
 // @ts-check
 
 import libs from '../../../../lib.js';
+import { hostPlatform } from '../../../../scripts/util/host-identity.js';
 import { createChatDomAdapter } from '../../adapters/chat-surface/chat-dom-adapter.js';
 import { createChatScrollAdapter } from '../../adapters/chat-surface/chat-scroll-adapter.js';
 import { installFrontendSourceHandoff } from '../../adapters/chat-surface/frontend-source-handoff.js';
@@ -52,7 +53,8 @@ export function installChatSurfaceRuntime({
         throw new TypeError('ChatSurface install requires a root element and materialization preparer');
     }
     installFrontendSourceHandoff(root);
-    const offscreenImages = installOffscreenChatImageRelease(root);
+    const ios = hostPlatform() === 'ios';
+    const offscreenImages = installOffscreenChatImageRelease(root, { ios });
 
     /** @type {ReturnType<typeof createChatSurfaceController> | null} */
     let controller = null;
@@ -98,6 +100,7 @@ export function installChatSurfaceRuntime({
     const activeController = controller;
     const bounded = createBoundedChatSurface({
         controller: activeController,
+        visibleRuntimesOnly: ios,
         domAdapter,
         getMessages,
         createVirtualAdapter: options => createTanStackVirtualAdapter({ ...options, virtualCore: libs }),

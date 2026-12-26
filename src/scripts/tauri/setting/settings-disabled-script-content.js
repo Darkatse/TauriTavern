@@ -1,10 +1,49 @@
 // @ts-check
 
 import { gunzipSync, gzipSync } from '../../../lib.js';
+import { invoke } from '../../../tauri-bridge.js';
+import { hostPlatform } from '../../util/host-identity.js';
 
 const MIN_CONTENT_LENGTH = 16_384;
 const MAX_DECODED_CHUNK = 16_384;
 const utf8Decoder = new TextDecoder('utf-8', { ignoreBOM: true });
+const SCRIPT_RESOURCE = 'tauri://localhost/_tt/settings/script';
+const SCRIPT_HEADER = 'X-TauriTavern-Script';
+
+/** @typedef {{ path: number[], key: string }} DeferredScript */
+
+/** An extension can read content synchronously from the first settings event. @param {string} key */
+function readScript(key) {
+    const request = new XMLHttpRequest();
+    request.open('GET', SCRIPT_RESOURCE, false);
+    request.setRequestHeader(SCRIPT_HEADER, key);
+    request.send();
+    if (request.status !== 200 || request.getResponseHeader(SCRIPT_HEADER) !== key) {
+        throw new Error('Unable to read saved script content');
+    }
+    const value = JSON.parse(request.responseText);
+    if (typeof value !== 'string') throw new Error('Invalid saved script content');
+    return value;
+}
+
+/** @param {() => Promise<any>} loadFullSnapshot */
+export async function loadStartupSettingsSnapshot(loadFullSnapshot) {
+    if (hostPlatform() !== 'ios' || location.protocol !== 'tauri:' || location.host !== 'localhost') {
+        return loadFullSnapshot();
+    }
+    // Probe the exact transport before asking Rust for a projected snapshot.
+    // The dev bridge and Web Host never depend on synchronous custom protocols.
+    try {
+        if (readScript('probe') !== 'tt-script-v1') throw new Error('Unexpected resource response');
+    } catch {
+        console.warn('Synchronous script resources unavailable, reading complete settings');
+        return loadFullSnapshot();
+    }
+    const bytes = await invoke('get_startup_settings');
+    const data = JSON.parse(utf8Decoder.decode(bytes));
+    if (!Array.isArray(data.deferredScripts)) throw new Error('Missing startup script references');
+    return data;
+}
 
 /** @typedef {{ bytes: Uint8Array; encoding: 'gzip' | 'utf8' | 'utf16'; utf16: boolean }} PackedContent */
 
@@ -14,7 +53,7 @@ function hasLoneSurrogate(value) {
         const unit = value.charCodeAt(index);
         if (unit >= 0xd800 && unit <= 0xdbff) {
             const next = value.charCodeAt(index + 1);
-            if (next < 0xdc00 || next > 0xdfff) return true;
+            if (!(next >= 0xdc00 && next <= 0xdfff)) return true;
             index++;
         } else if (unit >= 0xdc00 && unit <= 0xdfff) {
             return true;
@@ -61,42 +100,50 @@ function unpackContent(packed) {
     return parts.join('');
 }
 
-/** Install string-compatible, deferred storage for a large disabled script. @param {Record<string, any>} script */
-function compressDisabledScript(script) {
+/**
+ * A script has exactly one source: a page resource, packed local bytes or a live value.
+ * @param {Record<string, any>} script
+ * @param {string | null} [key]
+ */
+function installScriptContent(script, key = null) {
     let enabled = script.enabled;
-    /** @type {PackedContent | null} */
-    let packed = packContent(script.content);
+    let packed = key ? null : packContent(script.content);
     /** @type {any} */
     let activeContent = null;
-    let compressed = true;
+
+    function releaseSource() {
+        if (!key) return;
+        const savedKey = key;
+        key = null;
+        // Failed cleanup only retains the original bytes until the next page load.
+        try {
+            const request = new XMLHttpRequest();
+            request.open('DELETE', SCRIPT_RESOURCE, true);
+            request.setRequestHeader(SCRIPT_HEADER, savedKey);
+            request.send();
+        } catch {
+            console.warn('Saved script resource retained until reload');
+        }
+    }
+
+    function readContent() {
+        if (!key) return packed ? unpackContent(packed) : activeContent;
+        const value = readScript(key);
+        if (enabled === false) packed = packContent(value);
+        else activeContent = value;
+        releaseSource();
+        return value;
+    }
 
     Object.defineProperty(script, 'content', {
         enumerable: true,
         configurable: true,
-        get() {
-            return compressed ? unpackContent(/** @type {PackedContent} */ (packed)) : activeContent;
-        },
+        get: readContent,
         set(value) {
-            if (typeof value !== 'string') {
-                activeContent = value;
-                packed = null;
-                compressed = false;
-                Object.defineProperty(script, 'content', {
-                    value,
-                    enumerable: true,
-                    configurable: true,
-                    writable: true,
-                });
-                return;
-            }
-            if (enabled === false) {
-                packed = packContent(value);
-                compressed = true;
-            } else {
-                activeContent = value;
-                packed = null;
-                compressed = false;
-            }
+            packed = enabled === false && typeof value === 'string' && value.length >= MIN_CONTENT_LENGTH
+                ? packContent(value) : null;
+            activeContent = packed ? null : value;
+            releaseSource();
         },
     });
 
@@ -107,17 +154,14 @@ function compressDisabledScript(script) {
             return enabled;
         },
         set(value) {
-            if (enabled === false && value !== false && compressed) {
-                activeContent = unpackContent(/** @type {PackedContent} */ (packed));
+            if (enabled === false && value !== false && (key || packed)) {
+                activeContent = key ? readScript(key) : readContent();
                 packed = null;
-                compressed = false;
+                releaseSource();
             } else if (enabled !== false && value === false && typeof activeContent === 'string') {
                 if (activeContent.length >= MIN_CONTENT_LENGTH) {
                     packed = packContent(activeContent);
                     activeContent = null;
-                    compressed = true;
-                } else {
-                    packed = null;
                 }
             }
             enabled = value;
@@ -128,14 +172,32 @@ function compressDisabledScript(script) {
 /**
  * Releases large inactive script strings after JSON parsing while preserving their JSON-visible values.
  * @param {string} serializedSettings
+ * @param {DeferredScript[]} [deferredScripts]
  */
-export function parseSettingsSnapshot(serializedSettings) {
-    return JSON.parse(serializedSettings, (_key, value) => {
+export function parseSettingsSnapshot(serializedSettings, deferredScripts = []) {
+    const settings = JSON.parse(serializedSettings, (_key, value) => {
         if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
         if (value.type === 'script' && value.enabled === false
             && typeof value.content === 'string' && value.content.length >= MIN_CONTENT_LENGTH) {
-            compressDisabledScript(value);
+            installScriptContent(value);
         }
         return value;
     });
+    const bindings = new Map();
+    for (const { path, key } of deferredScripts) {
+        let item = settings.extension_settings?.tavern_helper?.script;
+        for (const index of path) {
+            if (!Array.isArray(item?.scripts) || !Number.isSafeInteger(index) || index < 0) {
+                throw new Error('Invalid startup script path');
+            }
+            item = item.scripts[index];
+        }
+        if (item?.type !== 'script' || typeof item.enabled !== 'boolean' || item.content !== null
+            || !/^[a-f0-9]{32}$/.test(key) || bindings.has(item)) {
+            throw new Error('Inconsistent startup script reference');
+        }
+        bindings.set(item, key);
+    }
+    for (const [item, key] of bindings) installScriptContent(item, key);
+    return settings;
 }

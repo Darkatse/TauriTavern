@@ -3,6 +3,82 @@ import { createFrontend } from '../helpers/frontend.mjs';
 
 const repeatedContent = prefix => prefix + 'data:image/png;base64,' + 'QUJD'.repeat(20_000);
 
+test('projected scripts keep inline assets and edits intact, and a missing source blocks save', async () => {
+    const { window, load, startHost, close } = await createFrontend();
+    onTestFinished(close);
+    await startHost();
+    const { parseSettingsSnapshot } = await load('scripts/tauri/setting/settings-disabled-script-content.js');
+    const { captureSettingsSaveState, saveSettingsSnapshot } = await load('scripts/tauri/setting/settings-persistence.js');
+    const references = [0, 1, 2, 3, 4].map(index => ({ path: [0, index], key: String(index).repeat(32) }));
+    const scripts = references.map((_, index) => ({ id: 'same', type: 'script', enabled: index >= 3, content: null, extra: { keep: true } }));
+    const folder = { type: 'folder', scripts };
+    const wire = JSON.stringify({ extension_settings: { tavern_helper: { script: { scripts: [folder] } } } });
+    const first = repeatedContent('\uFEFFsaved') + '\ud800';
+    const last = repeatedContent('last');
+    const active = 'const src = "' + repeatedContent('') + '"; const bytes = atob(src.split(",")[1]);';
+    const sources = new Map([[references[0].key, first], [references[3].key, active]]);
+    const reads = [];
+    window.XMLHttpRequest = class {
+        open(method, url, async) {
+            expect(url).toBe('tauri://localhost/_tt/settings/script');
+            expect(async).toBe(method === 'DELETE');
+            this.method = method;
+        }
+        setRequestHeader(_name, key) { this.key = key; }
+        getResponseHeader() { return this.key; }
+        send() {
+            if (this.method === 'DELETE') return sources.delete(this.key);
+            reads.push(this.key);
+            this.status = sources.has(this.key) ? 200 : 404;
+            this.responseText = JSON.stringify(sources.get(this.key));
+        }
+    };
+    const saved = [];
+    window.fetch = async (_url, { body }) => {
+        saved.push(JSON.parse(body));
+        return window.Response.json({ tauritavern_settings_revision: { token: 'next' } });
+    };
+    const settings = parseSettingsSnapshot(wire, references);
+    captureSettingsSaveState(settings, { token: 'initial' });
+    const children = settings.extension_settings.tavern_helper.script.scripts[0].scripts;
+    expect(Object.keys(children[0])).toEqual(Object.keys(scripts[0]));
+    children[1].content = 'replacement';
+    children[4].content = 'active replacement';
+    expect(reads).toEqual([]);
+    expect(children[3].content).toBe(active);
+    expect(JSON.parse(JSON.stringify(children[3])).content).toBe(active);
+    children[3].enabled = false;
+    expect(children[3].content).toBe(active);
+    children[3].enabled = true;
+    expect(children[3].content).toBe(active);
+    children[3].content = active + ' // edited';
+    expect(children[3].content).toBe(active + ' // edited');
+    children[0].enabled = true;
+    expect(children[0].content).toBe(first);
+    children[0].enabled = false;
+    expect(children[0].content).toBe(first);
+    expect(reads).toEqual([references[3].key, references[0].key]);
+    expect(() => { children[2].enabled = true; }).toThrow();
+    expect(children[2].enabled).toBe(false);
+    await expect(saveSettingsSnapshot(settings, {})).rejects.toThrow();
+    expect(saved).toEqual([]);
+    sources.set(references[2].key, last);
+    children.reverse();
+    await saveSettingsSnapshot(settings, {});
+    const expected = [
+        { ...scripts[4], content: 'active replacement' },
+        { ...scripts[3], content: active + ' // edited' },
+        { ...scripts[2], content: last },
+        { ...scripts[1], content: 'replacement' },
+        { ...scripts[0], content: first },
+    ];
+    expect(saved[0].extension_settings.tavern_helper.script.scripts[0].scripts).toEqual(expected);
+    expect(structuredClone(children)).toEqual(expected);
+    expect(JSON.parse(JSON.stringify(children))).toEqual(expected);
+    expect(reads.filter(key => key === references[3].key)).toHaveLength(1);
+    expect(sources.size).toBe(0);
+});
+
 test('large disabled script settings remain lossless through edits, JSON save, and enable cycles', async () => {
     const { load, startHost, close } = await createFrontend();
     onTestFinished(close);

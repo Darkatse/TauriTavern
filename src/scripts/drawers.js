@@ -10,7 +10,7 @@ const STATE_CHANGE = 'tt-drawer-state-change';
 const topLevelParts = new WeakMap();
 /** @type {WeakMap<HTMLElement, HTMLElement>} */
 const panelByToggle = new WeakMap();
-/** @type {WeakMap<HTMLElement, boolean>} */
+/** @type {WeakMap<HTMLElement, { open: boolean; pinned: boolean }>} */
 const projectedTopLevelState = new WeakMap();
 /** @type {WeakMap<HTMLElement, boolean>} */
 const projectedInlineState = new WeakMap();
@@ -61,8 +61,9 @@ function projectTopLevelDrawer(panel) {
         projectDisclosure(parts.control, panel, open);
     }
     const previous = projectedTopLevelState.get(panel);
-    projectedTopLevelState.set(panel, open);
-    if (previous !== undefined && previous !== open) {
+    const pinned = panel.classList.contains('pinnedOpen');
+    projectedTopLevelState.set(panel, { open, pinned });
+    if (previous && (previous.open !== open || previous.pinned !== pinned)) {
         panel.dispatchEvent(new CustomEvent(STATE_CHANGE));
     }
 }

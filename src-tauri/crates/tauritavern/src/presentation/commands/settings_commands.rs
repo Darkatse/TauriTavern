@@ -227,6 +227,20 @@ pub async fn abort_settings_commit(
 }
 
 #[tauri::command]
+pub async fn get_startup_settings(
+    app_state: State<'_, Arc<AppState>>,
+    host_resources: State<'_, Arc<HostResourceService>>,
+) -> Result<tauri::ipc::Response, CommandError> {
+    let bytes = app_state
+        .services
+        .settings_service
+        .get_startup_settings(host_resources.inner())
+        .await
+        .map_err(map_command_error("Failed to get startup settings"))?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
 pub async fn get_sillytavern_settings(
     app_state: State<'_, Arc<AppState>>,
 ) -> Result<tauri::ipc::Response, CommandError> {

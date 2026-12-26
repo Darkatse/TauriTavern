@@ -1,4 +1,5 @@
-import { expect, rs, test } from '@rstest/core';
+import { expect, onTestFinished, rs, test } from '@rstest/core';
+import { installHostIdentity } from '../helpers/host-identity.mjs';
 import { importFrontend } from '../helpers/frontend.mjs';
 
 const { installChatSurfaceApi } = await importFrontend('tauri/main/api/chat-surface.js');
@@ -28,6 +29,7 @@ test('prepared content survives projection changes and commits before runtime cl
     let evaluations = 0;
     let downstreamEvaluations = 0;
     let prepare = async (_context, renderBase) => `<pre>${await renderBase()}</pre>`;
+    onTestFinished(installHostIdentity());
     initializeChatVirtualization({ chat_virtualization_enabled: true });
     const root = document.createElement('div');
     root.id = 'chat';

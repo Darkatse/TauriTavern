@@ -105,7 +105,7 @@ import {
     isSettingsConflictError,
     saveSettingsSnapshot,
 } from './scripts/tauri/setting/settings-persistence.js';
-import { parseSettingsSnapshot } from './scripts/tauri/setting/settings-disabled-script-content.js';
+import { loadStartupSettingsSnapshot, parseSettingsSnapshot } from './scripts/tauri/setting/settings-disabled-script-content.js';
 
 import { humanizedDateTime, favsToHotswap, getMessageTimeStamp, dragElement, isMobile, initRossMods, autoloadLastChat } from './scripts/RossAscends-mods.js';
 import { userStatsHandler, statMesProcess, initStats } from './scripts/stats.js';
@@ -1228,7 +1228,7 @@ async function firstLoadInit() {
 
         const startupDataPromise = Promise.all([
             fetchBootstrapMetadata(),
-            fetchSettingsSnapshot(),
+            loadStartupSettingsSnapshot(fetchSettingsSnapshot),
         ]);
 
         setStage('core', t`Starting: loading core data…`);
@@ -9579,7 +9579,7 @@ function reloadLoop() {
 async function applySettingsSnapshot(data, initLoaderHandle = null) {
     const adjustments = [];
     if (data.result != 'file not find' && data.settings) {
-        settings = parseSettingsSnapshot(data.settings);
+        settings = parseSettingsSnapshot(data.settings, data.deferredScripts);
         captureSettingsSaveState(settings, data.tauritavern_settings_revision);
         if (settings.username !== undefined && settings.username !== '') {
             name1 = settings.username;
@@ -12998,6 +12998,8 @@ function doDrawerOpenClick() {
     doNavbarIconClick.call(drawerToggle);
 }
 
+let navbarRequest = 0;
+
 /**
  * Event handler to open or close a navbar drawer when a navbar icon is clicked.
  * Handles click events on .drawer-toggle elements.
@@ -13006,6 +13008,7 @@ function doDrawerOpenClick() {
 export async function doNavbarIconClick() {
     const panel = getTopLevelDrawerPanel($(this).get(0));
     if (!panel) return;
+    const request = ++navbarRequest;
     const drawerWasOpenAlready = isTopLevelDrawerOpen(panel);
 
     if (!drawerWasOpenAlready) {
@@ -13014,6 +13017,8 @@ export async function doNavbarIconClick() {
         if (openDrawers.length && animation_duration) {
             await delay(animation_duration);
         }
+        // Another toggle can win while the previous drawer is animating out.
+        if (request !== navbarRequest || !panel.isConnected) return;
         setTopLevelDrawerOpen(panel, true);
 
         if (panel.id === 'right-nav-panel') {

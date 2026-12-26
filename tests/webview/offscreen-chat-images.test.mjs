@@ -48,6 +48,13 @@ test('offscreen chat images release their decoded source and restore it on retur
         root.append(message);
     }
 
+    const avatar = document.createElement('div');
+    avatar.className = 'avatar';
+    const portrait = document.createElement('img');
+    portrait.src = source;
+    avatar.append(portrait);
+    root.firstElementChild.append(avatar);
+    await portrait.decode();
     const release = installOffscreenChatImageRelease(root);
     await decoded;
     root.scrollTop = root.scrollHeight;
@@ -55,6 +62,7 @@ test('offscreen chat images release their decoded source and restore it on retur
     await until(() => image.hasAttribute('data-tt-image-parked'));
 
     expect(image.getAttribute('src')).toBeNull();
+    expect(portrait.getAttribute('src')).toBe(source);
     expect(image.getAttribute('srcset')).toBeNull();
     expect(alternate.getAttribute('srcset')).toBeNull();
     expect(image.alt).toBe('Restorable chat image');
@@ -70,6 +78,60 @@ test('offscreen chat images release their decoded source and restore it on retur
     expect(image.naturalWidth).toBeGreaterThan(0);
     expect(image.getBoundingClientRect().width).toBeGreaterThan(0);
 
+    root.scrollTop = root.scrollHeight;
+    await until(() => image.hasAttribute('data-tt-image-parked'));
+    const replacement = source.replace('red', 'blue');
+    image.src = replacement;
+    root.scrollTop = 0;
+    await until(() => !image.hasAttribute('data-tt-image-parked'));
+    expect(image.getAttribute('src')).toBe(replacement);
+    expect(image.hasAttribute('srcset')).toBe(false);
+    expect(alternate.hasAttribute('srcset')).toBe(false);
+
     root.remove();
+    release.dispose();
+});
+
+test('iOS releases distant images inside managed local frames, preserving the frame and plugin changes', async () => {
+    const root = document.createElement('div');
+    root.style.cssText = 'height:220px;width:320px;overflow-y:auto';
+    const source = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="60" height="50"/>');
+    root.innerHTML = '<div class="mes"><div class="TH-render" data-tt-runtime-slot-id="test"><iframe style="height:2400px;width:250px"></iframe></div></div>';
+    const frame = root.querySelector('iframe');
+    const loaded = new Promise(resolve => frame.addEventListener('load', resolve, { once: true }));
+    frame.srcdoc = '<div style="height:2000px"></div><img src="' + source + '">';
+    document.body.append(root);
+    await loaded;
+    const page = frame.contentDocument;
+    const image = page.querySelector('img');
+    const release = installOffscreenChatImageRelease(root, { ios: true });
+    await until(() => image.hasAttribute('data-tt-image-parked'));
+    expect(image.hasAttribute('src')).toBe(false);
+    image.style.width = '72px';
+    root.scrollTop = 1950;
+    await until(() => image.getAttribute('src') === source && image.naturalWidth > 0);
+    expect(image.style.width).toBe('72px');
+    expect(frame.contentDocument).toBe(page);
+    frame.remove();
+    await until(() => release.getParkedCount() === 0);
+    release.dispose();
+});
+
+test('iOS uses the shorter chat buffer and keeps a decoded blob whose URL may be revoked', async () => {
+    const root = document.createElement('div');
+    root.style.cssText = 'height:220px;width:320px;overflow-y:auto';
+    root.innerHTML = '<div class="mes" style="padding-top:700px"><img><img></div>';
+    document.body.append(root);
+    const [image, blob] = root.querySelectorAll('img');
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="50"/>';
+    const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+    image.src = 'data:image/svg+xml,' + encodeURIComponent(svg);
+    blob.src = url;
+    await until(() => image.naturalWidth > 0 && blob.naturalWidth > 0);
+    URL.revokeObjectURL(url);
+    const release = installOffscreenChatImageRelease(root, { ios: true });
+    await until(() => release.getParkedCount() === 1);
+    expect(image.hasAttribute('src')).toBe(false);
+    expect(blob.getAttribute('src')).toBe(url);
     release.dispose();
 });

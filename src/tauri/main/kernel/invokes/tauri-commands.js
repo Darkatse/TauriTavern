@@ -118,6 +118,7 @@ export {};
  *   | 'get_openrouter_providers'
  *   | 'get_settings_snapshots'
  *   | 'get_sillytavern_settings'
+ *   | 'get_startup_settings'
  *   | 'get_tauritavern_settings'
  *   | 'get_text_completions_props'
  *   | 'get_text_completions_status'

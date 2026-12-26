@@ -60,7 +60,13 @@ function png(size, seed) {
 
 const settings = structuredClone(defaultSettings);
 Object.assign(settings, { firstRun: false, active_character: null, active_group: null });
-settings.chat_virtualization_enabled = value('--chat-virtualization', 'false') === 'true';
+const runtime = {
+    chat_virtualization_enabled: value('--chat-virtualization', 'false') === 'true',
+    panel_runtime_profile: value('--panel-runtime', 'off'),
+};
+assert.ok(['off', 'compat', 'aggressive'].includes(runtime.panel_runtime_profile));
+const count = Number(value('--messages', '120'));
+assert.ok(Number.isSafeInteger(count) && count > 0);
 Object.assign(settings.power_user, { auto_load_chat: false, chat_truncation: 1000, tokenizer: 0 });
 const scripts = Array.from({ length: 8 }, (_, index) => {
     const resources = Array.from({ length: index < 4 ? 12 : 11 }, (_, n) => `const asset${n} = "data:image/png;base64,${png(32, index * 12 + n).toString('base64')}";`).join('\n');
@@ -74,7 +80,7 @@ const remaining = Math.max(0, 19200000 - Buffer.byteLength(JSON.stringify(settin
 settings.offline_padding = 's'.repeat(remaining);
 const imageBytes = new Map();
 const records = [{ user_name: 'Offline', character_name: 'Offline', chat_metadata: { integrity: 'round2-offline' } }];
-for (let index = 0; index < 120; index++) {
+for (let index = 0; index < count; index++) {
     imageBytes.set(`/__fixture/image-${index}.png`, png(1024, index));
     const content = `Offline message ${index}.\n\n` + ('A generated paragraph with no private information.\n\n'.repeat(340))
         + `<img src="${origin}/__fixture/image-${index}.png" width="320" height="320" alt="Offline image">`;
@@ -90,8 +96,8 @@ const books = { entries: Object.fromEntries(Array.from({ length: 1000 }, (_, uid
 const settingsText = JSON.stringify(settings);
 const inputs = { settingsBytes: Buffer.byteLength(settingsText), disabledScriptBytes: scripts.filter(s => !s.enabled).reduce((n, s) => n + Buffer.byteLength(s.content), 0),
     inlineResources: scripts.reduce((n, s) => n + (s.content.match(/data:image/g) || []).length, 0),
-    chatBytes: Buffer.byteLength(chatText), messages: 120, loreEntries: 1000, worldInfoPerPage,
-    chatVirtualizationEnabled: settings.chat_virtualization_enabled,
+    chatBytes: Buffer.byteLength(chatText), messages: count, loreEntries: 1000, worldInfoPerPage,
+    chatVirtualizationEnabled: runtime.chat_virtualization_enabled, panelRuntime: runtime.panel_runtime_profile,
     settingsDigest: createHash('sha256').update(settingsText).digest('hex'), chatDigest: createHash('sha256').update(chatText).digest('hex') };
 
 const browser = await webkit.launch({ headless: true });
@@ -138,7 +144,7 @@ try {
     session.on('CPUProfiler.trackingUpdate', ({ event }) => cpu.push({ at: Date.now(), ...event }));
     session.on('Timeline.eventRecorded', record => timeline.push(record));
     await session.send('Memory.enable'); await session.send('Memory.startTracking'); await session.send('CPUProfiler.startTracking');
-    await page.evaluate(async ({ settings, theme, extensions, chatText, books }) => {
+    await page.evaluate(async ({ settings, theme, extensions, chatText, books, runtime }) => {
         window.__ROUND2_ERRORS__ = [];
         window.addEventListener('error', event => window.__ROUND2_ERRORS__.push(String(event.error ?? event.message)));
         window.addEventListener('unhandledrejection', event => window.__ROUND2_ERRORS__.push(String(event.reason)));
@@ -151,6 +157,7 @@ try {
         startupSettings.active_character = null; startupSettings.power_user.auto_load_chat = false;
         saved.payload.settings = JSON.stringify(startupSettings);
         fixture.restore(saved);
+        fixture.store.save({ ...fixture.store.load(), settings: runtime });
         fixture.chatFiles.set('review-chat', chatText);
         const originalHandle = fixture.backend.handle.bind(fixture.backend);
         fixture.backend.handle = request => request.url === '/api/worldinfo/get'
@@ -189,7 +196,13 @@ try {
         };
         appWindow.jQuery.holdReady(false);
         await Promise.race([ready, new Promise((_, reject) => setTimeout(() => reject(new Error(`APP_READY timed out: ${JSON.stringify(window.__ROUND2_ERRORS__)}`)), 60000))]);
-    }, { settings, theme: defaultTheme, extensions: systemExtensions, chatText, books });
+        const { isChatVirtualizationEnabled } = await harness.load('tauri/main/services/chat-surface/chat-virtualization-state.js');
+        const panel = appWindow.__TAURITAVERN_PANEL_RUNTIME__?.getPerfSnapshot();
+        if (isChatVirtualizationEnabled() !== runtime.chat_virtualization_enabled
+            || (panel?.profile ?? 'off') !== runtime.panel_runtime_profile || (panel && !panel.registered)) {
+            throw new Error('Web host did not apply the requested runtime configuration');
+        }
+    }, { settings, theme: defaultTheme, extensions: systemExtensions, chatText, books, runtime });
     const appFrame = page.frames().find(frame => frame !== page.mainFrame() && frame.url().startsWith(origin));
     assert.ok(appFrame, 'Test application frame was created');
     const stages = [];
@@ -306,7 +319,7 @@ try {
             firstImageSource: firstImage?.getAttribute('src')?.startsWith('https://round2.invalid/') ?? false,
             scriptBytes: (await import('/scripts/extensions.js')).extension_settings.tavern_helper.script.scripts.reduce((n,s) => n+s.content.length,0) };
     });
-    assert.equal(recovery.records, 120); assert.equal(recovery.firstMessagePresent, true);
+    assert.equal(recovery.records, count); assert.equal(recovery.firstMessagePresent, true);
     assert.equal(recovery.firstImageSource, true, 'A parked distant chat image is restored when scrolled into view');
     assert.ok(recovery.scriptBytes >= 18e6);
     await appFrame.evaluate(async () => {

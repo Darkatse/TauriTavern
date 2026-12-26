@@ -9,6 +9,7 @@ import { CHAT_VIRTUAL_MAX_VIEWPORT_ITEMS } from '../../kernel/chat-surface/virtu
  *
  * @param {{
  *   controller: ReturnType<import('./chat-surface-controller.js').createChatSurfaceController>;
+ *   visibleRuntimesOnly?: boolean;
  *   domAdapter: ReturnType<import('../../adapters/chat-surface/chat-dom-adapter.js').createChatDomAdapter>;
  *   getMessages: () => any[];
  *   createVirtualAdapter: (input: { root: HTMLElement; scrollToFn: import('@tanstack/virtual-core').VirtualizerOptions<HTMLElement, HTMLElement>['scrollToFn']; onGeometryChange: (change: { scrolling: boolean; programmatic: boolean }) => void }) => ReturnType<import('../../adapters/chat-surface/tanstack-virtual-adapter.js').createTanStackVirtualAdapter>;
@@ -18,6 +19,7 @@ import { CHAT_VIRTUAL_MAX_VIEWPORT_ITEMS } from '../../kernel/chat-surface/virtu
  */
 export function createBoundedChatSurface({
     controller,
+    visibleRuntimesOnly = false,
     domAdapter,
     getMessages,
     createVirtualAdapter,
@@ -135,21 +137,19 @@ export function createBoundedChatSurface({
     /** @param {ReturnType<typeof virtual.geometry>} geometry */
     function createRuntimeDemand(geometry) {
         const visible = geometry.visibleMessageIds.slice();
-        const itemsByMessageId = new Map(geometry.viewportItems.map(item => [item.index, item]));
+        const items = new Map(geometry.viewportItems.map(item => [item.index, item]));
         const viewportCenter = geometry.scrollOffset + (domAdapter.root.clientHeight / 2);
         const distanceFromCenter = (/** @type {number} */ messageId) => {
-            const item = itemsByMessageId.get(messageId);
+            const item = items.get(messageId);
             if (!item) {
                 throw new Error(`ChatSurface runtime demand cannot resolve visible message ${messageId}`);
             }
             return Math.abs(((item.start + item.end) / 2) - viewportCenter);
         };
         visible.sort((left, right) => distanceFromCenter(left) - distanceFromCenter(right));
-        const ordered = [
-            ...visible,
-            ...geometry.viewportItems.map(/** @param {any} item */ item => item.index),
-        ];
-        return [...new Set(ordered)];
+        // Keep overscan for scroll geometry without starting its renderer pages on iOS.
+        if (visibleRuntimesOnly) return visible;
+        return [...new Set([...visible, ...items.keys()])];
     }
 
     /** @param {ReturnType<typeof virtual.geometry>} geometry */
