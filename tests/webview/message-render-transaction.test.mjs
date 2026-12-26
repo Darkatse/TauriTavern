@@ -25,7 +25,7 @@ function createMessage() {
 
 const escapedCode = frontend => `<pre><code>${frontend.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</code></pre>`;
 
-test('render transaction preserves JS-Slash-Runner wrappers when frontend blocks are unchanged', async () => {
+test('render transaction preserves JS-Slash-Runner wrappers when frontend blocks are unchanged', () => {
     const { message, mesText } = createMessage();
     document.body.append(message);
     const frontend = '<!doctype html><html><body>jsr</body></html>';
@@ -36,14 +36,10 @@ test('render transaction preserves JS-Slash-Runner wrappers when frontend blocks
 
     replaceMesTextHtmlPreservingEmbeddedRuntimes(message, escapedCode(frontend));
 
-    expect(message.querySelector('.tt-runtime-stash')).toBeNull();
     expect(mesText.querySelector('.TH-render')).toBe(wrapper);
-    expect(wrapper.dataset.ttRuntimeMoving).toBe('1');
-    await Promise.resolve();
-    expect(wrapper.dataset.ttRuntimeMoving).toBeUndefined();
 });
 
-test('render transaction preserves LittleWhiteBox wrappers and finalizes the new <pre>', async () => {
+test('render transaction preserves LittleWhiteBox wrappers and finalizes the new <pre>', () => {
     const { message, mesText } = createMessage();
     document.body.append(message);
     const frontend = '<style>.card{display:block}</style><div class="card">lwb</div>';
@@ -57,7 +53,6 @@ test('render transaction preserves LittleWhiteBox wrappers and finalizes the new
 
     replaceMesTextHtmlPreservingEmbeddedRuntimes(message, escapedCode(frontend));
 
-    expect(message.querySelector('.tt-runtime-stash')).toBeNull();
     expect(mesText.querySelector('.xiaobaix-iframe-wrapper')).toBe(wrapper);
     const nextPre = mesText.querySelector('pre');
     expect(nextPre).not.toBeNull();
@@ -65,9 +60,6 @@ test('render transaction preserves LittleWhiteBox wrappers and finalizes the new
     expect(nextPre.dataset.xbFinal).toBe('true');
     expect(nextPre.dataset.xbHash).toBe('hash123');
     expect(nextPre.classList.contains('xb-show')).toBe(false);
-    expect(wrapper.dataset.ttRuntimeMoving).toBe('1');
-    await Promise.resolve();
-    expect(wrapper.dataset.ttRuntimeMoving).toBeUndefined();
 });
 
 test('prepared content commits participant mutations and exact staged nodes once', () => {

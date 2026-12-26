@@ -267,6 +267,7 @@ export function createEmbeddedRuntimeManager({ profile, now = () => Date.now(), 
         }
 
         slots.delete(id);
+        delete record.slot.element.dataset.ttRuntimeSlotId;
         record.slot.dispose?.();
         counters.unregister += 1;
         requestReconcile('unregister');

@@ -234,27 +234,11 @@ export function prepareMesTextHtmlPreservingEmbeddedRuntimes(messageElement, htm
             nextBlocks.length === existingBlocks.length &&
             existingBlocks.every((block, index) => block === nextBlocks[index]);
 
-        if (!canPreserve) {
-            syncElementAttributes(targetMesText, stagingMesText);
-            targetMesText.replaceChildren(...stagingMesText.childNodes);
-            return targetMesText;
-        }
-
-        const stash = document.createElement('div');
-        stash.className = 'tt-runtime-stash';
-        stash.style.display = 'none';
-        messageElement.append(stash);
-
-        /** @type {HTMLElement[]} */
-        const wrappersToPreserve = [];
-        for (const entry of preserved) {
-            entry.wrapper.dataset.ttRuntimeMoving = '1';
-            wrappersToPreserve.push(entry.wrapper);
-            stash.append(entry.wrapper);
-        }
-
         syncElementAttributes(targetMesText, stagingMesText);
         targetMesText.replaceChildren(...stagingMesText.childNodes);
+        if (!canPreserve) {
+            return targetMesText;
+        }
 
         for (const entry of preserved) {
             const pre = committedPres[entry.index];
@@ -276,12 +260,6 @@ export function prepareMesTextHtmlPreservingEmbeddedRuntimes(messageElement, htm
             throw new Error('prepareMesTextHtmlPreservingEmbeddedRuntimes: unknown preserved kind');
         }
 
-        stash.remove();
-        queueMicrotask(() => {
-            for (const wrapper of wrappersToPreserve) {
-                delete wrapper.dataset.ttRuntimeMoving;
-            }
-        });
         return targetMesText;
     }
 

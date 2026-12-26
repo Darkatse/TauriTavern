@@ -2,8 +2,13 @@ import { afterEach, beforeEach, expect, rs, test } from '@rstest/core';
 import { importFrontend } from '../helpers/frontend.mjs';
 
 const { eventSource, event_types } = await importFrontend('scripts/events.js');
+const { createChatDomAdapter } = await importFrontend('tauri/main/adapters/chat-surface/chat-dom-adapter.js');
+const { createChatScrollAdapter } = await importFrontend('tauri/main/adapters/chat-surface/chat-scroll-adapter.js');
 const { installFrontendSourceHandoff } = await importFrontend('tauri/main/adapters/chat-surface/frontend-source-handoff.js');
 const { installChatEmbeddedRuntimeAdapters } = await importFrontend('tauri/main/adapters/embedded-runtime/chat-embedded-runtime-adapter.js');
+const { replaceMesTextHtmlPreservingEmbeddedRuntimes } = await importFrontend('tauri/main/adapters/embedded-runtime/message-render-transaction.js');
+const { createChatSurfaceController } = await importFrontend('tauri/main/services/chat-surface/chat-surface-controller.js');
+const { createChatSurfaceParticipantRegistry } = await importFrontend('tauri/main/services/chat-surface/participant-registry.js');
 const { createEmbeddedRuntimeManager } = await importFrontend('tauri/main/services/embedded-runtime/embedded-runtime-manager.js');
 const { resolveEmbeddedRuntimeProfile } = await importFrontend('tauri/main/services/embedded-runtime/embedded-runtime-profiles.js');
 
@@ -196,28 +201,6 @@ test('chat embedded-runtime adapter ignores iframe removals initiated by a manag
     }
 });
 
-test('chat embedded-runtime adapter unregisters slots when an iframe is removed and wrapper is not orphaned', async () => {
-    const chat = createChat();
-    const { message, wrapper, iframe } = createJsrMessage({ mesid: '12' });
-    chat.append(message);
-    const manager = createManagerStub();
-    const handle = installChatEmbeddedRuntimeAdapters({ manager });
-    try {
-        const slotId = String(wrapper.dataset.ttRuntimeSlotId || '');
-        expect(slotId).not.toBe('');
-
-        iframe.remove();
-        await nextTask();
-        rs.advanceTimersToNextFrame();
-
-        expect(manager.calls.unregister).toEqual([slotId]);
-        expect(wrapper.dataset.ttRuntimeSlotId).toBeUndefined();
-        expect(manager.calls.invalidate).toEqual([]);
-    } finally {
-        handle.dispose();
-    }
-});
-
 for (const change of ['replacement', 'source attributes']) {
     test(`chat adapter captures the latest ${change} before external removal and ignores the old read`, async () => {
         const oldRead = Promise.withResolvers();
@@ -295,7 +278,8 @@ function setupCards({ height = 100, profile = {} } = {}) {
         rs.advanceTimersToNextFrame();
     };
     const live = () => cards.flatMap(({ wrapper, iframe }, index) => wrapper.contains(iframe) ? [index] : []);
-    return { chat, cards, mount, settle, scrollTo, live };
+    const registered = () => manager.getPerfSnapshot().registered;
+    return { chat, cards, mount, settle, scrollTo, live, registered };
 }
 
 for (const profileName of ['compat', 'mobile-safe']) {
@@ -377,4 +361,65 @@ test('tapping a paused page loads it although others entered the view before it'
     await scrollTo(0);
     await scrollTo(1700);
     expect(live(), 'the tap ended when the page left the view').toEqual([17, 18, 19]);
+});
+
+test('a page stays when its message text is rewritten around it', async () => {
+    const { cards, mount, settle } = setupCards();
+    await mount(1);
+    await settle();
+    const [{ message, wrapper, iframe }] = cards;
+    replaceMesTextHtmlPreservingEmbeddedRuntimes(message, '<p>edited</p><pre><code>&lt;html&gt;card&lt;/html&gt;</code></pre>');
+    await settle();
+    expect(message.querySelector('.mes_text > .TH-render')).toBe(wrapper);
+    expect(wrapper.querySelector('iframe')).toBe(iframe);
+});
+
+test('a page is given up once its renderer removes the iframe, and managed again when it returns', async () => {
+    const { cards, mount, settle, registered } = setupCards();
+    await mount(1);
+    await settle();
+    const [{ wrapper, iframe }] = cards;
+    iframe.remove();
+    await settle();
+    expect(registered()).toBe(0);
+    wrapper.append(iframe);
+    await settle();
+    expect(registered()).toBe(1);
+});
+
+test('an empty iframe is not managed until its renderer has filled it', async () => {
+    const { chat, settle, registered } = setupCards();
+    const { message, text } = createMessage(0);
+    const host = document.createElement('div');
+    host.className = 'xiaobaix-iframe-wrapper';
+    const iframe = document.createElement('iframe');
+    host.append(iframe);
+    chat.append(message);
+    text.append(host);
+    await settle();
+    expect(registered()).toBe(0);
+    iframe.srcdoc = '<p>card</p>';
+    await settle();
+    expect(registered()).toBe(1);
+});
+
+test('every page is managed again after the chat is reloaded', async () => {
+    const { chat, settle, registered } = setupCards();
+    const messages = Array.from({ length: 4 }, () => ({ mes: '' }));
+    const surface = createChatSurfaceController({
+        getMessages: () => messages,
+        materializeMessage: ({ messageId }) => createMessage(messageId).message,
+        domAdapter: createChatDomAdapter({ root: chat, onUnauthorizedMutation: (error) => { throw error; } }),
+        scrollAdapter: createChatScrollAdapter(chat),
+        participantRegistry: createChatSurfaceParticipantRegistry(),
+    });
+    const render = async () => {
+        surface.reconcile({ indices: [...messages.keys()] });
+        for (const text of chat.querySelectorAll('.mes_text')) text.append(createJsrWrapper().wrapper);
+        await settle();
+    };
+    await render();
+    surface.resetEpoch();
+    await render();
+    expect(registered()).toBe(4);
 });

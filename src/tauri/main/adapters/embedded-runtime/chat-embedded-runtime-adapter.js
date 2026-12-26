@@ -1,9 +1,7 @@
 // @ts-check
 
 import { eventSource, event_types } from '../../../../scripts/events.js';
-import { scanForHosts, unregisterSlotsInSubtree } from './dom-runtime-adapter.js';
-import { createJsSlashRunnerRuntimeAdapter } from './js-slash-runner-runtime-adapter.js';
-import { createLittleWhiteBoxRuntimeAdapter } from './littlewhitebox-runtime-adapter.js';
+import { createManagedIframeSlot } from './managed-iframe-slot.js';
 
 /**
  * @typedef {import('../../services/embedded-runtime/embedded-runtime-manager.js').createEmbeddedRuntimeManager} createEmbeddedRuntimeManager
@@ -14,6 +12,8 @@ const PLACEHOLDER_SELECTOR = '.tt-runtime-placeholder';
 const GHOST_SELECTOR = '.tt-runtime-ghost';
 const SLOT_ID_SELECTOR = '[data-tt-runtime-slot-id]';
 const TH_RENDER_SELECTOR = '.TH-render';
+const HOST_SELECTOR = `${TH_RENDER_SELECTOR}, .xiaobaix-iframe-wrapper`;
+const SLOT_KIND = 'chat-iframe';
 const HIDDEN_CLASS = 'hidden!';
 
 /**
@@ -89,18 +89,79 @@ export function installChatEmbeddedRuntimeAdapters({ manager }) {
         throw new Error('installChatEmbeddedRuntimeAdapters: #chat not found');
     }
 
-    const adapters = [
-        createJsSlashRunnerRuntimeAdapter(),
-        createLittleWhiteBoxRuntimeAdapter(),
-    ];
-
     /** @type {WeakSet<HTMLElement>} */
     let scannedMessages = new WeakSet();
+    let nextSlotNumber = 1;
     let disposed = false;
+
+    /** @param {HTMLIFrameElement} iframe */
+    const registerIframe = (iframe) => {
+        /** @type {HTMLElement | null} */
+        const host = iframe.closest(HOST_SELECTOR);
+        if (!host?.isConnected) {
+            return;
+        }
+
+        const registeredId = host.dataset.ttRuntimeSlotId;
+        if (registeredId) {
+            manager.invalidate(registeredId);
+            return;
+        }
+
+        // An empty iframe must stay in the document for its renderer to fill.
+        if (!iframe.getAttribute('src') && !iframe.getAttribute('srcdoc')) {
+            return;
+        }
+
+        const id = `${SLOT_KIND}:${nextSlotNumber++}`;
+        manager.register(createManagedIframeSlot({
+            id,
+            kind: SLOT_KIND,
+            host,
+            onSourceSettled: () => manager.invalidate(id),
+        }));
+    };
+
+    /** @param {Element} root */
+    const registerIframesIn = (root) => {
+        for (const iframe of root.querySelectorAll('iframe')) {
+            registerIframe(iframe);
+        }
+    };
+
+    /** @param {HTMLElement} root */
+    const unregisterSlotsIn = (root) => {
+        /** @type {NodeListOf<HTMLElement>} */
+        const hosts = root.querySelectorAll(SLOT_ID_SELECTOR);
+        for (const { dataset } of [root, ...hosts]) {
+            if (dataset.ttRuntimeSlotId) {
+                manager.unregister(dataset.ttRuntimeSlotId);
+            }
+        }
+    };
+
+    /** @param {HTMLElement} host */
+    const onIframeRemoved = (host) => {
+        const id = host.dataset.ttRuntimeSlotId;
+        if (!id) {
+            return;
+        }
+        requestAnimationFrame(() => {
+            if (!host.isConnected || host.dataset.ttRuntimeSlotId !== id || host.querySelector('iframe')) {
+                return;
+            }
+            if (isOrphanedThRender(host)) {
+                restoreThRenderFallbackUi(host);
+                manager.invalidate(id);
+            } else {
+                manager.unregister(id);
+            }
+        });
+    };
 
     /** @param {HTMLElement} messageElement */
     const scanMessageElement = (messageElement) => {
-        scanForHosts(manager, messageElement, adapters);
+        registerIframesIn(messageElement);
         scannedMessages.add(messageElement);
     };
 
@@ -141,110 +202,50 @@ export function installChatEmbeddedRuntimeAdapters({ manager }) {
             return;
         }
 
+        /** @type {HTMLElement | null} */
         const placeholder = target.closest(PLACEHOLDER_SELECTOR);
-        if (!placeholder || (placeholder instanceof HTMLElement && placeholder.dataset.ttRuntimeParkReason === 'source-unavailable')) {
+        if (!placeholder || placeholder.dataset.ttRuntimeParkReason === 'source-unavailable') {
             return;
         }
 
+        /** @type {HTMLElement | null} */
         const host = placeholder.closest(SLOT_ID_SELECTOR);
-        const id = host instanceof HTMLElement ? String(host.dataset.ttRuntimeSlotId || '').trim() : '';
-        if (!id) {
-            return;
+        const id = host?.dataset.ttRuntimeSlotId;
+        if (id) {
+            manager.touch(id);
         }
-
-        manager.touch(id);
     };
 
     const observer = new MutationObserver((records) => {
-        for (const record of records) {
-            const target = record.target;
-            if (record.type === 'attributes' && target instanceof HTMLIFrameElement) {
-                scanForHosts(manager, target, adapters);
-                continue;
+        for (const { type, target, removedNodes } of records) {
+            if (type === 'attributes' && target instanceof HTMLIFrameElement) {
+                registerIframe(target);
             }
-            const slotHost = target instanceof Element ? target.closest(SLOT_ID_SELECTOR) : null;
-            for (const removedNode of record.removedNodes) {
-                if (removedNode instanceof HTMLIFrameElement) {
-                    if (removedNode.dataset.ttRuntimeManaged === '1') {
-                        continue;
+            for (const node of removedNodes) {
+                if (node instanceof HTMLIFrameElement) {
+                    /** @type {HTMLElement | null} */
+                    const host = /** @type {Element} */ (target).closest(SLOT_ID_SELECTOR);
+                    if (host && node.dataset.ttRuntimeManaged !== '1') {
+                        onIframeRemoved(host);
                     }
-
-                    if (!(slotHost instanceof HTMLElement) || slotHost.dataset.ttRuntimeMoving === '1') {
-                        continue;
-                    }
-
-                    const id = String(slotHost.dataset.ttRuntimeSlotId || '').trim();
-                    if (!id) {
-                        continue;
-                    }
-
-                    const host = slotHost;
-                    requestAnimationFrame(() => {
-                        if (!host.isConnected) {
-                            return;
-                        }
-                        if (host.dataset.ttRuntimeMoving === '1') {
-                            return;
-                        }
-                        if (String(host.dataset.ttRuntimeSlotId || '').trim() !== id) {
-                            return;
-                        }
-                        if (host.querySelector('iframe')) {
-                            return;
-                        }
-
-                        const orphanedThRender = isOrphanedThRender(host);
-                        if (orphanedThRender) {
-                            restoreThRenderFallbackUi(host);
-                            manager.invalidate(id);
-                            return;
-                        }
-
-                        unregisterSlotsInSubtree(manager, host);
-                    });
-                    continue;
-                }
-
-                if (!(removedNode instanceof HTMLElement)) {
-                    continue;
-                }
-                if (removedNode.dataset.ttRuntimeMoving === '1') {
-                    continue;
-                }
-                if (removedNode.matches(SLOT_ID_SELECTOR) || removedNode.classList.contains('mes')) {
-                    unregisterSlotsInSubtree(manager, removedNode);
+                } else if (node instanceof HTMLElement && !node.isConnected) {
+                    // A moved node is reported as removed too.
+                    unregisterSlotsIn(node);
                 }
             }
         }
 
-        for (const record of records) {
-            for (const addedNode of record.addedNodes) {
-                if (!(addedNode instanceof Element)) {
-                    continue;
-                }
-                if (addedNode instanceof HTMLElement && addedNode.dataset.ttRuntimeMoving === '1') {
-                    continue;
-                }
-
-                if (addedNode instanceof HTMLIFrameElement || addedNode.tagName === 'IFRAME') {
-                    if (addedNode instanceof HTMLElement && addedNode.dataset.ttRuntimeManaged === '1') continue;
-                    const slotHost = addedNode.closest(SLOT_ID_SELECTOR);
-                    if (slotHost instanceof HTMLElement) {
-                        slotHost.querySelectorAll(`${PLACEHOLDER_SELECTOR}, ${GHOST_SELECTOR}`).forEach((el) => el.remove());
+        for (const { addedNodes } of records) {
+            for (const node of addedNodes) {
+                if (node instanceof HTMLIFrameElement) {
+                    if (node.dataset.ttRuntimeManaged === '1') {
+                        continue;
                     }
-                    for (const adapter of adapters) {
-                        const host = addedNode.closest(adapter.hostSelector);
-                        if (host instanceof HTMLElement) {
-                            adapter.registerHost(manager, host);
-                        }
-                    }
-                    continue;
-                }
-
-                for (const adapter of adapters) {
-                    if (addedNode.matches(adapter.hostSelector) && addedNode instanceof HTMLElement) {
-                        adapter.registerHost(manager, addedNode);
-                    }
+                    const placeholders = node.closest(SLOT_ID_SELECTOR)?.querySelectorAll(`${PLACEHOLDER_SELECTOR}, ${GHOST_SELECTOR}`);
+                    placeholders?.forEach((el) => el.remove());
+                    registerIframe(node);
+                } else if (node instanceof Element && node.matches(HOST_SELECTOR)) {
+                    registerIframesIn(node);
                 }
             }
         }

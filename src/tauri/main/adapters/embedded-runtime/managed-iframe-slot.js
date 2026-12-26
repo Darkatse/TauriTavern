@@ -30,8 +30,7 @@ function markManagedIframeMutation(iframe) {
  * @param {HTMLElement} host
  */
 function findHostIframe(host) {
-    const iframe = host.querySelector('iframe');
-    return iframe instanceof HTMLIFrameElement ? iframe : null;
+    return host.querySelector('iframe');
 }
 
 /**
@@ -56,7 +55,6 @@ function findHostGhostPlaceholder(host) {
  * @param {string} options.kind
  * @param {HTMLElement} options.host
  * @param {() => void} options.onSourceSettled
- * @param {number} [options.weight]
  * @returns {EmbeddedRuntimeSlot}
  */
 export function createManagedIframeSlot({
@@ -64,7 +62,6 @@ export function createManagedIframeSlot({
     kind,
     host,
     onSourceSettled,
-    weight = 10,
 }) {
     if (!(host instanceof HTMLElement)) {
         throw new Error(`createManagedIframeSlot(${id}): host must be an HTMLElement`);
@@ -303,7 +300,7 @@ export function createManagedIframeSlot({
         id,
         kind,
         element: host,
-        weight,
+        weight: 10,
         iframeCount: 1,
         isResident: () => !disposed && host.isConnected && findHostIframe(host) !== null,
         canHydrate,

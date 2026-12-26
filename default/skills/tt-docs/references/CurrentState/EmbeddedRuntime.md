@@ -21,9 +21,11 @@ Embedded Runtime（ER）按可见性和资源预算管理静态聊天中的 ifra
 
 ### 发现与同步
 
-扩展生成的 wrapper 是 slot 的 `host`：JSR 使用 `.TH-render`，LWB 使用 `.xiaobaix-iframe-wrapper`。适配器根据消息编号、源码签名和块序号生成稳定的 slotId。
+扩展生成的 wrapper 是 slot 的 `host`：JSR 使用 `.TH-render`，LWB 使用 `.xiaobaix-iframe-wrapper`。iframe 归最近的一层 wrapper。
 
-聊天事件和 DOM 观察器负责发现渲染块。首次发现时注册 slot；已有 slot 的 iframe 被替换，或 `src/srcdoc` 发生变化时，调用 `manager.invalidate(id)`，同步 `refresh()` 当前来源并安排调度。
+聊天事件和 DOM 观察器负责发现渲染块。iframe 有了来源（`src` 或 `srcdoc`）才注册 slot，空 iframe 留给渲染器填写。已有 slot 的 iframe 被替换，或来源发生变化时，调用 `manager.invalidate(id)`，同步 `refresh()` 当前来源并安排调度。
+
+slot 与 host 同在：host 离开文档时注销；host 或它的上级只是换了位置时，slot 保留。manager 注册时在 host 上写入 `data-tt-runtime-slot-id`，注销时清除。
 
 用户点击暂停占位时调用 `manager.touch(id)`。普通来源更新只同步资源，不影响让位顺序。
 
@@ -65,8 +67,7 @@ Blob 页面在注册时开始读取原始源码。读取结果分为 `pending`�
 | --- | --- |
 | 启动装配 | [install.js](../../src/tauri/main/services/embedded-runtime/install.js) |
 | 配置读取与启动镜像 | [embedded-runtime-profile-state.js](../../src/tauri/main/services/embedded-runtime/embedded-runtime-profile-state.js) |
-| 聊天事件、DOM 变化与点击处理 | [chat-embedded-runtime-adapter.js](../../src/tauri/main/adapters/embedded-runtime/chat-embedded-runtime-adapter.js) |
-| 渲染器识别与注册 | [JSR adapter](../../src/tauri/main/adapters/embedded-runtime/js-slash-runner-runtime-adapter.js)、[LWB adapter](../../src/tauri/main/adapters/embedded-runtime/littlewhitebox-runtime-adapter.js) |
+| 渲染器识别、slot 的注册与注销、聊天事件与点击处理 | [chat-embedded-runtime-adapter.js](../../src/tauri/main/adapters/embedded-runtime/chat-embedded-runtime-adapter.js) |
 | 预算与调度 | [embedded-runtime-manager.js](../../src/tauri/main/services/embedded-runtime/embedded-runtime-manager.js) |
 | 源码、恢复与回收 | [managed-iframe-slot.js](../../src/tauri/main/adapters/embedded-runtime/managed-iframe-slot.js) |
 | slot 接口定义 | [types.js](../../src/tauri/main/services/embedded-runtime/types.js) |

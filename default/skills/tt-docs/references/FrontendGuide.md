@@ -392,7 +392,7 @@ TauriTavern 自有的状态型 UI 作为 SillyTavern first-party extension 挂�
   - 配置来源：`tauritavern-settings.embedded_runtime_profile`
   - bootstrap mirror：`localStorage tt:embeddedRuntimeProfile = 'off' | 'auto' | 'compat' | 'mobile-safe'`
   - 旧版 `localStorage tt:runtimeProfile` 仅用于迁移
-- DOM detectors：`src/tauri/main/adapters/embedded-runtime/*-runtime-adapter.js`
+- 聊天适配器：`src/tauri/main/adapters/embedded-runtime/chat-embedded-runtime-adapter.js`
   - 已支持：JS-Slash-Runner（`.TH-render`）与 LittleWhiteBox（`.xiaobaix-iframe-wrapper`）。
 - 消息写入 facade：`src/scripts/tauri/message/mes-text-write.js`
   - 上游调用点统一依赖 facade；`off` 时直接恢复普通 `.mes_text` HTML 写入语义。

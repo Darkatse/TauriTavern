@@ -3,27 +3,27 @@ import { importFrontend } from '../helpers/frontend.mjs';
 
 const { eventSource, event_types } = await importFrontend('scripts/events.js');
 const { createEmbeddedRuntimeManager } = await importFrontend('tauri/main/services/embedded-runtime/embedded-runtime-manager.js');
-const { installDomEmbeddedRuntimeAdapter } = await importFrontend('tauri/main/adapters/embedded-runtime/dom-runtime-adapter.js');
-const { createJsSlashRunnerRuntimeAdapter } = await importFrontend('tauri/main/adapters/embedded-runtime/js-slash-runner-runtime-adapter.js');
-const { createLittleWhiteBoxRuntimeAdapter } = await importFrontend('tauri/main/adapters/embedded-runtime/littlewhitebox-runtime-adapter.js');
+const { installChatEmbeddedRuntimeAdapters } = await importFrontend('tauri/main/adapters/embedded-runtime/chat-embedded-runtime-adapter.js');
 
 const nextLoad = iframe => new Promise(resolve => iframe.addEventListener('load', resolve, { once: true }));
 
-for (const [createAdapter, prefix] of [[createJsSlashRunnerRuntimeAdapter, 'jsr'], [createLittleWhiteBoxRuntimeAdapter, 'lwb']]) {
-    const adapter = createAdapter();
-    test(`${adapter.hostSelector}: cold recoveries reload only their page and leave the sibling, source UI and message alone`, async () => {
+for (const hostClass of ['TH-render', 'xiaobaix-iframe-wrapper']) {
+    test(`.${hostClass}: cold recoveries reload only their page and leave the sibling, source UI and message alone`, async () => {
         const emit = rs.spyOn(eventSource, 'emit');
         const manager = createEmbeddedRuntimeManager({ profile: {
             name: 'test', maxActiveWeight: 20, maxActiveIframes: 2, maxActiveSlots: 2,
-            parkWhenHiddenKinds: ['jsr_html_render', 'lwb_html_render'], rootMargin: '0px', threshold: 0,
+            parkWhenHiddenKinds: ['chat-iframe'], rootMargin: '0px', threshold: 0,
         } });
+        const chat = document.createElement('div');
+        chat.id = 'chat';
+        document.body.append(chat);
         const message = document.createElement('div');
         message.className = 'mes';
         message.setAttribute('mesid', '1');
-        document.body.append(message);
+        chat.append(message);
         const frames = [0, 1].map(index => {
             const host = document.createElement('div');
-            host.className = adapter.hostSelector.slice(1);
+            host.className = hostClass;
             const iframe = document.createElement('iframe');
             const url = URL.createObjectURL(new Blob(['<input value="initial">'], { type: 'text/html' }));
             // The renderer's source block: JSR keeps it in the wrapper, LWB next to it.
@@ -35,14 +35,14 @@ for (const [createAdapter, prefix] of [[createJsSlashRunnerRuntimeAdapter, 'jsr'
             iframe.src = url;
             host.append(iframe);
             message.append(host);
-            (prefix === 'jsr' ? host : message).append(source);
+            (hostClass === 'TH-render' ? host : message).append(source);
             return frame;
         });
         let registrations = 0;
         let adapterHandle;
         try {
             await Promise.all(frames.map(frame => frame.loaded));
-            adapterHandle = installDomEmbeddedRuntimeAdapter({
+            adapterHandle = installChatEmbeddedRuntimeAdapters({
                 manager: {
                     invalidate: manager.invalidate,
                     touch: manager.touch,
@@ -52,11 +52,9 @@ for (const [createAdapter, prefix] of [[createJsSlashRunnerRuntimeAdapter, 'jsr'
                         manager.register({ ...slot, visibilityMode: 'manual', initialVisible: true });
                     },
                 },
-                root: message,
-                adapters: [adapter],
             });
             manager.reconcile();
-            expect(frames.map(frame => frame.host.dataset.ttRuntimeSlotId.startsWith(`${prefix}:1:`))).toEqual([true, true]);
+            expect(registrations).toBe(2);
             const [sibling, target] = frames;
             const siblingWindow = sibling.iframe.contentWindow;
             const siblingDocument = sibling.iframe.contentDocument;
