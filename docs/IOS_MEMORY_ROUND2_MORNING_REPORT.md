@@ -1,13 +1,13 @@
 # TauriTavern iOS 18.6 第二轮晨间交付报告
 
-日期为 2026-12-26。当前交付为部分完成，未签名 IPA 和真机验收尚未完成。
+日期为 2026-12-26。当前交付为部分完成，未签名 IPA 和真机验收尚未完成。代码回归与本机 Rust 环境复核已在继续会话中补齐。
 
 ## 执行摘要
 
 - 已完成三项功能保留型改动，新增离线 WebKit 剖面脚本，并提交到 `ios-memory-dev`。
 - 相同脱敏输入的桌面 WebKit 配对剖面已完成。首页 JS 堆、聊天 JS 堆、世界信息阶段 JS 堆和 Quick Reply 静置 rAF 均有下降。
 - 聊天阶段的 WebKit 进程工作集在复测中上升。图片像素量是按尺寸推算，不能当作真实分配量。因此聊天物理内存下降尚未证实。
-- 1000 条世界信息压力场景的 DOM 节点数没有变化。没有为了压低数字而停用面板或修改功能。
+- 继续会话新增 iOS 世界书分页上限回归。保留 1000 条条目可访问，将单页编辑 DOM 限制为 100 条，分页与编辑、排序、筛选、焦点和扩展事件均通过。
 - Codemagic 任务空间显示登录页。未尝试猜测凭据，未触发云构建，未生成或下载 IPA。
 - 没有连接或操作 iPhone，没有发送真实消息，没有触碰私密扩展文件，也没有使用 GitHub Actions。
 
@@ -57,12 +57,20 @@
 ## 自动化门禁
 
 - `pnpm run check:platform`、`check:frontend`、`check:types`、`check:lint`、`check:logging-boundaries` 和 `pnpm run web:build` 均通过。
-- 完整 Rstest Chromium 回归为 100 个文件、470/470 通过。完整 WebKit 回归为 100 个文件、470/470 通过。
-- `pnpm run test:perf` 通过。Node contract tests 为 352 通过、0 失败、2 跳过。
-- WSL `cargo fmt --check` 与 Rust crate 边界检查通过。除 `tauritavern` 主 crate 外，WSL workspace 测试 1232 项通过。
-- `tt-adapter-storage-core` cold swipe 定向测试 4/4 通过。`node --test tests/cold-swipes.test.mjs` 3/3 通过。
-- 完整 WSL workspace Rust 测试被主机缺少 `glib-2.0`、`gobject-2.0`、`gio-2.0` 开发包阻断。WSL 当前无免密 sudo，无法在本轮无人值守期间安装依赖。受影响的 `tauritavern` 主 crate 测试因此未完成。
-- `pnpm test` 顶层包装在含中文的工作目录中，Node `--run` 未找到 package.json。各组成命令已直接运行。契约测试需要把 Git `usr/bin` 加入进程 PATH 才能提供 `sh`，随后完整通过。
+- 继续会话的完整 Rstest Chromium 回归为 102 个文件、473/473 通过。完整 WebKit 回归为 102 个文件、473/473 通过。新增事件错误边界和世界书分页回归均包含在内。
+- `pnpm run test:perf` 通过。Node contract tests 为 352 通过、0 失败、2 跳过。`node --test tests/cold-swipes.test.mjs` 为 3/3 通过。
+- WSL `cargo fmt --check`、Rust crate 边界检查和完整 workspace Rust tests 均通过。完整 Rust workspace 测试结果为 1232 项通过、0 失败。
+- 为解除原先环境阻塞，在 WSL Ubuntu 安装了 `libglib2.0-dev`、`libgtk-3-dev` 和 `libwebkit2gtk-4.1-dev`。这些是本机测试依赖，不是项目源文件。
+- `pnpm test` 顶层包装在含中文的工作目录中，Node `--run` 仍未找到 package.json，因此使用组成命令直接运行。合同测试通过前将 Git `usr/bin` 加入进程 PATH，以提供 `sh`。
+
+## 继续会话新增的世界书分页证据
+
+当前工作树新增 `src/scripts/pagination.js` 的可选页数上限、iOS 世界书编辑器的 100 条单页上限，以及对应的事件错误边界和分页回归测试。桌面端仍保留 1000 条页数选项。
+
+- 回归文件：`tests/webview/eventemitter-error-boundary.test.mjs`、`tests/webview/world-info-pagination.test.mjs`。
+- 当前工作树剖面：`D:\杂活文件\TT-iOS-实测\round2-offline-20261226\world-info-page-current.json`。
+- 在同一 1000 条脱敏世界书场景中，iOS 25 条默认页的 DOM 为 57,774 个节点，1000 条设置被限制为 100 条页后为 60,924 个节点；未限制的旧压力页为 98,726 个节点。当前 capped 100 条页相对旧压力页减少 37,802 个节点，JS 堆从 112.986 MiB 降到 93.228 MiB，Inspector 页面内存中位数从 1153.172 MiB 降到 942.996 MiB。
+- 120 条聊天记录、首条消息、滚动恢复图片和 18,720,000 字节脚本内容均通过恢复检查。当前数据仍是 Windows 桌面 Playwright WebKit 夹具，不能替代 iPhone 18.6 实测。
 
 ## Codemagic 与 IPA
 

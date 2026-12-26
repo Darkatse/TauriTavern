@@ -39,6 +39,7 @@ import { canPrefetchWorldInfoTokenCount, getWorldInfoTokenPrefetchBatch } from '
 import { LorebookAdoptionConflictError } from '../tauri/main/api/character-cards.js';
 import { prepareWorldInfoEntries } from './world-info-entry-prepare.js';
 import { getMountedCodeMirrorEditor, mountCodeMirrorEditor } from './tauri/codemirror-editor.js';
+import { hostPlatform } from './util/host-identity.js';
 
 export { flushWorldInfoSaves, loadWorldInfo, saveWorldInfo, worldInfoCache };
 
@@ -2494,7 +2495,9 @@ async function displayWorldEntries(name, data, navigation = navigation_option.no
         return entriesArray;
     }
 
-    const paginationSettings = { storageKey: 'WI_PerPage', defaultPageSize: 25 };
+    // Keep iOS editor form construction bounded while preserving access through pagination.
+    const maxPageSize = hostPlatform() === 'ios' ? 100 : undefined;
+    const paginationSettings = { storageKey: 'WI_PerPage', defaultPageSize: 25, maxPageSize };
     let startPage = navigation === navigation_option.previous ? undefined : 1;
 
     if (typeof navigation === 'number' && Number(navigation) >= 0) {
@@ -2505,7 +2508,7 @@ async function displayWorldEntries(name, data, navigation = navigation_option.no
 
     initPagination($('#world_info_pagination'), {
         ...paginationSettings,
-        sizeChangerOptions: [10, 25, 50, 100, 500, 1000],
+        sizeChangerOptions: maxPageSize ? [10, 25, 50, 100] : [10, 25, 50, 100, 500, 1000],
         dataSource: getDataArray,
         pageNumber: startPage,
         callback: async function (/** @type {object[]} */ page) {

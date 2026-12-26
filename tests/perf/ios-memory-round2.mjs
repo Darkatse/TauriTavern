@@ -15,6 +15,7 @@ const sourceRoot = path.resolve(value('--source', 'src'));
 const output = path.resolve(value('--output', '.cache/ios-round2/profile.json'));
 assert.ok(!existsSync(output), 'Evidence must never overwrite an earlier run');
 const idleMs = Number(value('--idle-ms', '8000'));
+const worldInfoPerPage = Number(value('--world-info-per-page', '1000'));
 const origin = 'https://round2.invalid';
 const MiB = 1048576;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -59,6 +60,7 @@ function png(size, seed) {
 
 const settings = structuredClone(defaultSettings);
 Object.assign(settings, { firstRun: false, active_character: null, active_group: null });
+settings.chat_virtualization_enabled = value('--chat-virtualization', 'false') === 'true';
 Object.assign(settings.power_user, { auto_load_chat: false, chat_truncation: 1000, tokenizer: 0 });
 const scripts = Array.from({ length: 8 }, (_, index) => {
     const resources = Array.from({ length: index < 4 ? 12 : 11 }, (_, n) => `const asset${n} = "data:image/png;base64,${png(32, index * 12 + n).toString('base64')}";`).join('\n');
@@ -88,7 +90,8 @@ const books = { entries: Object.fromEntries(Array.from({ length: 1000 }, (_, uid
 const settingsText = JSON.stringify(settings);
 const inputs = { settingsBytes: Buffer.byteLength(settingsText), disabledScriptBytes: scripts.filter(s => !s.enabled).reduce((n, s) => n + Buffer.byteLength(s.content), 0),
     inlineResources: scripts.reduce((n, s) => n + (s.content.match(/data:image/g) || []).length, 0),
-    chatBytes: Buffer.byteLength(chatText), messages: 120, loreEntries: 1000,
+    chatBytes: Buffer.byteLength(chatText), messages: 120, loreEntries: 1000, worldInfoPerPage,
+    chatVirtualizationEnabled: settings.chat_virtualization_enabled,
     settingsDigest: createHash('sha256').update(settingsText).digest('hex'), chatDigest: createHash('sha256').update(chatText).digest('hex') };
 
 const browser = await webkit.launch({ headless: true });
@@ -163,6 +166,13 @@ try {
         appWindow.requestAnimationFrame = callback => raf(time => { counters.raf++; callback(time); });
         appWindow.setTimeout = (callback, delay, ...args) => timeout(() => { counters.timeout++; callback(...args); }, delay);
         appWindow.setInterval = (callback, delay, ...args) => interval(() => { counters.interval++; callback(...args); }, delay);
+        // Compete with the frontend's initial boot for WebKit resources. These
+        // pages represent independent hidden extension pages and stay mounted.
+        for (let n = 0; n < 14; n++) {
+            const frame = appWindow.document.createElement('iframe'); frame.dataset.offlineFrame = String(n);
+            frame.srcdoc = '<!doctype html><body>Offline extension runtime</body>';
+            frame.style.cssText = 'width:1px;height:1px;visibility:hidden;position:absolute'; appWindow.document.body.append(frame);
+        }
         await harness.startHost();
         const main = await harness.load('script.js');
         appWindow.round2Main = main;
@@ -179,12 +189,6 @@ try {
         };
         appWindow.jQuery.holdReady(false);
         await Promise.race([ready, new Promise((_, reject) => setTimeout(() => reject(new Error(`APP_READY timed out: ${JSON.stringify(window.__ROUND2_ERRORS__)}`)), 60000))]);
-        // Necessary global extension pages remain active. Closed panels hold ten additional independent pages.
-        for (let n = 0; n < 14; n++) {
-            const frame = appWindow.document.createElement('iframe'); frame.dataset.offlineFrame = String(n);
-            frame.srcdoc = '<!doctype html><body>Offline extension runtime</body>';
-            frame.style.cssText = 'width:1px;height:1px;visibility:hidden;position:absolute'; appWindow.document.body.append(frame);
-        }
     }, { settings, theme: defaultTheme, extensions: systemExtensions, chatText, books });
     const appFrame = page.frames().find(frame => frame !== page.mainFrame() && frame.url().startsWith(origin));
     assert.ok(appFrame, 'Test application frame was created');
@@ -193,13 +197,6 @@ try {
         memory.length = 0; cpu.length = 0;
         await action(); await sleep(1800);
         await session.send('Heap.gc'); await sleep(600);
-        const heap = JSON.parse((await session.send('Heap.snapshot')).snapshotData);
-        let heapBytes = 0;
-        const heapClasses = {};
-        for (let i = 0; i < heap.nodes.length; i += 4) {
-            const size = heap.nodes[i + 1], name = heap.nodeClassNames[heap.nodes[i + 2]];
-            heapBytes += size; heapClasses[name] = (heapClasses[name] ?? 0) + size;
-        }
         const dom = await appFrame.evaluate(() => ({ nodes: document.querySelectorAll('*').length,
             messages: document.querySelectorAll('#chat > .mes').length, images: document.images.length,
             loadedImages: [...document.images].filter(img => img.naturalWidth > 0).length,
@@ -209,7 +206,7 @@ try {
             animations: document.getAnimations().filter(animation => animation.playState === 'running').length,
             activity: { ...window.parent.offlineActivity },
         }));
-        const before = Date.now(); cpu.length = 0;
+        memory.length = 0; cpu.length = 0;
         const activityBefore = await appFrame.evaluate(() => ({ ...window.parent.offlineActivity }));
         const hostProcessesBefore = webkitProcessSample();
         const sampleStarted = Date.now();
@@ -217,23 +214,46 @@ try {
         const activityAfter = await appFrame.evaluate(() => ({ ...window.parent.offlineActivity }));
         const sampleEnded = Date.now();
         const hostProcessesAfter = webkitProcessSample();
+        const sampleSeconds = (sampleEnded - sampleStarted) / 1000;
         const hostProcessDeltas = hostProcessesAfter.map(after => {
-            const before = hostProcessesBefore.find(item => item.pid === after.pid);
-            return { process: after.process, workingSetMiB: after.workingSetMiB,
-                cpuPercent: before ? +((after.cpuSeconds - before.cpuSeconds) / ((sampleEnded - sampleStarted) / 1000) * 100).toFixed(3) : null };
+            const previous = hostProcessesBefore.find(item => item.pid === after.pid);
+            return { process: after.process, pid: after.pid, workingSetMiB: after.workingSetMiB,
+                cpuPercent: previous ? +((after.cpuSeconds - previous.cpuSeconds) / sampleSeconds * 100).toFixed(3) : null };
         });
-        memory.length = 0;
-        cpu.length = 0;
-        await sleep(idleMs);
+        const processNames = [...new Set(hostProcessDeltas.map(item => item.process))];
+        const webkitProcessTotals = processNames.map(process => {
+            const current = hostProcessDeltas.filter(item => item.process === process);
+            const comparable = current.filter(item => item.cpuPercent !== null);
+            return { process, processCount: current.length,
+                workingSetMiB: +current.reduce((sum, item) => sum + item.workingSetMiB, 0).toFixed(2),
+                cpuPercent: comparable.length ? +comparable.reduce((sum, item) => sum + item.cpuPercent, 0).toFixed(3) : null };
+        });
         const categoryTypes = ['javascript','jit','images','layers','page','other'];
         const categories = Object.fromEntries(categoryTypes.map(type => [type, +(median(memory.map(s => s.categories.find(c => c.type === type)?.size ?? 0)) / MiB).toFixed(3)]));
         const total = memory.map(s => s.categories.reduce((n, c) => n + c.size, 0) / MiB);
+        // Heap snapshots serialize the complete heap through Inspector. Capture
+        // JS heap and its induced process delta only after idle memory/CPU data.
+        const heap = JSON.parse((await session.send('Heap.snapshot')).snapshotData);
+        const processAfterHeapSnapshot = webkitProcessSample();
+        const heapSnapshotProcessDelta = processAfterHeapSnapshot.map(after => {
+            const previous = hostProcessesAfter.find(item => item.pid === after.pid);
+            return { process: after.process, workingSetDeltaMiB: previous
+                ? +(after.workingSetMiB - previous.workingSetMiB).toFixed(2) : null };
+        });
+        let heapBytes = 0;
+        const heapClasses = {};
+        for (let i = 0; i < heap.nodes.length; i += 4) {
+            const size = heap.nodes[i + 1], name = heap.nodeClassNames[heap.nodes[i + 2]];
+            heapBytes += size; heapClasses[name] = (heapClasses[name] ?? 0) + size;
+        }
         const result = { stage, heapMiB: +(heapBytes / MiB).toFixed(3), heapTop: Object.entries(heapClasses).sort((a,b) => b[1]-a[1]).slice(0,8),
             memoryMiB: categories, memoryMedianMiB: +median(total).toFixed(3), memoryPeakMiB: +Math.max(...total).toFixed(3),
             cpuMedianPercent: median(cpu.map(s => s.usage)), cpuMeanPercent: cpu.reduce((n,s) => n+s.usage, 0) / cpu.length,
-            cpuSamples: cpu.length, memorySamples: memory.length, idleSeconds: (Date.now() - before) / 1000,
-            webkitProcessStats: hostProcessDeltas,
-            idleCallbacksPerSecond: Object.fromEntries(Object.keys(activityBefore).map(k => [k, (activityAfter[k]-activityBefore[k]) / (idleMs/1000)])),
+            cpuSamples: cpu.length, memorySamples: memory.length, idleSeconds: sampleSeconds,
+            processAtIdleStart: hostProcessesBefore.map(({ process, pid, workingSetMiB }) => ({ process, pid, workingSetMiB })),
+            heapSnapshotProcessDelta,
+            webkitProcessStats: hostProcessDeltas, webkitProcessTotals,
+            idleCallbacksPerSecond: Object.fromEntries(Object.keys(activityBefore).map(k => [k, (activityAfter[k]-activityBefore[k]) / sampleSeconds])),
             ...dom };
         stages.push(result); console.log(JSON.stringify(result)); return result;
     }
@@ -243,15 +263,21 @@ try {
         await main.selectCharacterById(0, { chatFile: 'review-chat' });
         document.querySelectorAll('#chat .mes_text img').forEach(image => { image.loading = 'eager'; });
     }));
-    await snapshot('world-info', () => appFrame.evaluate(async () => {
+    await snapshot('world-info-default-page-25', () => appFrame.evaluate(async () => {
         const { setTopLevelDrawerOpen } = await import('/scripts/drawers.js');
         setTopLevelDrawerOpen(document.getElementById('WorldInfo'), true);
         const world = await import('/scripts/world-info.js');
-        // Stress the supported large page setting without changing entry data.
         const { accountStorage } = await import('/scripts/util/AccountStorage.js');
-        accountStorage.setItem('WI_PerPage', '1000');
+        accountStorage.setItem('WI_PerPage', '25');
         await world.showWorldEditor('Review lore');
     }));
+    await snapshot('world-info', () => appFrame.evaluate(async pageSize => {
+        const world = await import('/scripts/world-info.js');
+        const { accountStorage } = await import('/scripts/util/AccountStorage.js');
+        // Stress the supported large page setting without changing entry data.
+        accountStorage.setItem('WI_PerPage', String(pageSize));
+        await world.showWorldEditor('Review lore');
+    }, worldInfoPerPage));
     await snapshot('panels-closed', () => appFrame.evaluate(async () => {
         const { setTopLevelDrawerOpen } = await import('/scripts/drawers.js');
         for (const id of ['WorldInfo','left-nav-panel','user-settings-block']) {
