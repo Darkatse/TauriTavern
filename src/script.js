@@ -138,6 +138,7 @@ import {
     selected_world_info,
     flushWorldInfoSaves,
     deleteWorldInfo,
+    importWorldInfo,
     importEmbeddedWorldInfo,
     completeCharacterLorebookAdoption,
     checkEmbeddedWorld,
@@ -220,6 +221,7 @@ import {
     loadProxyPresets,
     selected_proxy,
     initOpenAI,
+    importOpenAiPresetFile,
 } from './scripts/openai.js';
 
 import {
@@ -371,7 +373,7 @@ import { renderTemplate, renderTemplateAsync } from './scripts/templates.js';
 import { initScrapers } from './scripts/scrapers.js';
 import { initCustomSelectedSamplers, validateDisabledSamplers } from './scripts/samplerSelect.js';
 import { DragAndDropHandler } from './scripts/dragdrop.js';
-import { initializeShareTargetImport } from './scripts/share-target-import.js';
+import { initializeShareTargetImport, markImportErrorNotified } from './scripts/share-target-import.js';
 import { INTERACTABLE_CONTROL_CLASS, initKeyboard } from './scripts/keyboard.js';
 import { CONTROL_SHELL_CLASS } from './scripts/legacy-controls.js';
 import { initDynamicStyles } from './scripts/dynamic-styles.js';
@@ -12362,13 +12364,13 @@ export async function swipe_right(event = null, { source, repeated, message } = 
 export async function processDroppedFiles(files, data = new Map(), { replacement = false } = {}) {
     if (is_group_generating || is_send_press) {
         toastr.error(t`Cannot import characters while generating. Stop the request and try again.`, t`Import aborted`);
-        throw new Error('Cannot import character while generating');
+        throw markImportErrorNotified(new Error('Cannot import character while generating'));
     }
     try {
         await flushWorldInfoSaves('import_character_lorebook');
     } catch (error) {
         toastr.error(error?.message, t`Import aborted`);
-        throw error;
+        throw markImportErrorNotified(error);
     }
 
     const avatarFileNames = [];
@@ -14441,6 +14443,8 @@ jQuery(async function () {
     initializeShareTargetImport({
         importFromExternalUrl,
         processDroppedFiles,
+        importWorldInfo,
+        importOpenAiPresetFile,
     });
 
     window.addEventListener('beforeunload', (e) => {

@@ -1364,7 +1364,9 @@ type TauriTavernCharacterCardsApi = {
     /** Project. */
     contentFromUrl: (url: string) => Promise<TauriTavernUrlContent>;
     /** Project, Android only: `id` comes from a native share payload. */
-    stageSharedFile: (id: string, name: string) => Promise<TauriTavernStagedFile>;
+    stageSharedFile: (id: string, name: string, format?: 'png' | 'json') => Promise<TauriTavernStagedFile>;
+    /** Project, Android only: stages a shared/viewed JSON file, reads it into memory, and cleans up staging. */
+    readSharedJsonFile: (id: string, name: string) => Promise<File>;
     /** Project: adopt the stored card's embedded lorebook using its current binding. */
     adoptLorebook: (avatar: string) => Promise<TauriTavernCharacterLorebookAdoption>;
     /** Project: apply a decision returned by import or adoptLorebook. */

@@ -52,9 +52,21 @@ function createCharacterCardsApi({
         return { kind: content.kind, file: new File([bytes], content.name, { type }) };
     }
 
+    /** @param {string} id @param {string} name @param {'png' | 'json'} [format] */
+    async function stageSharedFile(id, name, format = 'png') {
+        return stagedFile(await safeInvoke('stage_shared_file', { id, name, format }));
+    }
+
     /** @param {string} id @param {string} name */
-    async function stageSharedFile(id, name) {
-        return stagedFile(await safeInvoke('stage_shared_file', { id, name }));
+    async function readSharedJsonFile(id, name) {
+        const staged = await stageSharedFile(id, name, 'json');
+        const { bytes, type } = await takeUrlContent(
+            { safeInvoke, adoptStagedFile, createByteStream },
+            { path: staged.path, name: staged.name, kind: 'lorebook' },
+        );
+        const rawName = String(staged.name || '').trim() || 'shared-import.json';
+        const fileName = /\.json$/i.test(rawName) ? rawName : `${rawName}.json`;
+        return new File([bytes], fileName, { type });
     }
 
     /** @param {string} avatar */
@@ -89,6 +101,7 @@ function createCharacterCardsApi({
         stageFromUrl,
         contentFromUrl,
         stageSharedFile,
+        readSharedJsonFile,
         adoptLorebook,
         resolveLorebookAdoption,
     };

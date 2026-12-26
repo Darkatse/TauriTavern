@@ -108,6 +108,7 @@ export {
     setOpenAIMessageExamples,
     setupChatCompletionPromptManager,
     sendOpenAIRequest,
+    importOpenAiPresetFile,
     TokenHandler,
     IdentifierNotFoundError,
     Message,
@@ -6869,23 +6870,25 @@ function onLogitBiasPresetImportClick() {
     $('#openai_logit_bias_import_file').trigger('click');
 }
 
-async function onPresetImportFileChange(e) {
-    const file = e.target.files[0];
-
+/**
+ * Imports a Chat Completion (OpenAI) preset from a JSON file.
+ * @param {File} file Preset JSON file
+ * @returns {Promise<boolean>} Whether the preset was saved
+ */
+async function importOpenAiPresetFile(file) {
     if (!file) {
-        return;
+        return false;
     }
 
     const name = file.name.replace(/\.[^/.]+$/, '');
     const importedFile = await getFileText(file);
     let presetBody;
-    e.target.value = '';
 
     try {
         presetBody = JSON.parse(importedFile);
     } catch (err) {
         toastr.error(t`Invalid file`);
-        return;
+        return false;
     }
 
     const fields = sensitiveFields.filter(field => hasSensitiveFieldValue(presetBody[field])).map(field => `<b>${field}</b>`);
@@ -6900,7 +6903,7 @@ async function onPresetImportFileChange(e) {
 
         if (popupResult === POPUP_RESULT.CANCELLED) {
             console.log('Import cancelled by user');
-            return;
+            return false;
         }
 
         if (popupResult === POPUP_RESULT.AFFIRMATIVE) {
@@ -6912,7 +6915,7 @@ async function onPresetImportFileChange(e) {
         const confirm = await callGenericPopup('Preset name already exists. Overwrite?', POPUP_TYPE.CONFIRM);
 
         if (!confirm) {
-            return;
+            return false;
         }
     }
 
@@ -6930,7 +6933,7 @@ async function onPresetImportFileChange(e) {
 
     if (!savePresetSettings.ok) {
         toastr.error(t`Failed to save preset`);
-        return;
+        return false;
     }
 
     const data = await savePresetSettings.json();
@@ -6961,6 +6964,16 @@ async function onPresetImportFileChange(e) {
         const message = error instanceof Error ? error.message : String(error || t`Unknown error`);
         toastr.error(message, t`Agent embedded import failed`);
     }
+    return true;
+}
+
+async function onPresetImportFileChange(e) {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) {
+        return;
+    }
+    await importOpenAiPresetFile(file);
 }
 
 async function onExportPresetClick() {

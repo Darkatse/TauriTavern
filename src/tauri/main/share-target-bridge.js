@@ -29,13 +29,13 @@ function normalizeSharePayload(rawPayload) {
         }
     }
 
-    if (kind === 'png') {
+    if (kind === 'png' || kind === 'json') {
         const { id, name } = rawPayload;
         if (typeof id !== 'string' || !id) {
             return null;
         }
 
-        return { kind: 'png', id, name: String(name ?? '') };
+        return { kind, id, name: String(name ?? '') };
     }
 
     return null;
