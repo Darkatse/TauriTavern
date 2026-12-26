@@ -23,6 +23,7 @@ const HELP_TOPICS = {
             'Embedded Runtime help: auto',
             'Embedded Runtime help: balanced',
             'Embedded Runtime help: saver',
+            'iOS Strict (Experimental), iOS only: keeps at most 4 embedded pages alive and reclaims a message page as soon as it leaves the viewport. Uses the least memory, but a page that scrolls back into view reloads, so its scripts run again and unsaved state in it is reset.',
         ],
     },
     chatVirtualization: {

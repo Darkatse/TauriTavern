@@ -34,6 +34,8 @@ const EMBEDDED_RUNTIME_OPTIONS = [
     { value: 'off', labelKey: 'Off (Legacy)' },
 ];
 
+const IOS_STRICT_EMBEDDED_RUNTIME_OPTION = { value: 'ios-strict', labelKey: 'iOS Strict (Experimental)' };
+
 const PROMPT_CACHE_OPTIONS = [
     { value: 'off', labelKey: 'Off' },
     { value: '5m', labelKey: '5m (Default TTL)' },
@@ -150,7 +152,9 @@ function SettingsApp({
                 >
                     <SelectField
                         value={draft.embeddedRuntimeProfile}
-                        options={translateOptions(EMBEDDED_RUNTIME_OPTIONS, tr)}
+                        options={translateOptions(capabilities.supportsIosMemoryOptions || draft.embeddedRuntimeProfile === 'ios-strict'
+                            ? [...EMBEDDED_RUNTIME_OPTIONS, IOS_STRICT_EMBEDDED_RUNTIME_OPTION]
+                            : EMBEDDED_RUNTIME_OPTIONS, tr)}
                         disabled={draft.chatVirtualizationEnabled}
                         ariaLabel={tr('Embedded Runtime')}
                         onChange={value => controller.updateDraft('embeddedRuntimeProfile', value)}

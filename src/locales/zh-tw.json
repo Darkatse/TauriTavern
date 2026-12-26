@@ -2984,6 +2984,8 @@
     "Embedded Runtime help: auto": "自動：依你的裝置自動選擇設定。",
     "Embedded Runtime help: balanced": "均衡：保留更多執行階段為活躍狀態，以提升相容性。",
     "Embedded Runtime help: saver": "省電：更積極地停放執行階段，降低記憶體/CPU 壓力。",
+    "iOS Strict (Experimental)": "iOS 嚴格（實驗性）",
+    "iOS Strict (Experimental), iOS only: keeps at most 4 embedded pages alive and reclaims a message page as soon as it leaves the viewport. Uses the least memory, but a page that scrolls back into view reloads, so its scripts run again and unsaved state in it is reset.": "iOS 嚴格（實驗性），僅 iOS：最多同時保留 4 個內嵌頁面，訊息裡的頁面一離開視口就回收。記憶體占用最低，但頁面捲回視口時會重新載入，其腳本會重新執行，頁面內未儲存的狀態會被重設。",
     "Embedded Runtime help: off": "關閉：停用 TauriTavern 對執行階段的接管，恢復上游 SillyTavern 的行為。",
     "Sync": "同步",
     "LAN Sync": "LAN 同步",
