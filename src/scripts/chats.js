@@ -1916,6 +1916,12 @@ export function addDOMPurifyHooks() {
         }
     });
 
+    DOMPurify.addHook('afterSanitizeAttributes', (node, _, config) => {
+        if (config.MESSAGE_LAZY_IMAGES && node.nodeName === 'IMG' && !node.hasAttribute('loading')) {
+            node.setAttribute('loading', 'lazy');
+        }
+    });
+
     DOMPurify.addHook('uponSanitizeAttribute', (node, data, config) => {
         if (!config.MESSAGE_SANITIZE) {
             return;

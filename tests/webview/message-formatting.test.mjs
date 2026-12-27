@@ -55,6 +55,20 @@ test('sync and batch formatting produce the same sanitized HTML, including empty
     expect(bodies.every(body => !body.querySelector('script, [onclick]'))).toBeTruthy();
 });
 
+test('images load lazily in the history, but not in the last three messages or against their author', async () => {
+    const { window, script, waitUntilComplete } = await openFrontend();
+    const image = '/img/ai4.png';
+    const body = `<img src="${image}"> <img src="${image}" loading="eager">`;
+    script.chat.push(...Array.from({ length: 5 }, () => message(body, { media: [{ type: 'image', url: image }] })));
+    await script.printMessages();
+    await waitUntilComplete();
+    const lazy = [...window.document.querySelectorAll('#chat > .mes')]
+        .map(element => Array.from(element.querySelectorAll('.mes_text img, .mes_img'), img => img.loading === 'lazy'));
+    const history = [true, false, true];
+    const end = [false, false, false];
+    expect(lazy).toEqual([history, history, end, end, end]);
+});
+
 test('streaming formats each version by blocks into the HTML of the whole message', async () => {
     const { window, script, power_user, load } = await openFrontend();
     power_user.auto_fix_generated_markdown = true;

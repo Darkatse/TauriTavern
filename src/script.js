@@ -26,7 +26,7 @@ import { createBlockContent } from './scripts/tauri/message/block-content.js';
 import { splitMessageBlocks } from './scripts/tauri/message/message-blocks.js';
 import { getCodeHighlightCoordinator } from './scripts/tauri/perf/code-highlight-coordinator.js';
 import { installModalSelectionRelease } from './scripts/tauri/perf/modal-selection.js';
-import { ChatSurfaceForeignChildError } from './tauri/main/adapters/chat-surface/chat-dom-adapter.js';
+import { ChatSurfaceForeignChildError, isAtChatEnd } from './tauri/main/adapters/chat-surface/chat-dom-adapter.js';
 import { assertRequiredChatSurfaceParticipants, ChatSurfaceMissingParticipantError } from './tauri/main/services/chat-surface/capability-gate.js';
 import { installChatSurfaceRuntime } from './tauri/main/services/chat-surface/install.js';
 import {
@@ -2191,7 +2191,7 @@ export async function printMessages({ frontendSourceHandoffEvent = null } = {}) 
     await redisplayChat({ startIndex, fade: false, frontendSourceHandoffEvent: effectiveHandoffEvent });
 
     scrollChatToBottom({ waitForFrame: true });
-    delay(debounce_timeout.short).then(() => scrollOnMediaLoad());
+    scrollOnMediaLoad();
 }
 
 /**
@@ -2232,39 +2232,28 @@ export async function redisplayChat({ targetChat = chat, startIndex = 0, fade = 
 }
 
 export function scrollOnMediaLoad() {
-    const started = Date.now();
-    const media = chatElement.find('.mes_block img, .mes_block video, .mes_block audio').toArray();
-    let mediaLoaded = 0;
+    const media = '.mes_block img, .mes_block video, .mes_block audio';
+    const controller = new AbortController();
+    const options = { capture: true, passive: true, signal: controller.signal };
+    const stop = () => controller.abort();
+    const followEnd = () => requestAnimationFrame(() => {
+        if (!controller.signal.aborted) scrollChatToBottom();
+    });
 
-    for (const currentElement of media) {
-        if (currentElement instanceof HTMLImageElement) {
-            if (currentElement.complete) {
-                incrementAndCheck();
-            } else {
-                currentElement.addEventListener('load', incrementAndCheck);
-                currentElement.addEventListener('error', incrementAndCheck);
-            }
-        }
-        if (currentElement instanceof HTMLMediaElement) {
-            if (currentElement.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
-                incrementAndCheck();
-            } else {
-                currentElement.addEventListener('loadeddata', incrementAndCheck);
-                currentElement.addEventListener('error', incrementAndCheck);
-            }
-        }
+    // Messages skipped by content-visibility can shrink, so a lower scroll position does not mean the reader moved.
+    for (const type of ['wheel', 'pointerdown', 'keydown']) {
+        chatElement[0].addEventListener(type, stop, options);
     }
-
-    function incrementAndCheck() {
-        const MAX_DELAY = 1000; // 1 second
-        if ((Date.now() - started) > MAX_DELAY) {
-            return;
-        }
-        mediaLoaded++;
-        if (mediaLoaded === media.length) {
-            scrollChatToBottom({ waitForFrame: true });
-        }
+    for (const type of ['load', 'loadeddata', 'error']) {
+        chatElement[0].addEventListener(type, event => {
+            if (event.target.matches(media)) followEnd();
+        }, options);
     }
+    // An attachment that loads before it is put into its message gives the chat no load event.
+    setTimeout(() => {
+        if (chatElement.find(media).length) followEnd();
+    }, debounce_timeout.short);
+    setTimeout(stop, 1000);
 }
 
 /**
@@ -2377,7 +2366,10 @@ export async function deleteMessage(id, swipeDeletionIndex = undefined, askConfi
 
     updateViewMessageIds();
     // Messages joining the rendered end replace their estimated height.
-    if (staysAtEnd) setChatScrollTop(getChatScrollHeight());
+    if (staysAtEnd) {
+        setChatScrollTop(getChatScrollHeight());
+        scrollOnMediaLoad();
+    }
     saveChatDebounced();
     void cleanupDeletedMessageStates([deletedMessage]);
 
@@ -3106,6 +3098,9 @@ export function appendMediaToMessage(mes, messageElement, scrollBehavior = SCROL
     const mediaDisplay = hasMedia ? getMediaDisplay(mes) : null;
     const hideMessageText = hasMedia && mes?.extra?.inline_image === false;
 
+    // On a message already in the page, the new image must be loaded before it replaces the old one.
+    const lazyImages = !messageElement[0]?.isConnected && !isAtChatEnd(Number(messageElement.attr('mesid')), chat.length - 1);
+
     const mediaBlocks = [];
     const mediaPromises = [];
 
@@ -3143,9 +3138,12 @@ export function appendMediaToMessage(mes, messageElement, scrollBehavior = SCROL
         template.attr('data-index', index);
 
         const image = template.find('.mes_img');
+        if (lazyImages) {
+            image.attr('loading', 'lazy');
+        }
         image.attr('src', attachment.url);
         image.attr('title', attachment.title || mes.extra.title || '');
-        mediaPromises.push(new Promise((resolve) => {
+        const settled = new Promise((resolve) => {
             function onLoad() {
                 image.removeAttr('alt');
                 image.removeClass('error');
@@ -3162,7 +3160,10 @@ export function appendMediaToMessage(mes, messageElement, scrollBehavior = SCROL
                 image.off('load').on('load', onLoad);
                 image.off('error').on('error', onError);
             }
-        }));
+        });
+        if (!lazyImages) {
+            mediaPromises.push(settled);
+        }
 
         mediaBlocks.push(template);
         return template;
@@ -3445,7 +3446,10 @@ function getMessageFormattingArgs(message, messageId) {
         isToolFloor || message.is_system,
         message.is_user,
         messageId,
-        message.extra?.uses_system_ui ? { MESSAGE_ALLOW_SYSTEM_UI: true } : {},
+        {
+            MESSAGE_ALLOW_SYSTEM_UI: Boolean(message.extra?.uses_system_ui),
+            MESSAGE_LAZY_IMAGES: !isAtChatEnd(messageId, chat.length - 1),
+        },
     ];
 }
 
@@ -13640,6 +13644,7 @@ jQuery(async function () {
                 void cleanupDeletedMessageStates(deletedMessages, saved);
                 await saved;
                 setChatScrollTop(getChatScrollHeight());
+                scrollOnMediaLoad();
                 await eventSource.emit(event_types.MESSAGE_DELETED, chat.length);
             } else {
                 console.log('No message selected for deletion');
