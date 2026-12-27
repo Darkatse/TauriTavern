@@ -171,10 +171,9 @@ pub struct UserSettingsSaveResultDto {
 
 pub use tt_domain::models::settings::revision::UserSettingsRevision as UserSettingsRevisionDto;
 
-/// Already encoded legacy /api/settings/get response. The cache shares these bytes.
-#[derive(Clone)]
+/// Already encoded legacy /api/settings/get response.
 pub struct SettingsJsonDto {
-    pub bytes: std::sync::Arc<Vec<u8>>,
+    pub bytes: Vec<u8>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

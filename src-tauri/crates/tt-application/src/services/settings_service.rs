@@ -17,16 +17,8 @@ use tt_domain::models::settings::{
     AgentRunRetentionSettings, AgentSettings, AppUpdateSettings, ChatBackupSettings,
     DevLoggingSettings, RequestProxySettings,
 };
-use tt_ports::repositories::settings_repository::{
-    SettingsAggregateSignature, SettingsRepository, StoredUserSettings,
-};
+use tt_ports::repositories::settings_repository::{SettingsRepository, StoredUserSettings};
 pub use tt_ports::settings::{ChatBackupRuntime, ChatBackupStorageStats, RequestProxyRuntime};
-
-#[derive(Clone)]
-struct SettingsAggregateCacheEntry {
-    signature: SettingsAggregateSignature,
-    response: SettingsJsonDto,
-}
 
 pub struct SettingsService {
     avatars: Arc<dyn AvatarRepository>,
@@ -34,7 +26,6 @@ pub struct SettingsService {
     request_proxy_runtime: Arc<dyn RequestProxyRuntime>,
     chat_backup_runtime: Arc<dyn ChatBackupRuntime>,
     generation_runtime: Arc<GenerationRuntime>,
-    sillytavern_settings_cache: Mutex<Option<SettingsAggregateCacheEntry>>,
     user_settings_save_lock: Mutex<()>,
     /// Held from load to save, so one write cannot restore a field another write just changed.
     tauritavern_settings_write_lock: Mutex<()>,
@@ -54,19 +45,13 @@ impl SettingsService {
             request_proxy_runtime,
             chat_backup_runtime,
             generation_runtime,
-            sillytavern_settings_cache: Mutex::new(None),
             user_settings_save_lock: Mutex::new(()),
             tauritavern_settings_write_lock: Mutex::new(()),
         }
     }
 
-    async fn clear_sillytavern_settings_cache(&self) {
-        *self.sillytavern_settings_cache.lock().await = None;
-    }
-
     pub async fn reload(&self) -> Result<(), tt_domain::errors::DomainError> {
         let _guard = self.user_settings_save_lock.lock().await;
-        self.clear_sillytavern_settings_cache().await;
         self.settings_repository.load_user_settings().await?;
         let settings = self.settings_repository.load_tauritavern_settings().await?;
         self.generation_runtime
@@ -406,7 +391,6 @@ impl SettingsService {
         expected_size: u64,
     ) -> Result<UserSettingsSaveResultDto, ApplicationError> {
         let _guard = self.user_settings_save_lock.lock().await;
-        self.clear_sillytavern_settings_cache().await;
         let result = self
             .settings_repository
             .finish_commit(session_id, expected_size)
@@ -435,28 +419,12 @@ impl SettingsService {
                 errors.insert(id.clone(), error.to_string());
             }
         }
-        if !personas.is_empty() {
-            self.clear_sillytavern_settings_cache().await;
-        }
         errors
     }
 
     pub async fn get_sillytavern_settings(&self) -> Result<SettingsJsonDto, ApplicationError> {
         tracing::info!("Getting SillyTavern settings");
 
-        let signature = self
-            .settings_repository
-            .get_sillytavern_settings_signature()
-            .await?;
-        let mut cache = self.sillytavern_settings_cache.lock().await;
-        if let Some(entry) = cache.as_ref()
-            && entry.signature == signature
-        {
-            tracing::debug!("Using cached SillyTavern settings aggregate");
-            return Ok(entry.response.clone());
-        }
-
-        *cache = None;
         let response = self.build_sillytavern_settings_response().await?;
         let bytes = tokio::task::spawn_blocking(move || serde_json::to_vec(&response))
             .await
@@ -466,15 +434,8 @@ impl SettingsService {
                     "Failed to encode settings response: {error}"
                 ))
             })?;
-        let response = SettingsJsonDto {
-            bytes: bytes.into(),
-        };
-        *cache = Some(SettingsAggregateCacheEntry {
-            signature,
-            response: response.clone(),
-        });
 
-        Ok(response)
+        Ok(SettingsJsonDto { bytes })
     }
 
     pub async fn get_world_names(&self) -> Result<Vec<String>, ApplicationError> {
@@ -619,7 +580,6 @@ impl SettingsService {
             .save_user_settings(settings)
             .await?;
         self.avatars.import_personas(&personas).await?;
-        self.clear_sillytavern_settings_cache().await;
 
         Ok(())
     }
@@ -1026,12 +986,6 @@ mod tests {
 
         async fn load_snapshot(&self, _name: &str) -> Result<JsonDocument, DomainError> {
             unimplemented!("not used by these tests")
-        }
-
-        async fn get_sillytavern_settings_signature(
-            &self,
-        ) -> Result<SettingsAggregateSignature, DomainError> {
-            unreachable!()
         }
 
         async fn get_themes(&self) -> Result<Vec<JsonDocument>, DomainError> {

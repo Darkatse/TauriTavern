@@ -17,15 +17,6 @@ pub struct StoredUserSettings {
     pub revision: UserSettingsRevision,
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct SettingsAggregateSignature(String);
-
-impl SettingsAggregateSignature {
-    pub fn new(value: impl Into<String>) -> Self {
-        Self(value.into())
-    }
-}
-
 #[async_trait]
 pub trait SettingsRepository: Send + Sync {
     async fn save_tauritavern_settings(
@@ -66,10 +57,6 @@ pub trait SettingsRepository: Send + Sync {
     async fn create_snapshot(&self, settings: JsonDocument) -> Result<String, DomainError>;
     async fn get_snapshots(&self) -> Result<Vec<SettingsSnapshot>, DomainError>;
     async fn load_snapshot(&self, name: &str) -> Result<JsonDocument, DomainError>;
-
-    async fn get_sillytavern_settings_signature(
-        &self,
-    ) -> Result<SettingsAggregateSignature, DomainError>;
 
     async fn get_themes(&self) -> Result<Vec<JsonDocument>, DomainError>;
     async fn get_moving_ui_presets(&self) -> Result<Vec<JsonDocument>, DomainError>;

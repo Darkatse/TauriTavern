@@ -16,7 +16,7 @@ use tt_ports::repositories::agent_run_repository::{
     AgentRunEventReadQuery, AgentRunListCursor, AgentRunListQuery, AgentRunRepository,
     AgentRunStorageEntryStats, AgentRunStorageStats, event_belongs_to_invocation,
 };
-use tt_ports::repositories::settings_repository::{SettingsAggregateSignature, SettingsRepository};
+use tt_ports::repositories::settings_repository::SettingsRepository;
 
 pub(crate) struct TestSettingsRepository {
     tauritavern_settings: Mutex<TauriTavernSettings>,
@@ -103,12 +103,6 @@ impl SettingsRepository for TestSettingsRepository {
 
     async fn load_snapshot(&self, _name: &str) -> Result<JsonDocument, DomainError> {
         Err(unused_settings_method("load_snapshot"))
-    }
-
-    async fn get_sillytavern_settings_signature(
-        &self,
-    ) -> Result<SettingsAggregateSignature, DomainError> {
-        Err(unused_settings_method("get_sillytavern_settings_signature"))
     }
 
     async fn get_themes(&self) -> Result<Vec<JsonDocument>, DomainError> {

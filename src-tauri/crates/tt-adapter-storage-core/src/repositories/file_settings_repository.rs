@@ -1,7 +1,6 @@
 use async_trait::async_trait;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::UNIX_EPOCH;
 use tokio::fs;
 
 use crate::commit_stage::{CommitSessions, PageGeneration};
@@ -11,14 +10,13 @@ use crate::sillytavern_sorting::{
     sort_paths_by_file_name_js_default, sort_strings_sillytavern_name,
 };
 use tt_contracts::byte_commit::CommitBegin;
-use tt_contracts::settings::USER_SETTINGS_FILES;
 use tt_domain::errors::DomainError;
 use tt_domain::json_document::JsonDocument;
 use tt_domain::models::persona::Personas;
 use tt_domain::models::settings::revision::UserSettingsRevision;
 use tt_domain::models::settings::{ChatBackupSettings, SettingsSnapshot, TauriTavernSettings};
 use tt_ports::repositories::settings_repository::{
-    SettingsAggregateSignature, SettingsCommitResult, SettingsRepository, StoredUserSettings,
+    SettingsCommitResult, SettingsRepository, StoredUserSettings,
 };
 
 mod commit;
@@ -32,28 +30,6 @@ pub struct FileSettingsRepository {
     /// Bundled `default/content/settings.json`, written section by section where no usable file exists.
     default_sections: Arc<sections::DefaultSections>,
     initial_settings: TauriTavernSettings,
-}
-
-const SILLYTAVERN_SETTINGS_AGGREGATE_DIRECTORIES: &[&str] = &[
-    "KoboldAI Settings",
-    "NovelAI Settings",
-    "OpenAI Settings",
-    "TextGen Settings",
-    "worlds",
-    "themes",
-    "movingUI",
-    "QuickReplies",
-    "instruct",
-    "context",
-    "sysprompt",
-    "reasoning",
-];
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct SettingsAggregateSignatureEntry {
-    label: String,
-    size: u64,
-    modified_nanos: u128,
 }
 
 /// Rejects user settings that this repository could not load, without changing them.
@@ -133,98 +109,6 @@ impl FileSettingsRepository {
         }
 
         Ok((settings, names))
-    }
-
-    fn settings_signature_entry(
-        label: String,
-        metadata: std::fs::Metadata,
-    ) -> Result<SettingsAggregateSignatureEntry, DomainError> {
-        Ok(SettingsAggregateSignatureEntry {
-            label,
-            size: metadata.len(),
-            modified_nanos: Self::metadata_modified_nanos(&metadata)?,
-        })
-    }
-
-    fn metadata_modified_nanos(metadata: &std::fs::Metadata) -> Result<u128, DomainError> {
-        Ok(metadata
-            .modified()
-            .map_err(|error| {
-                DomainError::InternalError(format!("Failed to read file modified time: {}", error))
-            })?
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos())
-    }
-
-    async fn push_file_signature(
-        entries: &mut Vec<SettingsAggregateSignatureEntry>,
-        label: String,
-        path: &Path,
-    ) -> Result<(), DomainError> {
-        match fs::metadata(path).await {
-            Ok(metadata) => {
-                if !metadata.is_file() {
-                    return Err(DomainError::InvalidData(format!(
-                        "Settings aggregate source is not a file: {}",
-                        path.display()
-                    )));
-                }
-                entries.push(Self::settings_signature_entry(label, metadata)?);
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(DomainError::InternalError(format!(
-                    "Failed to read settings aggregate source metadata '{}': {}",
-                    path.display(),
-                    error
-                )));
-            }
-        }
-
-        Ok(())
-    }
-
-    async fn push_directory_signature(
-        &self,
-        entries: &mut Vec<SettingsAggregateSignatureEntry>,
-        dir_name: &str,
-    ) -> Result<(), DomainError> {
-        let dir = self.base_directory.join(dir_name);
-        let mut paths = list_files_with_extension(&dir, "json").await?;
-        paths.sort();
-
-        for path in paths {
-            let file_name = path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .ok_or_else(|| {
-                    DomainError::InvalidData(format!(
-                        "Settings aggregate file name is not valid UTF-8: {}",
-                        path.display()
-                    ))
-                })?;
-            Self::push_file_signature(entries, format!("{dir_name}/{file_name}"), &path).await?;
-        }
-
-        Ok(())
-    }
-
-    fn settings_signature_from_entries(
-        entries: &[SettingsAggregateSignatureEntry],
-    ) -> SettingsAggregateSignature {
-        let mut signature = String::new();
-
-        for entry in entries {
-            signature.push_str(&entry.label);
-            signature.push('\0');
-            signature.push_str(&entry.size.to_string());
-            signature.push('\0');
-            signature.push_str(&entry.modified_nanos.to_string());
-            signature.push('\n');
-        }
-
-        SettingsAggregateSignature::new(signature)
     }
 }
 
@@ -362,57 +246,6 @@ impl SettingsRepository for FileSettingsRepository {
         tokio::task::spawn_blocking(move || snapshots::load(&root, &name))
             .await
             .map_err(|error| DomainError::InternalError(error.to_string()))?
-    }
-
-    async fn get_sillytavern_settings_signature(
-        &self,
-    ) -> Result<SettingsAggregateSignature, DomainError> {
-        let mut entries = Vec::new();
-
-        for &name in USER_SETTINGS_FILES {
-            Self::push_file_signature(
-                &mut entries,
-                name.to_string(),
-                &self.base_directory.join(name),
-            )
-            .await?;
-        }
-
-        for dir_name in SILLYTAVERN_SETTINGS_AGGREGATE_DIRECTORIES {
-            self.push_directory_signature(&mut entries, dir_name)
-                .await?;
-        }
-
-        let avatars_dir = self.base_directory.join("User Avatars");
-        match fs::read_dir(&avatars_dir).await {
-            Ok(mut avatars) => {
-                while let Some(avatar) = avatars
-                    .next_entry()
-                    .await
-                    .map_err(|error| DomainError::InternalError(error.to_string()))?
-                {
-                    if avatar
-                        .file_type()
-                        .await
-                        .map_err(|error| DomainError::InternalError(error.to_string()))?
-                        .is_file()
-                    {
-                        Self::push_file_signature(
-                            &mut entries,
-                            format!("User Avatars/{}", avatar.file_name().to_string_lossy()),
-                            &avatar.path(),
-                        )
-                        .await?;
-                    }
-                }
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(DomainError::InternalError(error.to_string())),
-        }
-
-        entries.sort_by(|left, right| left.label.cmp(&right.label));
-
-        Ok(Self::settings_signature_from_entries(&entries))
     }
 
     async fn get_themes(&self) -> Result<Vec<JsonDocument>, DomainError> {
@@ -743,31 +576,6 @@ mod tests {
         fs::write(&core_path, serde_json::to_vec(&original).unwrap()).unwrap();
         let loaded = repository.load_tauritavern_settings().await.unwrap();
         assert_eq!(loaded.dynamic_theme.night_theme, "Night");
-    }
-
-    #[tokio::test]
-    async fn sillytavern_settings_signature_changes_when_source_file_changes() {
-        let temp = tempfile::tempdir().expect("create temp dir");
-        let repository = new_repository(temp.path());
-        let sources = ["settings.json", "themes/theme.json", APPEARANCE_FILE];
-        for name in sources {
-            let path = temp.path().join(name);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, "{}").unwrap();
-        }
-        let mut signature = repository
-            .get_sillytavern_settings_signature()
-            .await
-            .unwrap();
-        for name in sources {
-            fs::write(temp.path().join(name), r#"{"changed":true}"#).unwrap();
-            let updated = repository
-                .get_sillytavern_settings_signature()
-                .await
-                .unwrap();
-            assert_ne!(signature, updated);
-            signature = updated;
-        }
     }
 
     #[tokio::test]

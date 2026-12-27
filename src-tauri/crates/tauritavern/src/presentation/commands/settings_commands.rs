@@ -242,7 +242,7 @@ pub async fn get_sillytavern_settings(
         .get_sillytavern_settings()
         .await
         .map_err(map_command_error("Failed to get SillyTavern settings"))?;
-    Ok(tauri::ipc::Response::new(result.bytes.to_vec()))
+    Ok(tauri::ipc::Response::new(result.bytes))
 }
 
 #[tauri::command]
