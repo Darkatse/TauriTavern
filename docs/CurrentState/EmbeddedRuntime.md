@@ -13,7 +13,7 @@ Embedded Runtime（ER）按可见性和资源预算管理静态聊天中的 ifra
 | `compat` | 使用较宽松的驻留预算 |
 | `mobile-safe` | 使用较小的驻留预算，并扩大视口附近的预加载范围 |
 
-预算参数定义在 [embedded-runtime-profiles.js](../../src/tauri/main/services/embedded-runtime/embedded-runtime-profiles.js)，包括 slot 数量、iframe 数量和权重上限。
+预算是同时驻留的 iframe 数量，定义在 [embedded-runtime-profiles.js](../../src/tauri/main/services/embedded-runtime/embedded-runtime-profiles.js)。
 
 启动时，bootstrap 读取 `localStorage` 中的 `tt:embeddedRuntimeProfile` 镜像；服务就绪后读取正式配置、创建 manager，并在 `APP_READY` 时安装聊天适配器。
 
@@ -39,14 +39,14 @@ manager 根据可见性和预算选择驻留页面。预算内的页面离开视
 
 聊天页面是否可见只由 IntersectionObserver 报告。首次报告之前位置未知，这些页面不挤占其他页面的名额，自身最多保留一份预算，最新的优先。
 
-`isResident()` 返回实际驻留情况，`canHydrate()` 表示当前是否可以恢复。`appliedState` 记录上次应用的调度结果，其中 `cold` 表示首次应用或需要重新应用。
+`isResident()` 返回实际驻留情况，`canHydrate()` 表示当前是否可以恢复。`applied` 记录上次调度后 host 里留下的是页面、按钮还是空位，其中 `cold` 表示需要重新应用。
 
 源码未就绪或读取失败时，现有页面继续驻留并计入预算。已经移除的页面在具备恢复条件后参与名额竞争。manager 先回收落选页面，再按实际驻留量分配剩余容量。
 
 | 情况 | 页面表现 |
 | --- | --- |
-| 可见，但超出预算 | `.tt-runtime-placeholder` 保留高度，支持点击恢复 |
-| 不可见，已让位 | `.tt-runtime-ghost` 保留高度 |
+| 已让位，当前可见 | 按钮 `.tt-runtime-placeholder` 保留高度，支持点击恢复 |
+| 已让位，当前不可见 | 空位 `.tt-runtime-ghost` 保留高度 |
 | 页面已移除且源码不可用 | 当前块显示重新打开聊天的提示 |
 
 `hydrate()` 和 `dehydrate()` 同步执行 DOM 操作，`dispose()` 释放该 slot 持有的元素、源码缓存和 URL。
@@ -76,7 +76,7 @@ Blob 页面在注册时开始读取原始源码。读取结果分为 `pending`�
 
 ## 调试与验证
 
-ER 启用后，可在控制台查看驻留量和调度计数：
+ER 启用后，可在控制台查看驻留量，以及页面加载和移出的次数：
 
 ```js
 globalThis.__TAURITAVERN_EMBEDDED_RUNTIME__.getPerfSnapshot();

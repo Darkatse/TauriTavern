@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, rs, test } from '@rstest/core';
 import { importFrontend } from '../helpers/frontend.mjs';
+import { nextObservation } from '../helpers/observation.mjs';
 
 const { eventSource, event_types } = await importFrontend('scripts/events.js');
 const { createChatDomAdapter } = await importFrontend('tauri/main/adapters/chat-surface/chat-dom-adapter.js');
@@ -25,17 +26,6 @@ afterEach(() => {
 
 const nextTask = () => new Promise(resolve => setTimeout(resolve, 0));
 const nextLoad = iframe => new Promise(resolve => iframe.addEventListener('load', resolve, { once: true }));
-// Intersection observers of one document report together.
-async function nextObservation() {
-    await new Promise(resolve => {
-        const probe = new IntersectionObserver(() => {
-            probe.disconnect();
-            resolve();
-        });
-        probe.observe(document.body);
-    });
-    await nextTask();
-}
 // Bodies arrive in memory: reading a real Response takes an engine-dependent number of tasks.
 const fetched = html => ({ ok: true, blob: async () => new Blob([html], { type: 'text/html' }) });
 
@@ -54,7 +44,6 @@ function createManagerStub() {
             calls.register.push(slot.id);
             slots.set(slot.id, slot);
             slot.element.dataset.ttRuntimeSlotId = slot.id;
-            return { id: slot.id, unregister: () => this.unregister(slot.id) };
         },
         unregister(id) {
             calls.unregister.push(id);
@@ -188,7 +177,7 @@ test('chat embedded-runtime adapter ignores iframe removals initiated by a manag
         const slot = manager.slots.get(slotId);
         expect(slot).toBeDefined();
 
-        slot.dehydrate('visibility');
+        slot.dehydrate('ghost');
         await nextTask();
         rs.advanceTimersToNextFrame();
 
@@ -216,10 +205,7 @@ for (const change of ['replacement', 'source attributes']) {
         iframe.removeAttribute('srcdoc');
         iframe.src = 'blob:old';
         chat.append(message);
-        const manager = createEmbeddedRuntimeManager({ profile: {
-            name: 'test', maxActiveWeight: 10, maxActiveIframes: 1, maxActiveSlots: 1,
-            parkWhenHiddenKinds: [], rootMargin: '0px', threshold: 0,
-        } });
+        const manager = createEmbeddedRuntimeManager({ root: chat, profile: { name: 'test', maxActiveIframes: 1, rootMargin: '0px' } });
         const adapter = installChatEmbeddedRuntimeAdapters({ manager });
         try {
             await nextObservation();
@@ -247,12 +233,12 @@ for (const change of ['replacement', 'source attributes']) {
     });
 }
 
-function setupCards({ height = 100, profile = {} } = {}) {
+function setupCards({ height = 100, clockStep = 1, profile = {} } = {}) {
     const chat = createChat();
     chat.style.cssText = 'height: 300px; overflow: auto';
     let time = 0;
-    const manager = createEmbeddedRuntimeManager({ root: chat, now: () => ++time, profile: {
-        name: 'test', maxActiveWeight: 0, maxActiveIframes: 3, maxActiveSlots: 0, rootMargin: '0px', threshold: 0, ...profile,
+    const manager = createEmbeddedRuntimeManager({ root: chat, now: () => time += clockStep, profile: {
+        name: 'test', maxActiveIframes: 3, rootMargin: '0px', ...profile,
     } });
     cleanups.push(installChatEmbeddedRuntimeAdapters({ manager }).dispose);
     const cards = [];
@@ -311,6 +297,13 @@ test('until the browser reports where pages are, the latest wait in place and di
     expect(live()).toEqual([5, 7, 8]);
 });
 
+test('of pages that came into view at the same moment, the latest stay', async () => {
+    const { mount, scrollTo, live } = setupCards({ height: 50, clockStep: 0 });
+    await mount(6);
+    await scrollTo(0);
+    expect(live()).toEqual([3, 4, 5]);
+});
+
 test('a page taken out before it loaded loads once when it is put back', async () => {
     rs.useRealTimers();
     const { chat, cards, mount } = setupCards({ height: 400 });
@@ -351,7 +344,6 @@ test('tapping a paused page loads it although others entered the view before it'
     await mount(20);
     await scrollTo(1700);
     expect(live()).toEqual([17, 18, 19]);
-    // Pages 18 and 19 are still within the margin.
     await scrollTo(1500);
     cards[15].wrapper.querySelector('.tt-runtime-placeholder').click();
     rs.advanceTimersToNextFrame();
@@ -361,6 +353,8 @@ test('tapping a paused page loads it although others entered the view before it'
     await scrollTo(0);
     await scrollTo(1700);
     expect(live(), 'the tap ended when the page left the view').toEqual([17, 18, 19]);
+    const placeholders = cards[15].wrapper.querySelectorAll('.tt-runtime-placeholder, .tt-runtime-ghost');
+    expect(placeholders, 'only one of them keeps the height').toHaveLength(1);
 });
 
 test('a page stays when its message text is rewritten around it', async () => {

@@ -13,7 +13,6 @@ const GHOST_SELECTOR = '.tt-runtime-ghost';
 const SLOT_ID_SELECTOR = '[data-tt-runtime-slot-id]';
 const TH_RENDER_SELECTOR = '.TH-render';
 const HOST_SELECTOR = `${TH_RENDER_SELECTOR}, .xiaobaix-iframe-wrapper`;
-const SLOT_KIND = 'chat-iframe';
 const HIDDEN_CLASS = 'hidden!';
 
 /**
@@ -25,12 +24,7 @@ function toMessageId(value) {
 }
 
 /**
- * Detects a JS-Slash-Runner `.TH-render` wrapper that has lost its iframe without
- * running the Vue `onBeforeUnmount` cleanup (which normally unhides siblings).
- *
- * This state looks like: no iframe, but the collapse button / pre is still
- * hidden, resulting in a zero-height wrapper.
- *
+ * JSR hides its button or `<pre>` while the page shows; only its own unmount shows them again.
  * @param {HTMLElement} host
  */
 function isOrphanedThRender(host) {
@@ -55,9 +49,7 @@ function isOrphanedThRender(host) {
 }
 
 /**
- * Restores the `.TH-render` fallback UI when its iframe is removed externally,
- * mirroring JSR's own Vue `onBeforeUnmount` cleanup.
- *
+ * Must leave what JSR's own unmount leaves.
  * @param {HTMLElement} host
  */
 function restoreThRenderFallbackUi(host) {
@@ -74,11 +66,7 @@ function restoreThRenderFallbackUi(host) {
     }
 }
 
-/**
- * Installs embedded runtime detectors for chat-scoped render extensions.
- *
- * @param {{ manager: EmbeddedRuntimeManager }} options
- */
+/** @param {{ manager: EmbeddedRuntimeManager }} options */
 export function installChatEmbeddedRuntimeAdapters({ manager }) {
     if (!manager) {
         throw new Error('installChatEmbeddedRuntimeAdapters requires manager');
@@ -113,10 +101,9 @@ export function installChatEmbeddedRuntimeAdapters({ manager }) {
             return;
         }
 
-        const id = `${SLOT_KIND}:${nextSlotNumber++}`;
+        const id = `chat-iframe:${nextSlotNumber++}`;
         manager.register(createManagedIframeSlot({
             id,
-            kind: SLOT_KIND,
             host,
             onSourceSettled: () => manager.invalidate(id),
         }));
@@ -202,9 +189,9 @@ export function installChatEmbeddedRuntimeAdapters({ manager }) {
             return;
         }
 
-        /** @type {HTMLElement | null} */
+        /** @type {HTMLButtonElement | null} */
         const placeholder = target.closest(PLACEHOLDER_SELECTOR);
-        if (!placeholder || placeholder.dataset.ttRuntimeParkReason === 'source-unavailable') {
+        if (!placeholder || placeholder.disabled) {
             return;
         }
 

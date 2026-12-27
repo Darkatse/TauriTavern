@@ -1060,7 +1060,7 @@ function createPerfController(options = {}) {
         lines.push(`Invokes: inflight ${state.invokeInFlight} (peak ${state.invokeInFlightMax})  1s ${invokeCount1s}${invokeErrCount1s ? ` err:${invokeErrCount1s}` : ''}`);
         lines.push(`DOM: ${dom.elements ?? '-'}  mes: ${dom.mes ?? '-'}  iframes: ${dom.iframes ?? '-'}`);
         if (embeddedRuntime) {
-            lines.push(`Runtime: active ${embeddedRuntime.active}/${embeddedRuntime.registered}  iframes ${embeddedRuntime.activeIframes}  parked ${embeddedRuntime.parked}`);
+            lines.push(`Runtime: active ${embeddedRuntime.active}/${embeddedRuntime.registered}  parked ${embeddedRuntime.parked}`);
         }
         if (heap) {
             const limitSuffix = heap.limit ? ` (limit ${formatMB(heap.limit)})` : '';

@@ -45,13 +45,7 @@ interface Window {
     __TAURITAVERN_MOBILE_RUNTIME_COMPAT__?: boolean;
     __TAURITAVERN_MOBILE_WINDOW_OPEN_COMPAT__?: boolean;
 
-    __TAURITAVERN_EMBEDDED_RUNTIME__?: {
-        profile: string;
-        register: (slot: any) => { id: string; unregister: () => void };
-        unregister: (id: string) => void;
-        reconcile: () => void;
-        getPerfSnapshot: () => any;
-    };
+    __TAURITAVERN_EMBEDDED_RUNTIME__?: ReturnType<typeof import('./tauri/main/services/embedded-runtime/embedded-runtime-manager.js').createEmbeddedRuntimeManager>;
 }
 
 type TauriTavernHostInvokeApi = {

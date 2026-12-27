@@ -16,7 +16,7 @@ function create(attributes = { srcdoc: '<p>runtime</p>' }) {
     document.body.append(host);
     const ready = Promise.withResolvers();
     const slot = createManagedIframeSlot({
-        id: `slot:${slots.length}`, kind: 'k', host,
+        id: `slot:${slots.length}`, host,
         onSourceSettled: ready.resolve,
     });
     slots.push(slot);
@@ -29,7 +29,7 @@ test('managed iframe slot: budget park preserves height and restores the parked 
     const { host, iframe, slot } = create();
     iframe.style.cssText = 'height: 123px; border: 0';
     slot.hydrate();
-    slot.dehydrate('budget');
+    slot.dehydrate('button');
     const placeholder = host.querySelector('.tt-runtime-placeholder');
     expect(host.querySelector('iframe')).toBeNull();
     expect(placeholder.style.minHeight).toBe('123px');
@@ -40,17 +40,17 @@ test('managed iframe slot: budget park preserves height and restores the parked 
 
 test('managed iframe slot: srcdoc recovery respects a subsequent owner', () => {
     const { host, iframe, slot } = create();
-    slot.dehydrate('visibility');
+    slot.dehydrate('ghost');
     expect(iframe.isConnected).toBe(false);
     slot.hydrate();
     expect(host.querySelector('iframe')).toBe(iframe);
     expect(iframe.srcdoc).toBe('<p>runtime</p>');
-    slot.dehydrate('visibility');
+    slot.dehydrate('ghost');
     const otherHost = document.createElement('div');
     document.body.append(otherHost);
     otherHost.append(iframe);
     slot.hydrate();
-    expect(host.querySelector('.tt-runtime-placeholder').dataset.ttRuntimeParkReason).toBe('source-unavailable');
+    expect(host.querySelector('.tt-runtime-placeholder').disabled).toBe(true);
     slot.dispose();
     expect(otherHost.querySelector('iframe')).toBe(iframe);
 });
@@ -59,7 +59,7 @@ test('managed iframe slot: restores revoked blob source locally and releases its
     const sourceUrl = URL.createObjectURL(new Blob(['<p>original source</p>'], { type: 'text/html' }));
     const { host, iframe, slot, sourceReady } = create({ src: sourceUrl });
     await sourceReady;
-    slot.dehydrate('budget');
+    slot.dehydrate('button');
     URL.revokeObjectURL(sourceUrl);
     expect(host.querySelector('iframe')).toBeNull();
     expect(iframe.isConnected).toBe(false);
@@ -68,7 +68,7 @@ test('managed iframe slot: restores revoked blob source locally and releases its
     expect(iframe.src).not.toBe(sourceUrl);
     expect(await read(iframe.src)).toBe('<p>original source</p>');
     const ownedUrl = iframe.src;
-    slot.dehydrate('visibility');
+    slot.dehydrate('ghost');
     slot.hydrate();
     const restoredUrl = iframe.src;
     expect(await read(restoredUrl)).toBe('<p>original source</p>');
@@ -79,7 +79,7 @@ test('managed iframe slot: restores revoked blob source locally and releases its
 
 test('managed iframe slot: a captured replacement supersedes the parked element even if removed before recovery', () => {
     const { host, iframe, slot } = create({ srcdoc: '<p>old</p>' });
-    slot.dehydrate('budget');
+    slot.dehydrate('button');
     const replacement = document.createElement('iframe');
     replacement.srcdoc = '<p>new</p>';
     host.append(replacement);
@@ -95,7 +95,7 @@ test('managed iframe slot: an upstream element can inherit the owned blob URL', 
     const sourceUrl = URL.createObjectURL(new Blob(['<p>shared source</p>'], { type: 'text/html' }));
     const { host, iframe, slot, sourceReady } = create({ src: sourceUrl });
     await sourceReady;
-    slot.dehydrate('visibility');
+    slot.dehydrate('ghost');
     URL.revokeObjectURL(sourceUrl);
     slot.hydrate();
     const ownedUrl = iframe.src;
@@ -104,7 +104,7 @@ test('managed iframe slot: an upstream element can inherit the owned blob URL', 
     iframe.replaceWith(replacement);
     slot.hydrate();
     expect(await read(ownedUrl)).toBe('<p>shared source</p>');
-    slot.dehydrate('visibility');
+    slot.dehydrate('ghost');
     slot.hydrate();
     expect(host.querySelector('iframe')).toBe(replacement);
     expect(await read(replacement.src)).toBe('<p>shared source</p>');
@@ -117,7 +117,7 @@ test('managed iframe slot: dispose removes the active page and the parked placeh
     expect(active.host.querySelector('iframe')).toBeNull();
     expect(active.iframe.isConnected).toBe(false);
     const parked = create();
-    parked.slot.dehydrate('visibility');
+    parked.slot.dehydrate('ghost');
     parked.slot.dispose();
     parked.slot.dispose();
     expect(parked.host.querySelector('.tt-runtime-ghost')).toBeNull();

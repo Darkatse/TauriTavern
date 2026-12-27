@@ -17,26 +17,15 @@ import {
 /** @type {EmbeddedRuntimeProfile} */
 const COMPAT_PROFILE = Object.freeze({
     name: 'compat',
-    maxActiveWeight: 200,
     maxActiveIframes: 18,
-    maxActiveSlots: 80,
     rootMargin: '400px 0px',
-    threshold: 0,
 });
 
 /** @type {EmbeddedRuntimeProfile} */
 const MOBILE_SAFE_PROFILE = Object.freeze({
     name: 'mobile-safe',
-    maxActiveWeight: 80,
     maxActiveIframes: 8,
-    maxActiveSlots: 30,
     rootMargin: '900px 0px',
-    threshold: 0,
-});
-
-export const EMBEDDED_RUNTIME_PROFILES = Object.freeze({
-    compat: COMPAT_PROFILE,
-    'mobile-safe': MOBILE_SAFE_PROFILE,
 });
 
 /** @param {string} profileName */
