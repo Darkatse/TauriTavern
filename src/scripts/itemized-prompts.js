@@ -250,6 +250,13 @@ async function migrateLegacyPrompts(chatId) {
     return entries;
 }
 
+// The index owns positions; a stored record keeps the one it was written with.
+async function loadPromptRecord(chatId, { mesId, recordId }) {
+    const recordKey = getRecordKey(chatId, recordId);
+    const record = pendingRecordWrites.get(recordKey) ?? await promptStorage.getItem(recordKey);
+    return record && { ...record, mesId };
+}
+
 async function clonePromptStore(sourceChatId, targetChatId) {
     // Used by upstream flows that "save" prompts under a different chatId (e.g. clones/branches).
     // We keep recordIds stable and copy records so the target chat can lazily load them later.
@@ -264,10 +271,7 @@ async function clonePromptStore(sourceChatId, targetChatId) {
     const entriesSnapshot = itemizedPrompts.map((entry) => ({ mesId: entry.mesId, recordId: entry.recordId }));
 
     for (const entry of entriesSnapshot) {
-        const sourceKey = getRecordKey(sourceChatId, entry.recordId);
-        const record = pendingRecordWrites.has(sourceKey)
-            ? pendingRecordWrites.get(sourceKey)
-            : await promptStorage.getItem(sourceKey);
+        const record = await loadPromptRecord(sourceChatId, entry);
         if (record) {
             await promptStorage.setItem(getRecordKey(targetChatId, entry.recordId), record);
         }
@@ -363,25 +367,15 @@ export async function saveItemizedPrompts(chatId, { entriesSnapshot = null, clon
  * @returns
  */
 export async function replaceItemizedPromptText(mesId, promptText) {
-    if (!activeChatId) {
-        return;
-    }
-
-    const recordId = recordIdByMesId.get(Number(mesId));
-    if (!recordId) {
-        return;
-    }
-
-    const recordKey = getRecordKey(activeChatId, recordId);
-    const record = pendingRecordWrites.has(recordKey)
-        ? pendingRecordWrites.get(recordKey)
-        : await promptStorage.getItem(recordKey);
+    const chatId = activeChatId;
+    const entry = itemizedPrompts.find((x) => x.mesId === Number(mesId));
+    const record = entry && await loadPromptRecord(chatId, entry);
     if (!record) {
         return;
     }
 
     record.rawPrompt = promptText;
-    requestRecordWrite(recordKey, record);
+    requestRecordWrite(getRecordKey(chatId, entry.recordId), record);
 }
 
 /**
@@ -700,42 +694,15 @@ export async function promptItemize(itemizedPromptsOrRecords, requestedMesId) {
         return await promptItemizeRecords(itemizedPromptsOrRecords, requestedMesId);
     }
 
-    if (!activeChatId) {
+    const chatId = activeChatId;
+    const position = itemizedPrompts.findIndex((entry) => entry.mesId === Number(requestedMesId));
+    if (position < 0) {
         return null;
     }
 
-    const incomingMesId = Number(requestedMesId);
-    if (!Number.isFinite(incomingMesId)) {
-        return null;
-    }
-
-    const recordId = recordIdByMesId.get(incomingMesId);
-    if (!recordId) {
-        return null;
-    }
-
-    const recordKey = getRecordKey(activeChatId, recordId);
-    const record = pendingRecordWrites.has(recordKey)
-        ? pendingRecordWrites.get(recordKey)
-        : await promptStorage.getItem(recordKey);
-    if (!record) {
-        return null;
-    }
-
-    let priorRecord = null;
-    for (let i = itemizedPrompts.length - 1; i >= 0; i -= 1) {
-        const entry = itemizedPrompts[i];
-        if (entry.mesId < incomingMesId) {
-            const priorKey = getRecordKey(activeChatId, entry.recordId);
-            priorRecord = pendingRecordWrites.has(priorKey)
-                ? pendingRecordWrites.get(priorKey)
-                : await promptStorage.getItem(priorKey);
-            break;
-        }
-    }
-
-    const recordsForInspector = priorRecord ? [priorRecord, record] : [record];
-    return await promptItemizeRecords(recordsForInspector, incomingMesId);
+    const entries = itemizedPrompts.slice(Math.max(0, position - 1), position + 1);
+    const records = await Promise.all(entries.map((entry) => loadPromptRecord(chatId, entry)));
+    return await promptItemizeRecords(records.filter(Boolean), requestedMesId);
 }
 
 export function initItemizedPrompts() {

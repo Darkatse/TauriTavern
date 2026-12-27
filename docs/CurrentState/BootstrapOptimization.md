@@ -49,7 +49,7 @@
 - **打开聊天只加载 Index**：`loadItemizedPrompts(chatId)` 仅恢复 `mesId -> recordId` 映射，不加载任何 record。
 - **点击才加载 Record**：`.mes_prompt` 点击后，`promptItemize()` 按 `mesId` 懒加载对应 record（以及可选的上一条 record 用于 diff）并渲染 Inspector。
 - **生成链路不再常驻 records**：生成结束写入 record + 更新 index，不再把 record `push` 到全局数组里常驻。
-- **消息编辑语义保持**：
+- **消息编辑语义保持**：楼层号只以 index 为准
   - `swapItemizedPrompts()`：仅交换 index 的 `mesId` 映射
   - `deleteItemizedPromptForMessage()`：按上游语义 shift 后续 `mesId`，并删除被删除消息的 record
 - **删除/清理覆盖完整**：
