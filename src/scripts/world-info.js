@@ -79,7 +79,6 @@ export const scan_state = {
 
 const WI_ENTRY_HEADER_TEMPLATE = $('#entry_edit_template .world_entry');
 const WI_ENTRY_EDIT_TEMPLATE = $('#entry_edit_template .world_entry_edit');
-// The editor keeps the same list even when Panel Runtime detaches it from document.
 const worldEntriesList = $('#world_popup_entries_list');
 /**
  * Titles stay one row tall and grow only when their text wraps.
@@ -2549,7 +2548,6 @@ async function displayWorldEntries(name, data, navigation = navigation_option.no
                 console.log(`Could not find element for uid ${navigation}`);
                 return;
             }
-            if (!element[0].isConnected) return;
 
             const elementOffset = element.offset();
             const parentOffset = element.parent().offset();

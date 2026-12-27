@@ -77,7 +77,7 @@
 - 位置：`verticalBarEdge` 报告有竖栏时用竖栏，否则用状态栏旁的顶部带，都没有时保留页面顶栏。具体的边取 `layoutRegionForBarOnEdge:extent:` 区域整块落在哪条边的安全区 inset 内；trait 只给 leading/trailing，旋转时还晚一次布局，不用它定边。胶囊从区域起点排起，放不下时按钮等分缩小。
 - 事实来源：快照的 `drawerBar.edge`（`left`/`right`/`top`）。页面模式（根元素的 `data-tt-drawer-bar`）、内容 guide 的上边与状态栏取色的条带都由它决定。
 - 发布：页面经 `set_drawer_bar_items` 发布每个可见的顶层抽屉（id、标题、开合、标记），抽屉增删、开合、标题或标记变化时按帧合并。标记为 `alert`（API 断开）、`working` 与 `unread`（助手）。SF Symbol 按抽屉 id 对应，扩展抽屉用通用符号；胶囊明暗跟随状态栏样式。
-- 激活：原生点按派发 `tt-drawer-bar-activate`，页面点击该抽屉的图标，开合与 hydration 走原有路径；页面有模态弹窗时忽略。
+- 激活：原生点按派发 `tt-drawer-bar-activate`，页面点击该抽屉的图标，开合走原有路径；页面有模态弹窗时忽略。
 - 页面样式：`src/css/tauritavern-drawer-bar.css` 隐藏顶栏与抽屉开关，`--topBarBlockSize` 为 0，抽屉从栏所在的边平移滑入。
 
 ## 第一方行为

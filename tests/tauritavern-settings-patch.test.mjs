@@ -9,7 +9,6 @@ const GIBIBYTE_BYTES = 1024 * MEBIBYTE_BYTES;
 
 function createSettings(overrides = {}) {
     return {
-        panel_runtime_profile: 'off',
         embedded_runtime_profile: 'off',
         chat_virtualization_enabled: false,
         cold_swipes_enabled: false,

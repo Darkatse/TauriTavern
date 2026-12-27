@@ -16,14 +16,6 @@ import { buildThumbnailUrl } from '../../../../tauri/main/context/asset-path-hel
 const SETTINGS_STYLE_ID = 'tauritavern-settings-style';
 
 const HELP_TOPICS = {
-    panelRuntime: {
-        title: 'Panel Runtime',
-        lines: [
-            'Panel Runtime help: compact',
-            'Panel Runtime help: aggressive',
-            'Panel Runtime help: off',
-        ],
-    },
     embeddedRuntime: {
         title: 'Embedded Runtime',
         lines: [

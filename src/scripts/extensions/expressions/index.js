@@ -105,10 +105,6 @@ let lastServerResponseTime = 0;
 /** @type {{[characterName: string]: string}} */
 export let lastExpression = {};
 
-// The settings subtree may be parked outside document while its drawer is closed.
-/** @type {HTMLSelectElement} */
-let fallbackPicker;
-
 function getCurrentFallbackExpression() {
     return extension_settings.expressions.fallback_expression
         || (extension_settings.expressions.showDefault ? OPTION_EMOJI_FALLBACK : OPTION_NO_FALLBACK);
@@ -1356,7 +1352,7 @@ function renderCustomExpressions() {
 async function renderFallbackExpressionPicker() {
     const expressions = await getExpressionsList();
 
-    fallbackPicker.replaceChildren();
+    const picker = $('#expression_fallback').empty();
     const currentFallback = getCurrentFallbackExpression();
     addOption(OPTION_NO_FALLBACK, '[ No fallback ]', currentFallback === OPTION_NO_FALLBACK);
     addOption(OPTION_EMOJI_FALLBACK, '[ Default emojis ]', currentFallback === OPTION_EMOJI_FALLBACK);
@@ -1371,7 +1367,7 @@ async function renderFallbackExpressionPicker() {
         option.value = value;
         option.text = label;
         option.selected = isSelected;
-        fallbackPicker.append(option);
+        picker.append(option);
     }
 }
 
@@ -1872,7 +1868,7 @@ async function setFallbackExpression(selectedValue) {
             break;
     }
 
-    fallbackPicker.value = selectedValue;
+    $('#expression_fallback').val(selectedValue);
     const img = $('img.expression');
     const spriteFolderName = img.attr('data-sprite-folder-name');
     const expression = img.attr('data-expression');
@@ -2296,7 +2292,6 @@ export async function init() {
     async function addSettings() {
         const template = await renderExtensionTemplateAsync(MODULE_NAME, 'settings');
         $('#expressions_container').append(template);
-        fallbackPicker = /** @type {HTMLSelectElement} */ (document.getElementById('expression_fallback'));
         $('#expression_override_button').on('click', onClickExpressionOverrideButton);
         $('#expression_upload_pack_button').on('click', onClickExpressionUploadPackButton);
         $('#expression_translate').prop('checked', extension_settings.expressions.translate).on('input', function () {

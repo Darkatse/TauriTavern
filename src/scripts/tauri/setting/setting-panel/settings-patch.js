@@ -60,7 +60,6 @@ function isChatBackupHistoryDisabled(settings) {
  * @param {Record<string, any>} draft
  */
 export function buildTauriTavernSettingsUpdate(initial, draft) {
-    const nextPanelRuntimeProfile = String(draft.panelRuntimeProfile || '').trim();
     const nextEmbeddedRuntimeProfile = normalizeEmbeddedRuntimeProfileName(draft.embeddedRuntimeProfile);
     const nextColdSwipesEnabled = draft.coldSwipesEnabled;
     if (typeof nextColdSwipesEnabled !== 'boolean') {
@@ -108,8 +107,6 @@ export function buildTauriTavernSettingsUpdate(initial, draft) {
     const normalizedCurrentRequestProxyBypass = normalizeRequestProxyBypass(initial.requestProxy.bypass);
     const normalizedCurrentRequestProxyUrl = String(initial.requestProxy.url || '').trim();
 
-    const hasPanelRuntimeChange = Boolean(nextPanelRuntimeProfile)
-        && nextPanelRuntimeProfile !== initial.panelRuntimeProfileSource;
     const requiresEmbeddedRuntimeMigration =
         initial.configuredEmbeddedRuntimeProfile !== initial.embeddedRuntimeProfile;
     const hasEmbeddedRuntimeChange = Boolean(nextEmbeddedRuntimeProfile)
@@ -151,7 +148,6 @@ export function buildTauriTavernSettingsUpdate(initial, draft) {
         || !arraysEqual(nextRequestProxyBypass, normalizedCurrentRequestProxyBypass);
 
     const changes = {
-        panelRuntimeProfile: hasPanelRuntimeChange,
         embeddedRuntimeProfile: hasEmbeddedRuntimeChange,
         chatVirtualizationEnabled: hasChatVirtualizationEnabledChange,
         coldSwipesEnabled: hasColdSwipesChange,
@@ -169,9 +165,6 @@ export function buildTauriTavernSettingsUpdate(initial, draft) {
     /** @type {Record<string, unknown>} */
     const patch = {};
 
-    if (hasPanelRuntimeChange) {
-        patch.panel_runtime_profile = nextPanelRuntimeProfile;
-    }
     if (hasEmbeddedRuntimeChange) {
         patch.embedded_runtime_profile = nextEmbeddedRuntimeProfile;
     }
@@ -251,7 +244,6 @@ export function buildTauriTavernSettingsUpdate(initial, draft) {
                 maxTotalBytes: nextChatBackupMaxTotalBytes,
             }),
         next: {
-            panelRuntimeProfile: nextPanelRuntimeProfile,
             embeddedRuntimeProfile: nextEmbeddedRuntimeProfile,
             chatVirtualizationEnabled: nextChatVirtualizationEnabled,
             coldSwipesEnabled: nextColdSwipesEnabled,

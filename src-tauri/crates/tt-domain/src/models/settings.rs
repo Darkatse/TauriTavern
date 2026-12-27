@@ -13,10 +13,6 @@ fn default_perf_profile() -> String {
     "auto".to_string()
 }
 
-fn default_panel_runtime_profile() -> String {
-    "off".to_string()
-}
-
 fn default_embedded_runtime_profile() -> String {
     "auto".to_string()
 }
@@ -396,8 +392,6 @@ pub struct TauriTavernSettings {
     pub updates: AppUpdateSettings,
     #[serde(default = "default_perf_profile")]
     pub perf_profile: String,
-    #[serde(default = "default_panel_runtime_profile")]
-    pub panel_runtime_profile: String,
     #[serde(default = "default_embedded_runtime_profile")]
     pub embedded_runtime_profile: String,
     #[serde(default)]
@@ -443,7 +437,6 @@ impl Default for TauriTavernSettings {
         Self {
             updates: AppUpdateSettings::default(),
             perf_profile: default_perf_profile(),
-            panel_runtime_profile: default_panel_runtime_profile(),
             embedded_runtime_profile: default_embedded_runtime_profile(),
             chat_virtualization_enabled: false,
             cold_swipes_enabled: false,

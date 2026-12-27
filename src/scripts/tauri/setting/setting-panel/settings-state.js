@@ -52,11 +52,6 @@ export function arraysEqual(left, right) {
  * @param {Record<string, any>} settings
  */
 export function createTauriTavernSettingsState(settings) {
-    const rawPanelRuntimeProfile = settings.panel_runtime_profile;
-    const panelRuntimeProfile = typeof rawPanelRuntimeProfile === 'string' && rawPanelRuntimeProfile
-        ? rawPanelRuntimeProfile
-        : 'off';
-
     const configuredEmbeddedRuntimeProfile = normalizeEmbeddedRuntimeProfileName(settings.embedded_runtime_profile);
     const embeddedRuntimeProfile = resolveEffectiveEmbeddedRuntimeProfileName(configuredEmbeddedRuntimeProfile);
     const chatVirtualizationEnabled = settings.chat_virtualization_enabled;
@@ -107,8 +102,6 @@ export function createTauriTavernSettingsState(settings) {
         : 'off';
 
     return {
-        panelRuntimeProfile,
-        panelRuntimeProfileSource: rawPanelRuntimeProfile,
         configuredEmbeddedRuntimeProfile,
         embeddedRuntimeProfile,
         chatVirtualizationEnabled,

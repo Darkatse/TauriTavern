@@ -154,26 +154,7 @@
 
 ---
 
-## 7. Panel Runtime 的扩展 DOM “停车”与兼容白名单
-
-Panel Runtime 会在 `APP_READY` 后安装，用于在抽屉关闭时把部分面板 DOM 子树 park 到 `DocumentFragment`，减少低端设备的 DOM/observer 压力。
-
-已知兼容点：
-
-- `src/tauri/main/adapters/panel-runtime/extensions-subtree-gates.js`
-  - 当前对扩展设置容器启用“子树 gate + park/hydrate”
-  - **白名单永远保持连接**：`regex_container`、`qr_container`
-    - 目的：避免 SPresets 等脚本在抽屉关闭时找不到 `#saved_regex_scripts` 触发 `MutationObserver.observe(target not Node)`。
-- `src/tauri/main/adapters/panel-runtime/top-settings-panel-parking.js`
-  - 左栏 pinned 锚点分两类，判据不同：
-    - `LEFT_NAV_REQUIRED_ANCHORS`（所有档位，正确性）：面板外代码读取或更新的节点保持在线，每个锚点的读取方注在常量旁。
-    - `LEFT_NAV_COMPAT_ANCHORS`（仅 `compat`，兼容让步）：让第三方脚本在抽屉关闭时仍能选中的预设与 Prompt Manager 节点。
-  - `#AdvancedFormatting` 抽屉不停放：面板外代码直接读写其中的 Instruct、Context 与分词器控件。
-  - 世界书抽屉：`compat` 只 park 条目列表 `#world_popup_entries_list`（世界书 DOM 的主体），世界书下拉框、分页和编辑按钮保持在线；`aggressive` 仍 park 整个 `#wi-holder`。世界书模块持有列表节点，正常渲染与停放期间的更新使用同一个目标；重新打开只挂回原节点，不额外刷新。离屏更新仍有渲染计算，但停放期间的重型条目不连接 document，保留 DOM 裁剪收益；列表的分页后测量与条目定位跳过离屏节点。
-
----
-
-## 8. 可观测性（perf + 状态）
+## 7. 可观测性（perf + 状态）
 
 - Perf 开关：`localStorage tt:perf = '1'` 或 URL `?ttPerf=1`
 - 标记（部分）：
@@ -188,14 +169,8 @@ Panel Runtime 会在 `APP_READY` 后安装，用于在抽屉关闭时把部分�
 
 ---
 
-## 9. 明确支持 / 不支持边界
-
-支持：
+## 8. 明确支持的行为
 
 - 主页尽早可见可点（Shell 先到）。
 - `APP_READY` 表示主应用已可交互；late-loaded third-party 扩展依赖其 auto-fire 语义继续完成初始化。
 - third-party 扩展资源同源加载，并提供 `window._`（lodash）与 `window.hljs` 兼容（见上）。
-
-不保证（需要按需扩展白名单/契约）：
-
-- 任何第三方脚本在 **扩展抽屉关闭** 时都能访问到其期望的“扩展设置 DOM”（Panel Runtime 可能 park 子树；目前只对白名单容器强保证）。

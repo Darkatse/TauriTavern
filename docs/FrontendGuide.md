@@ -402,7 +402,6 @@ TauriTavern 自有的状态型 UI 作为 SillyTavern first-party extension 挂�
 当前边界说明：
 
 - 已纳入管控：**消息内 iframe runtime**（JSR/LWB）。
-- 暂不纳入：面板类 runtime 的 park（目前依赖浏览器本身回收即可）。
 - 上述边界只描述 legacy profile 的当前事实，不是后续 bounded 架构的扩展清单。
 
 更多“当前如何工作/哪些契约不能破坏/回归点”见：`docs/CurrentState/EmbeddedRuntime.md`。

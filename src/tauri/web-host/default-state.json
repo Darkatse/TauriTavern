@@ -50,7 +50,6 @@
         "prompt_cache_ttl": "off"
       }
     },
-    "panel_runtime_profile": "off",
     "perf_profile": "auto",
     "request_proxy": {
       "bypass": [

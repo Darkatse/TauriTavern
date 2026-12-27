@@ -19,24 +19,13 @@ export function applyTauriTavernSettingsUpdateEffects(update, updatedSettings) {
         }));
     }
 
-    if (changes.panelRuntimeProfile) {
-        // Keep in sync with:
-        // - src/tauri/main/services/panel-runtime/preinstall.js
-        // - src/tauri/main/services/panel-runtime/install.js
-        //
-        // Mirror the chosen profile so bootstrap can synchronously honor `off`
-        // before Tauri settings are loaded.
-        localStorage.setItem('tt:panelRuntimeProfile', next.panelRuntimeProfile);
-    }
-
     if (changes.embeddedRuntimeProfile) {
         setEmbeddedRuntimeBootstrapProfileName(next.embeddedRuntimeProfile);
         clearLegacyEmbeddedRuntimeProfileName();
     }
 
     if (
-        changes.panelRuntimeProfile
-        || changes.embeddedRuntimeProfile
+        changes.embeddedRuntimeProfile
         || changes.chatVirtualizationEnabled
         || changes.coldSwipesEnabled
         || changes.codeMirrorEditorEnabled

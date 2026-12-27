@@ -11,7 +11,6 @@ use tt_domain::models::update::UpdateChannel;
 pub struct TauriTavernSettingsDto {
     pub updates: AppUpdateSettingsDto,
     pub perf_profile: String,
-    pub panel_runtime_profile: String,
     pub embedded_runtime_profile: String,
     pub chat_virtualization_enabled: bool,
     pub cold_swipes_enabled: bool,
@@ -47,7 +46,6 @@ pub struct UpdateAppUpdateSettingsDto {
 pub struct UpdateTauriTavernSettingsDto {
     pub updates: Option<UpdateAppUpdateSettingsDto>,
     pub perf_profile: Option<String>,
-    pub panel_runtime_profile: Option<String>,
     pub embedded_runtime_profile: Option<String>,
     pub chat_virtualization_enabled: Option<bool>,
     pub cold_swipes_enabled: Option<bool>,
@@ -228,7 +226,6 @@ impl From<TauriTavernSettings> for TauriTavernSettingsDto {
         Self {
             updates: AppUpdateSettingsDto::from(settings.updates),
             perf_profile: settings.perf_profile,
-            panel_runtime_profile: settings.panel_runtime_profile,
             embedded_runtime_profile: settings.embedded_runtime_profile,
             chat_virtualization_enabled: settings.chat_virtualization_enabled,
             cold_swipes_enabled: settings.cold_swipes_enabled,

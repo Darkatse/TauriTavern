@@ -27,12 +27,6 @@ import { createSettingsController, type SettingsController } from './SettingsCon
 import { SettingsSystemSection } from './SettingsSystemSection';
 import { translateOptions, zstdCompressionHint } from './SettingsText';
 
-const PANEL_RUNTIME_OPTIONS = [
-    { value: 'compat', labelKey: 'Compact (Recommended)' },
-    { value: 'aggressive', labelKey: 'Aggressive (More DOM Parking)' },
-    { value: 'off', labelKey: 'Off (Legacy)' },
-];
-
 const EMBEDDED_RUNTIME_OPTIONS = [
     { value: 'auto', labelKey: 'Auto (Recommended)' },
     { value: 'compat', labelKey: 'Balanced' },
@@ -148,20 +142,6 @@ function SettingsApp({
             </SettingsSection>
 
             <SettingsSection title={tr('Performance')} icon="fa-gauge-high">
-                <SettingRow
-                    label={tr('Panel Runtime')}
-                    helpTopic="panelRuntime"
-                    helpTitle={tr('Learn more')}
-                    onHelp={showHelp}
-                >
-                    <SelectField
-                        value={draft.panelRuntimeProfile}
-                        options={translateOptions(PANEL_RUNTIME_OPTIONS, tr)}
-                        ariaLabel={tr('Panel Runtime')}
-                        onChange={value => controller.updateDraft('panelRuntimeProfile', value)}
-                    />
-                </SettingRow>
-
                 <SettingRow
                     label={tr('Embedded Runtime')}
                     helpTopic="embeddedRuntime"
