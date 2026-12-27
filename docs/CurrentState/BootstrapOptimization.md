@@ -59,9 +59,9 @@
 ### 兼容性边界
 
 - 仍复用 `localforage` 实例名 `SillyTavern_Prompts`，保证与上游/生态对存储实例名的假设一致。
-- legacy 格式（`chatId -> array`）在首次进入该 chat 且 index 不存在时，会被迁移为 Index + Records 并删除旧 key（一次性成本，后续打开聊天不再 whole-load）。
+- 上游格式（`chatId -> array`）不读取也不迁移，删除聊天时一并清除。
 
 ### 关键代码位置
 
-- `src/scripts/itemized-prompts.js`：Index/Record keys、加载/迁移、Inspector 懒加载、swap/delete 语义
+- `src/scripts/itemized-prompts.js`：Index/Record keys、加载、Inspector 懒加载、swap/delete 语义
 - `src/script.js`：生成写入、按钮显示（index presence）

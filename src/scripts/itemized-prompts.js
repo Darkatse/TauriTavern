@@ -12,13 +12,12 @@ import { copyText, uuidv4 } from './utils.js';
 let PromptArrayItemForRawPromptDisplay;
 let priorPromptArrayItemForRawPromptDisplay;
 
-// Keep the upstream storage namespace so legacy SillyTavern itemized prompts can be migrated in-place.
 const promptStorage = localforage.createInstance({ name: 'SillyTavern_Prompts' });
 
 // Storage contract (TauriTavern):
 // - `tt_prompts_index:<chatId>` stores a lightweight sorted index of { mesId, recordId }.
 // - `tt_prompts_record:<chatId>:<recordId>` stores the full prompt record, loaded on-demand (e.g. inspector click).
-// Legacy SillyTavern stores a full array under `<chatId>`; we migrate once and delete it to avoid cold-start bloat.
+// Upstream's full array under `<chatId>` is never read, only deleted with its chat.
 const TT_PROMPTS_INDEX_PREFIX = 'tt_prompts_index:';
 const TT_PROMPTS_RECORD_PREFIX = 'tt_prompts_record:';
 
@@ -213,43 +212,6 @@ async function loadPromptIndex(chatId) {
     return /** @type {ItemizedPromptIndexEntry[]} */ (value);
 }
 
-async function migrateLegacyPrompts(chatId) {
-    // One-time migration: convert legacy per-chat array into (index + per-record) storage.
-    // This still reads the legacy array once; subsequent loads only pull the small index.
-    const legacy = await promptStorage.getItem(chatId);
-    if (!legacy) {
-        await enqueueIndexWrite(chatId, []);
-        return [];
-    }
-    if (!Array.isArray(legacy)) {
-        throw new Error(`Invalid legacy itemized prompts for chatId: ${chatId}`);
-    }
-
-    /** @type {ItemizedPromptIndexEntry[]} */
-    const entries = [];
-    const seen = new Set();
-
-    for (let i = legacy.length - 1; i >= 0; i -= 1) {
-        const record = legacy[i];
-        const mesId = Number(record?.mesId);
-        if (!Number.isFinite(mesId)) {
-            throw new Error(`Invalid legacy itemized prompt: mesId missing for chatId: ${chatId}`);
-        }
-        if (seen.has(mesId)) {
-            continue;
-        }
-        seen.add(mesId);
-        const recordId = uuidv4();
-        await promptStorage.setItem(getRecordKey(chatId, recordId), record);
-        entries.push({ mesId, recordId });
-    }
-
-    entries.sort((a, b) => a.mesId - b.mesId);
-    await enqueueIndexWrite(chatId, entries);
-    await promptStorage.removeItem(chatId);
-    return entries;
-}
-
 // The index owns positions; a stored record keeps the one it was written with.
 async function loadPromptRecord(chatId, { mesId, recordId }) {
     const recordKey = getRecordKey(chatId, recordId);
@@ -300,22 +262,12 @@ export async function loadItemizedPrompts(chatId) {
     }
 
     try {
-        const index = await loadPromptIndex(chatId);
-        if (index) {
-            setActiveIndex(chatId, index);
-            await eventSource.emit(event_types.ITEMIZED_PROMPTS_LOADED, { chatId: chatId });
-            return;
-        }
+        setActiveIndex(chatId, await loadPromptIndex(chatId) ?? []);
+        await eventSource.emit(event_types.ITEMIZED_PROMPTS_LOADED, { chatId: chatId });
     } catch (error) {
         clearActiveIndex();
         console.warn(`Failed to load Prompt Inspector data for chat '${chatId}':`, error);
-        return;
     }
-
-    // Prompt Inspector is a low priority feature. We avoid per-chat legacy migration on chat open
-    // to keep IndexedDB work off the hot path. Existing legacy data can be dropped.
-    setActiveIndex(chatId, []);
-    await eventSource.emit(event_types.ITEMIZED_PROMPTS_LOADED, { chatId: chatId });
 }
 
 /**
