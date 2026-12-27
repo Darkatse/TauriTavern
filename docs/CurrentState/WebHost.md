@@ -59,7 +59,7 @@ const host = installWebHost({
 | `get_safe_mode_prompt` | `null`：嵌入方没有原生启动记录，不询问也不报告；请求与关闭询问按下文以 `Unsupported` 拒绝，失败对话框会显示 |
 | `get_client_version` | `GET /version` |
 | `get_tauritavern_settings`、`update_tauritavern_settings` | 读取及部分更新 `store` 文档，见“TT 设置” |
-| `get_sillytavern_settings`、`get_personas` | `/api/settings/get`，转为 TT 的形状 |
+| `get_sillytavern_settings`、`get_personas`、`get_world_names` | `/api/settings/get`，转为 TT 的形状 |
 | `read_secret_state` | `/api/secrets/read`，连接按钮刷新密钥状态 |
 | `get_character` | `/api/characters/get`，见“角色” |
 | `get_bootstrap_metadata` | `/api/characters/all`、`/api/groups/all`、`/api/avatars/get`、`/api/secrets/read`；ST 实现全部聊天补全来源与文本补全类型，`available_chat_completion_sources` 与 `available_text_completion_types` 为 `'all'` |

@@ -477,6 +477,10 @@ impl SettingsService {
         Ok(response)
     }
 
+    pub async fn get_world_names(&self) -> Result<Vec<String>, ApplicationError> {
+        Ok(self.settings_repository.get_world_names().await?)
+    }
+
     async fn build_sillytavern_settings_response(
         &self,
     ) -> Result<SillyTavernSettingsResponseDto, ApplicationError> {
@@ -531,9 +535,6 @@ impl SettingsService {
             ))
         };
 
-        let world_names =
-            async { Ok::<_, ApplicationError>(self.settings_repository.get_world_names().await?) };
-
         let (
             (settings_json, tauritavern_settings_revision),
             (
@@ -552,7 +553,7 @@ impl SettingsService {
                 sysprompt_presets,
                 reasoning_presets,
             ),
-        ) = tokio::try_join!(settings_json, ai_settings, world_names, presets)?;
+        ) = tokio::try_join!(settings_json, ai_settings, self.get_world_names(), presets)?;
 
         let response = SillyTavernSettingsResponseDto {
             settings: settings_json,

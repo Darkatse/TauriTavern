@@ -117,6 +117,10 @@ export async function getTauriTavernSettings() {
     return invoke('get_tauritavern_settings');
 }
 
+export async function getWorldNames() {
+    return invokeWithHostNormalization('get_world_names');
+}
+
 export async function getGenerationNotificationState() {
     return invoke('get_generation_notification_state');
 }

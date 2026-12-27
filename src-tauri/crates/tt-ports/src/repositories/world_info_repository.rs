@@ -49,6 +49,5 @@ pub trait WorldInfoRepository: Send + Sync {
         original_filename: &str,
         converted_data: Option<&str>,
     ) -> Result<String, DomainError>;
-    async fn list_world_names(&self) -> Result<Vec<String>, DomainError>;
     async fn list_world_info(&self) -> Result<Vec<WorldInfoListItem>, DomainError>;
 }

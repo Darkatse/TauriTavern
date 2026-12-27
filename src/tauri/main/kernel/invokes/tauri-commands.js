@@ -122,6 +122,7 @@ export {};
  *   | 'get_text_completions_props'
  *   | 'get_text_completions_status'
  *   | 'get_world_info'
+ *   | 'get_world_names'
  *   | 'list_world_info'
  *   | 'import_character'
  *   | 'import_character_chats'

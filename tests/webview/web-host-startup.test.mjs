@@ -16,6 +16,12 @@ for (const identity of [HOSTS.windows, HOSTS.android]) {
         delete legacy.amount_gen;
         fixture.backend.handle({ method: 'POST', url: '/api/settings/save', headers: {}, body: JSON.stringify(legacy) });
         const { errors, failed } = captureBrowserErrors(window);
+        const commands = [];
+        const invoke = window.__TAURI__.core.invoke;
+        window.__TAURI__.core.invoke = (command, ...args) => {
+            commands.push(command);
+            return invoke(command, ...args);
+        };
         try {
             await startHost();
             await load('script.js');
@@ -31,6 +37,7 @@ for (const identity of [HOSTS.windows, HOSTS.android]) {
             expect(window.document.querySelector('#chat .mes_text').textContent).toMatch(/A chat loaded through Web Host/);
             expect(window.document.getElementById('extensions_details').classList.contains('warning')).toBe(false);
             expect(window.webHostFixtureActivated).toBe(true);
+            expect(commands.filter(command => command === 'get_sillytavern_settings')).toHaveLength(1);
             expect(lore[0].content).toBe('Review lore loaded.');
             const saved = readSettings();
             expect(saved.amount_gen).toBe(80);

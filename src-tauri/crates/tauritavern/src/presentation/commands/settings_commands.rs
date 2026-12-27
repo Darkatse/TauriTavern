@@ -246,6 +246,20 @@ pub async fn get_sillytavern_settings(
 }
 
 #[tauri::command]
+pub async fn get_world_names(
+    app_state: State<'_, Arc<AppState>>,
+) -> Result<Vec<String>, CommandError> {
+    log_command("get_world_names");
+
+    app_state
+        .services
+        .settings_service
+        .get_world_names()
+        .await
+        .map_err(map_command_error("Failed to get world names"))
+}
+
+#[tauri::command]
 pub async fn create_settings_snapshot(
     app_state: State<'_, Arc<AppState>>,
 ) -> Result<(), CommandError> {

@@ -9,9 +9,7 @@ use tokio::fs;
 use crate::png_card_metadata::read_text_chunks_from_png;
 use tt_adapter_storage_core::commit_stage::{CommitSessions, PageGeneration};
 use tt_adapter_storage_core::file_system::{delete_file, list_files_with_extension};
-use tt_adapter_storage_core::sillytavern_sorting::{
-    sort_paths_by_file_name_sillytavern_name, sort_strings_sillytavern_name,
-};
+use tt_adapter_storage_core::sillytavern_sorting::sort_paths_by_file_name_sillytavern_name;
 use tt_contracts::byte_commit::CommitBegin;
 use tt_contracts::world_info::WorldInfoListItem;
 use tt_domain::errors::DomainError;
@@ -238,25 +236,6 @@ impl WorldInfoRepository for FileWorldInfoRepository {
         Ok(world_name)
     }
 
-    async fn list_world_names(&self) -> Result<Vec<String>, DomainError> {
-        if !self.worlds_dir.exists() {
-            return Ok(Vec::new());
-        }
-
-        let files = list_files_with_extension(&self.worlds_dir, "json").await?;
-        let mut names: Vec<String> = files
-            .into_iter()
-            .filter_map(|file| {
-                file.file_stem()
-                    .and_then(OsStr::to_str)
-                    .map(|name| name.to_string())
-            })
-            .collect();
-        sort_strings_sillytavern_name(&mut names);
-
-        Ok(names)
-    }
-
     async fn list_world_info(&self) -> Result<Vec<WorldInfoListItem>, DomainError> {
         let mut paths = list_files_with_extension(&self.worlds_dir, WORLD_INFO_EXTENSION).await?;
         sort_paths_by_file_name_sillytavern_name(&mut paths)?;
@@ -402,38 +381,6 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(worlds_dir.join(" Pinned.json")).unwrap(),
             json
-        );
-    }
-
-    #[tokio::test]
-    async fn list_world_names_sorts_like_upstream_locale_compare() {
-        let temp = tempfile::tempdir().expect("create temp dir");
-        let (worlds_dir, repository) = repository(temp.path());
-
-        std::fs::write(worlds_dir.join("😀Book.json"), "{}").expect("write emoji world");
-        std::fs::write(worlds_dir.join("Abook.json"), "{}").expect("write latin world");
-        std::fs::write(worlds_dir.join("#Book.json"), "{}").expect("write symbol world");
-        std::fs::write(worlds_dir.join("🧠Lore.json"), "{}").expect("write brain world");
-        std::fs::write(worlds_dir.join("✨Lore.json"), "{}").expect("write sparkles world");
-        std::fs::write(worlds_dir.join("_Book.json"), "{}").expect("write underscore world");
-        std::fs::write(worlds_dir.join("-Book.json"), "{}").expect("write dash world");
-
-        let names = repository
-            .list_world_names()
-            .await
-            .expect("list world names");
-
-        assert_eq!(
-            names,
-            vec![
-                "_Book".to_string(),
-                "-Book".to_string(),
-                "#Book".to_string(),
-                "✨Lore".to_string(),
-                "🧠Lore".to_string(),
-                "😀Book".to_string(),
-                "Abook".to_string(),
-            ]
         );
     }
 }
