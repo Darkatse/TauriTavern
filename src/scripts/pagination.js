@@ -3,12 +3,15 @@ import { t } from './i18n.js';
 import { makeKeyboardInteractable } from './legacy-controls.js';
 import { accountStorage } from './util/AccountStorage.js';
 
-/** @param {{ storageKey: string, defaultPageSize: number }} options */
-function getPageSize({ storageKey, defaultPageSize }) {
-    return Number(accountStorage.getItem(storageKey)) || defaultPageSize;
+/** @param {{ storageKey: string, defaultPageSize: number, maxPageSize?: number }} options */
+function getPageSize({ storageKey, defaultPageSize, maxPageSize }) {
+    const storedPageSize = Number(accountStorage.getItem(storageKey)) || defaultPageSize;
+    return Number.isFinite(maxPageSize) && maxPageSize > 0
+        ? Math.min(storedPageSize, maxPageSize)
+        : storedPageSize;
 }
 
-/** @param {number} index @param {{ storageKey: string, defaultPageSize: number }} options */
+/** @param {number} index @param {{ storageKey: string, defaultPageSize: number, maxPageSize?: number }} options */
 export function getPageForItem(index, options) {
     return Math.floor(index / getPageSize(options)) + 1;
 }
@@ -43,7 +46,7 @@ function preparePagination(container) {
  * @param {Function} [options.afterRender]
  * @param {Function} [options.afterPaging]
  */
-export function initPagination(container, { storageKey, defaultPageSize, beforeRender, afterRender, ...options }) {
+export function initPagination(container, { storageKey, defaultPageSize, maxPageSize, beforeRender, afterRender, ...options }) {
     const pageNumber = options.pageNumber ?? (container.data('pagination')?.initialized ? container.pagination('getSelectedPageNum') : 1);
     const getItems = () => container.find('.paginationjs-pages li, .paginationjs-size-changer').toArray();
     const keyOf = item => item.classList.contains('paginationjs-page') ? `page-${item.dataset.num}` : item.classList[0];
@@ -58,7 +61,7 @@ export function initPagination(container, { storageKey, defaultPageSize, beforeR
         prevText: '<',
         nextText: '>',
         formatNavigator: '<%= rangeStart %>-<%= rangeEnd %> .. <%= totalNumber %>',
-        pageSize: getPageSize({ storageKey, defaultPageSize }),
+        pageSize: getPageSize({ storageKey, defaultPageSize, maxPageSize }),
         ...options,
         pageNumber,
         beforeRender(...args) {

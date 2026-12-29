@@ -1,13 +1,15 @@
 // @ts-check
 
 /**
- * @typedef {'auto' | 'off' | 'compat' | 'mobile-safe'} EmbeddedRuntimeProfileName
+ * @typedef {'auto' | 'off' | 'compat' | 'mobile-safe' | 'ios-strict'} EmbeddedRuntimeProfileName
  */
 
 export const EMBEDDED_RUNTIME_PROFILE_AUTO = 'auto';
 export const EMBEDDED_RUNTIME_PROFILE_OFF = 'off';
 export const EMBEDDED_RUNTIME_PROFILE_COMPAT = 'compat';
 export const EMBEDDED_RUNTIME_PROFILE_MOBILE_SAFE = 'mobile-safe';
+/** Opt-in, iOS only. Never chosen by `auto`. */
+export const EMBEDDED_RUNTIME_PROFILE_IOS_STRICT = 'ios-strict';
 
 const EMBEDDED_RUNTIME_PROFILE_STORAGE_KEY = 'tt:embeddedRuntimeProfile';
 const LEGACY_EMBEDDED_RUNTIME_PROFILE_STORAGE_KEY = 'tt:runtimeProfile';
@@ -56,6 +58,7 @@ export function normalizeEmbeddedRuntimeProfileName(value) {
         || profileName === EMBEDDED_RUNTIME_PROFILE_OFF
         || profileName === EMBEDDED_RUNTIME_PROFILE_COMPAT
         || profileName === EMBEDDED_RUNTIME_PROFILE_MOBILE_SAFE
+        || profileName === EMBEDDED_RUNTIME_PROFILE_IOS_STRICT
     ) {
         return profileName;
     }

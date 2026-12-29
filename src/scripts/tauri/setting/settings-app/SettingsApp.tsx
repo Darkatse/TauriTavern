@@ -34,6 +34,8 @@ const EMBEDDED_RUNTIME_OPTIONS = [
     { value: 'off', labelKey: 'Off (Legacy)' },
 ];
 
+const IOS_STRICT_EMBEDDED_RUNTIME_OPTION = { value: 'ios-strict', labelKey: 'iOS Strict (Experimental)' };
+
 const PROMPT_CACHE_OPTIONS = [
     { value: 'off', labelKey: 'Off' },
     { value: '5m', labelKey: '5m (Default TTL)' },
@@ -150,7 +152,9 @@ function SettingsApp({
                 >
                     <SelectField
                         value={draft.embeddedRuntimeProfile}
-                        options={translateOptions(EMBEDDED_RUNTIME_OPTIONS, tr)}
+                        options={translateOptions(capabilities.supportsIosMemoryOptions || draft.embeddedRuntimeProfile === 'ios-strict'
+                            ? [...EMBEDDED_RUNTIME_OPTIONS, IOS_STRICT_EMBEDDED_RUNTIME_OPTION]
+                            : EMBEDDED_RUNTIME_OPTIONS, tr)}
                         disabled={draft.chatVirtualizationEnabled}
                         ariaLabel={tr('Embedded Runtime')}
                         onChange={value => controller.updateDraft('embeddedRuntimeProfile', value)}
@@ -182,6 +186,21 @@ function SettingsApp({
                         onChange={checked => controller.updateDraft('coldSwipesEnabled', checked)}
                     />
                 </SettingRow>
+
+                {capabilities.supportsIosMemoryOptions && (
+                    <SettingRow
+                        label={tr('Release offscreen chat images (iOS)')}
+                        helpTopic="iosOffscreenImageRelease"
+                        helpTitle={tr('Learn more')}
+                        onHelp={showHelp}
+                    >
+                        <ToggleSwitch
+                            checked={draft.iosOffscreenImageReleaseEnabled}
+                            ariaLabel={tr('Release offscreen chat images (iOS)')}
+                            onChange={checked => controller.updateDraft('iosOffscreenImageReleaseEnabled', checked)}
+                        />
+                    </SettingRow>
+                )}
 
                 <SettingRow
                     label={tr('CodeMirror Editor')}

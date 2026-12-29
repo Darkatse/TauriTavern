@@ -22,6 +22,7 @@ export function resolveTauriTavernSettingsCapabilities(notificationState) {
         requestProxyAllowed: iosCaps?.network?.request_proxy !== false,
         lanSyncAllowed: iosCaps?.sync?.lan !== false,
         supportsCloseToTrayOnClose: hostPlatform() === 'windows',
+        supportsIosMemoryOptions: hostPlatform() === 'ios',
         supportsDataRootSelection,
         backgroundShowsProgressUi: notificationState.backgroundShowsProgressUi,
     };

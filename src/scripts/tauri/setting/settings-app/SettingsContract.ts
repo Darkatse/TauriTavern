@@ -15,6 +15,8 @@ export type SettingsCapabilities = {
     requestProxyAllowed: boolean;
     lanSyncAllowed: boolean;
     supportsCloseToTrayOnClose: boolean;
+    /** Opt-in memory reductions that only apply to the iOS WebView. */
+    supportsIosMemoryOptions: boolean;
     supportsDataRootSelection: boolean;
     backgroundShowsProgressUi: boolean;
 };
@@ -36,6 +38,7 @@ export type SettingsValues = {
     embeddedRuntimeProfile: string;
     chatVirtualizationEnabled: boolean;
     coldSwipesEnabled: boolean;
+    iosOffscreenImageReleaseEnabled: boolean;
     codeMirrorEditorEnabled: boolean;
     chatBackups: {
         automaticEnabled: boolean;
@@ -104,6 +107,7 @@ export type SettingsDraft = {
     embeddedRuntimeProfile: string;
     chatVirtualizationEnabled: boolean;
     coldSwipesEnabled: boolean;
+    iosOffscreenImageReleaseEnabled: boolean;
     codeMirrorEditorEnabled: boolean;
     chatBackups: {
         automaticEnabled: boolean;
@@ -150,6 +154,7 @@ export function createSettingsDraft(values: SettingsValues): SettingsDraft {
         embeddedRuntimeProfile: values.embeddedRuntimeProfile,
         chatVirtualizationEnabled: values.chatVirtualizationEnabled,
         coldSwipesEnabled: values.coldSwipesEnabled,
+        iosOffscreenImageReleaseEnabled: values.iosOffscreenImageReleaseEnabled,
         codeMirrorEditorEnabled: values.codeMirrorEditorEnabled,
         chatBackups: {
             automaticEnabled: values.chatBackups.automaticEnabled,

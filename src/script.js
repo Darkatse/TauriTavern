@@ -29,6 +29,7 @@ import { installModalSelectionRelease } from './scripts/tauri/perf/modal-selecti
 import { ChatSurfaceForeignChildError, isAtChatEnd } from './tauri/main/adapters/chat-surface/chat-dom-adapter.js';
 import { assertRequiredChatSurfaceParticipants, ChatSurfaceMissingParticipantError } from './tauri/main/services/chat-surface/capability-gate.js';
 import { installChatSurfaceRuntime } from './tauri/main/services/chat-surface/install.js';
+import { installOffscreenChatImageRelease } from './tauri/main/services/chat-surface/offscreen-images.js';
 import {
     initializeChatVirtualization,
     isChatVirtualizationEnabled,
@@ -1200,6 +1201,9 @@ async function firstLoadInit() {
         initializeColdSwipes(tauriTavernSettings);
         initializeCodeMirrorEditor(tauriTavernSettings);
         initializeListThumbnails(tauriTavernSettings);
+        if (hostPlatform() === 'ios' && tauriTavernSettings.ios_offscreen_image_release_enabled === true) {
+            installOffscreenChatImageRelease(/** @type {HTMLElement} */ (chatElement[0]));
+        }
 
         const tokenResponse = await fetch('/csrf-token');
         if (!tokenResponse.ok) {
@@ -2808,21 +2812,28 @@ export function createStreamingMessageFormatter() {
  * Creates the writer of one streaming message's preview. Each write formats a version of the message text with
  * {@link createStreamingMessageFormatter} and writes the blocks that changed into the message's `.mes_text` as
  * transient content. A message that is not mounted is not written.
- * @returns {(messageId: number, text: string) => void}
+ * @returns {((messageId: number, text: string) => void) & { reset: () => void }}
  */
 export function createStreamingMesTextWriter() {
-    const format = createStreamingMessageFormatter();
+    let format = null;
     const content = createBlockContent();
-    return (messageId, text) => {
+    const write = (messageId, text) => {
         const element = chatSurface.getMessageElement(messageId);
         if (!element) {
             return;
         }
+        format ??= createStreamingMessageFormatter();
         const { name, is_system, is_user } = chat[messageId];
         writeStreamingMesText(element, content, format(text, name, is_system, is_user, messageId), {
             fadeIn: power_user.stream_fade_in,
         });
     };
+    // Drops the formatter cache and the preview nodes once streaming is over.
+    write.reset = () => {
+        content.reset();
+        format = null;
+    };
+    return write;
 }
 
 /**
@@ -4752,6 +4763,7 @@ class StreamingProcessor {
     async onErrorStreaming() {
         this.abortController.abort();
         this.isStopped = true;
+        this.reasoningHandler.releasePreview();
 
         this.markUIGenStopped();
 
@@ -4809,10 +4821,15 @@ class StreamingProcessor {
                 configuredFps: streamingFps,
                 hidden: document.hidden,
             }));
-            const timestamps = [];
+            // Long replies must not grow an array per chunk just for the final statistics line.
+            let firstChunkTime;
+            let lastChunkTime;
+            let chunkCount = 0;
             for await (const { text, swipes, logprobs, toolCalls, state } of this.generator()) {
                 const now = Date.now();
-                timestamps.push(now);
+                firstChunkTime ??= now;
+                lastChunkTime = now;
+                chunkCount++;
                 if (!this.timeToFirstToken) {
                     this.timeToFirstToken = now - this.createdAt.getTime();
                 }
@@ -4841,8 +4858,9 @@ class StreamingProcessor {
                 });
                 await sw.tick(async () => await this.onProgressStreaming(this.messageId, this.continueMessage + text));
             }
-            const seconds = (timestamps[timestamps.length - 1] - timestamps[0]) / 1000;
-            console.warn(`Stream stats: ${timestamps.length} tokens, ${seconds.toFixed(2)} seconds, rate: ${Number(timestamps.length / seconds).toFixed(2)} TPS`);
+            const seconds = chunkCount ? (lastChunkTime - firstChunkTime) / 1000 : 0;
+            const rate = seconds > 0 ? (chunkCount / seconds).toFixed(2) : 'N/A';
+            console.warn(`Stream stats: ${chunkCount} tokens, ${seconds.toFixed(2)} seconds, rate: ${rate} TPS`);
         } catch (err) {
             // in the case of a self-inflicted abort, we have already cleaned up
             if (!this.isFinished) {
@@ -4853,6 +4871,9 @@ class StreamingProcessor {
                 await this.onErrorStreaming();
             }
             return this.result;
+        } finally {
+            // Tool execution and saving can outlive the preview by minutes.
+            this.writeMesText.reset();
         }
 
         this.isFinished = true;

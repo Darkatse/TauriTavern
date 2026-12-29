@@ -568,6 +568,12 @@ export class ReasoningHandler {
         this.updateDom(messageId, { final: true });
     }
 
+    /** Release the preview when reasoning ends or streaming fails, leaving the displayed result intact. */
+    releasePreview() {
+        this.#stream?.content.reset();
+        this.#stream = null;
+    }
+
     /**
      * Updates the reasoning UI elements for a message.
      *
@@ -600,6 +606,7 @@ export class ReasoningHandler {
             this.#stream.content.prepare(this.messageReasoningContentDom, blocks, { fadeIn: power_user.stream_fade_in })?.commit();
             this.#writtenText = null;
         } else if (final || reasoningText !== this.#writtenText) {
+            this.releasePreview();
             const displayReasoning = messageFormatting(reasoningText, '', false, false, messageId, {}, true);
             if (power_user.stream_fade_in) {
                 applyStreamFadeIn(this.messageReasoningContentDom, displayReasoning);

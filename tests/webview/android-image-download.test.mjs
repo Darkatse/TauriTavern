@@ -9,6 +9,55 @@ function createFrame() {
     return iframe.contentWindow;
 }
 
+test('removing a frame releases its blob URLs without affecting sibling URLs or pending downloads', async () => {
+    const owner = createFrame();
+    const sibling = createFrame();
+    const delivered = new Map();
+    const complete = Promise.withResolvers();
+    const bridge = createDownloadBridge({
+        deliverBlob: async (blob, name) => {
+            delivered.set(name, blob);
+            if (delivered.size === 4) complete.resolve();
+        },
+        notifyDownloadError: complete.reject,
+    });
+    bridge.patchWindow(owner);
+    bridge.patchWindow(sibling);
+
+    const original = new owner.Blob(['old']);
+    const current = new sibling.Blob(['current']);
+    const oldUrl = owner.URL.createObjectURL(original);
+    const siblingUrl = sibling.URL.createObjectURL(current);
+    const freshRead = new sibling.Blob(['read again']);
+    const reads = [];
+    sibling.fetch = async href => {
+        reads.push(href);
+        return { ok: true, blob: async () => freshRead };
+    };
+    const download = (href, name) => {
+        const anchor = sibling.document.createElement('a');
+        anchor.href = href;
+        anchor.download = name;
+        anchor.click();
+    };
+
+    owner.dispatchEvent(new owner.PageTransitionEvent('pagehide', { persisted: true }));
+    owner.dispatchEvent(new owner.PageTransitionEvent('pageshow', { persisted: true }));
+    download(oldUrl, 'restored');
+    owner.frameElement.remove();
+    download(oldUrl, 'expired');
+    download(siblingUrl, 'in-flight');
+    sibling.URL.revokeObjectURL(siblingUrl);
+    download(siblingUrl, 'revoked');
+    await complete.promise;
+    sibling.frameElement.remove();
+    expect(reads).toEqual([oldUrl, siblingUrl]);
+    expect(delivered.get('restored')).toBe(original);
+    expect(delivered.get('expired')).toBe(freshRead);
+    expect(delivered.get('in-flight')).toBe(current);
+    expect(delivered.get('revoked')).toBe(freshRead);
+});
+
 test('an inherited-origin window saves remote images and its own images and download links', async () => {
     const child = createFrame();
     const remoteUrl = 'https://img.invalid/100%';

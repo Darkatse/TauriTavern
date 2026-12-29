@@ -12,6 +12,7 @@ function createSettings(overrides = {}) {
         embedded_runtime_profile: 'off',
         chat_virtualization_enabled: false,
         cold_swipes_enabled: false,
+        ios_offscreen_image_release_enabled: false,
         codemirror_editor_enabled: false,
         chat_backups: {
             automatic_enabled: true,

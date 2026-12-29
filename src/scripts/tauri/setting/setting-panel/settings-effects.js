@@ -28,6 +28,7 @@ export function applyTauriTavernSettingsUpdateEffects(update, updatedSettings) {
         changes.embeddedRuntimeProfile
         || changes.chatVirtualizationEnabled
         || changes.coldSwipesEnabled
+        || changes.iosOffscreenImageReleaseEnabled
         || changes.codeMirrorEditorEnabled
         || changes.avatarPersonaOriginalImagesEnabled
     ) {

@@ -23,6 +23,7 @@ const HELP_TOPICS = {
             'Embedded Runtime help: auto',
             'Embedded Runtime help: balanced',
             'Embedded Runtime help: saver',
+            'iOS Strict (Experimental), iOS only: keeps at most 4 embedded pages alive and reclaims a message page as soon as it leaves the viewport. Uses the least memory, but a page that scrolls back into view reloads, so its scripts run again and unsaved state in it is reset.',
         ],
     },
     chatVirtualization: {
@@ -37,6 +38,13 @@ const HELP_TOPICS = {
         lines: [
             'Reduces memory use by loading alternate swipes of older messages only when needed. Opening a chat loads current text and all swipes of the last message.',
             'Only affects display, not saving or exporting. Requires reload to apply.',
+        ],
+    },
+    iosOffscreenImageRelease: {
+        title: "Release offscreen chat images (iOS)",
+        lines: [
+            "Experimental, iOS only. Removes the src of decoded images in messages far outside the viewport and restores it when they come back, so WebKit can drop their bitmaps.",
+            "Extensions that read chat images while they are offscreen (screenshots, exports, galleries) will find them empty until they are scrolled back into view. Requires reload to apply.",
         ],
     },
     codeMirrorEditor: {

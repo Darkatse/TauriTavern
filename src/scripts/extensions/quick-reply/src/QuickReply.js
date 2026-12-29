@@ -606,6 +606,7 @@ export class QuickReply {
                 } else {
                     dom.querySelector('#qr--modal-messageHolder').classList.add('qr--noSyntax');
                 }
+                scheduleSyntaxUpdate();
             };
             /**@type {HTMLInputElement}*/
             const tabSize = dom.querySelector('#qr--modal-tabSize');
@@ -648,6 +649,7 @@ export class QuickReply {
             message.addEventListener('input', () => {
                 updateMessageDebounced(message.value);
                 updateScrollDebounced();
+                scheduleSyntaxUpdate();
             }, { passive:true });
             const getLineStart = ()=>{
                 const start = message.selectionStart;
@@ -924,7 +926,6 @@ export class QuickReply {
                 }
             });
             window.addEventListener('resize', resizeListener);
-            updateSyntaxEnabled();
             let hljsInstance = null;
             const updateSyntax = async()=>{
                 if (!messageSyntaxInner || !syntax.checked) {
@@ -946,31 +947,47 @@ export class QuickReply {
                 updateScrollDebounced();
             };
             let lastSyntaxUpdate = 0;
-            const fpsTime = 1000 / 30;
             let lastMessageValue = null;
             let wasSyntax = null;
-            const updateSyntaxLoop = ()=>{
-                const now = Date.now();
-                // fps limit
-                if (now - lastSyntaxUpdate < fpsTime) return requestAnimationFrame(updateSyntaxLoop);
-                // elements don't exist (yet?)
-                if (!messageSyntaxInner || !message)  return requestAnimationFrame(updateSyntaxLoop);
-                // elements no longer part of the document
-                if (!messageSyntaxInner.closest('body')) return;
-                // debugger is running
+            let syntaxUpdateFrame = 0;
+            let syntaxUpdateTimer = null;
+            let syntaxWatchTimer = 0;
+            const refreshSyntax = () => {
+                if (!messageSyntaxInner.isConnected) {
+                    window.clearInterval(syntaxWatchTimer);
+                    syntaxWatchTimer = 0;
+                    return;
+                }
                 if (this.isExecuting) {
                     lastMessageValue = null;
-                    return requestAnimationFrame(updateSyntaxLoop);
+                    return;
                 }
-                // value hasn't changed
-                if (wasSyntax == syntax.checked && lastMessageValue == message.value) return requestAnimationFrame(updateSyntaxLoop);
+                if (wasSyntax === syntax.checked && lastMessageValue === message.value) return;
                 wasSyntax = syntax.checked;
-                lastSyntaxUpdate = now;
                 lastMessageValue = message.value;
+                lastSyntaxUpdate = performance.now();
                 void updateSyntax();
-                requestAnimationFrame(updateSyntaxLoop);
             };
-            requestAnimationFrame(()=>updateSyntaxLoop());
+            function scheduleSyntaxUpdate() {
+                if (syntaxUpdateFrame || !messageSyntaxInner.isConnected) return;
+                const delay = Math.max(0, 1000 / 30 - (performance.now() - lastSyntaxUpdate));
+                if (delay > 0) {
+                    if (syntaxUpdateTimer === null) {
+                        syntaxUpdateTimer = window.setTimeout(() => {
+                            syntaxUpdateTimer = null;
+                            scheduleSyntaxUpdate();
+                        }, delay);
+                    }
+                    return;
+                }
+                syntaxUpdateFrame = requestAnimationFrame(() => {
+                    syntaxUpdateFrame = 0;
+                    refreshSyntax();
+                });
+            }
+            syntaxWatchTimer = window.setInterval(refreshSyntax, 250);
+            updateSyntaxEnabled();
+            scheduleSyntaxUpdate();
             message.style.setProperty('text-shadow', 'none', 'important');
             updateWrap();
             updateTabSize();
@@ -1230,6 +1247,9 @@ export class QuickReply {
 
             await popupResult;
 
+            if (syntaxUpdateFrame) cancelAnimationFrame(syntaxUpdateFrame);
+            if (syntaxUpdateTimer !== null) clearTimeout(syntaxUpdateTimer);
+            window.clearInterval(syntaxWatchTimer);
             window.removeEventListener('resize', resizeListener);
         } else {
             warn('failed to fetch qrEditor template');

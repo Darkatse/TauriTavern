@@ -45,6 +45,24 @@ test('jsonl: text and byte streams agree on the document preamble and record sha
     assert.deepEqual(jsonlToPayload(payloadToJsonl(openFields)), openFields);
 });
 
+test('jsonl: identical swipe text stays independently editable and divergent or cold slots stay intact', async () => {
+    const payload = [
+        {},
+        { mes: '回复🌊', extra: { reasoning: 'why' }, swipe_id: 1, swipes: [null, '回复🌊'],
+            swipe_info: [null, { extra: { reasoning: 'why' } }] },
+        { mes: 'edited', extra: { reasoning: 'changed' }, swipe_id: 0, swipes: ['previous'],
+            swipe_info: [{ extra: { reasoning: 'original' } }] },
+    ];
+    const text = payloadToJsonl(payload);
+    const parsed = await jsonlStreamToPayload(byteStream(new TextEncoder().encode(text), 13));
+    assert.deepEqual(parsed, payload);
+    parsed[1].mes = 'new';
+    parsed[1].extra.reasoning = 'updated';
+    assert.deepEqual(parsed[1].swipes, payload[1].swipes);
+    assert.deepEqual(parsed[1].swipe_info, payload[1].swipe_info);
+    assert.deepEqual(jsonlToPayload(payloadToJsonl(parsed)), parsed);
+});
+
 test('jsonl: byte streams reject malformed UTF-8 and truncated final characters', async () => {
     for (const bytes of [
         Buffer.concat([Buffer.from('{}\n{"x":"'), Buffer.from([0xFF]), Buffer.from('"}')]),
