@@ -20,9 +20,7 @@ pub(super) fn parse_string_map(raw: &str) -> Result<HashMap<String, String>, App
             .map(str::to_string)
             .unwrap_or_else(|| value.to_string());
 
-        if !mapped.is_empty() {
-            result.insert(key.to_string(), mapped);
-        }
+        result.insert(key.to_string(), mapped);
     }
 
     Ok(result)

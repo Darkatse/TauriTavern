@@ -1290,7 +1290,7 @@ mod tests {
         let dto = ChatCompletionGenerateRequestDto {
             payload: json!({
                 "chat_completion_source": "claude",
-                "custom_include_headers": "X-Trace: abc\nX-Debug: true"
+                "custom_include_headers": "X-Trace: abc\nX-Debug: true\nX-Empty: \"\"\nX-Unset:"
             })
             .as_object()
             .cloned()
@@ -1310,5 +1310,10 @@ mod tests {
             config.additional_headers.get("X-Debug").map(String::as_str),
             Some("true")
         );
+        assert_eq!(
+            config.additional_headers.get("X-Empty").map(String::as_str),
+            Some("")
+        );
+        assert!(!config.additional_headers.contains_key("X-Unset"));
     }
 }
