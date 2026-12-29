@@ -333,12 +333,14 @@ export class SlashCommandParser {
         // -> TOAST: *:}* {:
         // -> TOAST: *{:* :}
         const escapeOffset = this.jumpedEscapeSequence ? -1 : 0;
-        const escapes = this.text.slice(this.index + offset + escapeOffset).replace(/^(\\*).*$/s, '$1').length;
+        const start = this.index + offset + escapeOffset;
+        let escapes = 0;
+        while (this.text[start + escapes] === '\\') escapes++;
         const test = (sequence instanceof RegExp) ?
             (text) => new RegExp(`^${sequence.source}`).test(text) :
             (text) => text.startsWith(sequence)
         ;
-        if (test(this.text.slice(this.index + offset + escapeOffset + escapes))) {
+        if (test(this.text.slice(start + escapes))) {
             // no backslashes before sequence
             //   -> sequence found
             if (escapes == 0) return true;
