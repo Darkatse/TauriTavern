@@ -620,6 +620,9 @@ fn source_extra_headers(source: ChatCompletionSource) -> HashMap<String, String>
     if source == ChatCompletionSource::OpenRouter {
         headers.extend(openrouter::attribution_headers());
     }
+    if source == ChatCompletionSource::Perplexity {
+        headers.insert("X-Pplx-Integration".to_string(), "tauritavern".to_string());
+    }
 
     headers
 }
