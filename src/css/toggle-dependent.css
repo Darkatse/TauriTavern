@@ -561,6 +561,7 @@ body[data-main-api="openai"] #AdvancedFormatting [data-cc-null] {
     display: none;
 }
 
+#openai_settings:has(#openai_function_calling:not(:checked)) .range-block:has(#tool_reasoning_mode),
 #openai_settings:has(#openai_function_calling:not(:checked)) #tool_call_recurse_limit_block {
     display: none;
 }

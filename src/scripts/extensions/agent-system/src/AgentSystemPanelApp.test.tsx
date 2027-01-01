@@ -126,7 +126,6 @@ function createPanelWorld(selectedProfile = defaultProfile()) {
         listTools: () => Promise.resolve({ tools: [], diagnostics: [] }),
         listPresetOptions: () => state.presetOptions,
         listModelTargets: () => [],
-        saveModelTargetConnection: () => Promise.resolve(),
         subscribeProfilesChanged: (listener) => {
             state.subscribers.profiles += 1;
             state.profilesListener = listener;

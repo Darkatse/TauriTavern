@@ -3,10 +3,10 @@ import { reportAgentSystemError, requireSillyTavernContext } from './host-api';
 import { translateAgentSystem as tr } from './i18n';
 import { openEmbeddedAssetsPanel } from './embedded-assets-popup';
 
+// Chat Completion's assets are in the menu of its Agent row (`preset-agent-row.ts`).
 const PRESET_BUTTONS = Object.freeze([
     { apiId: 'kobold', selectId: 'settings_preset' },
     { apiId: 'novel', selectId: 'settings_preset_novel' },
-    { apiId: 'openai', selectId: 'settings_preset_openai' },
     { apiId: 'textgenerationwebui', selectId: 'settings_preset_textgenerationwebui' },
 ]);
 

@@ -1,4 +1,4 @@
-import { findModelTargetForBinding } from '../../../tauritavern/agent/model-target-llm-connection.js';
+import { findModelTargetForBinding, modelTargetKey, modelTargetLabel } from '../../../tauritavern/agent/model-target-llm-connection.js';
 import type { ModelTarget } from './host';
 import { ComposerMenu, MenuRadio } from './ComposerMenu';
 import { Icon } from './components';
@@ -11,11 +11,8 @@ export type ModelChoice =
 export function modelChoice(models: readonly ModelTarget[], binding: TauriTavernAgentProfileDefinition['model']): ModelChoice {
     if (binding.mode !== 'connectionRef') return { state: 'unset', target: null, label: tr('chooseModel') };
     const target = findModelTargetForBinding(models, binding);
-    if (target) return { state: 'ready', target, label: targetName(target) };
+    if (target) return { state: 'ready', target, label: modelTargetLabel(target) };
     return { state: 'missing', target: null, label: binding.modelId || tr('chooseModel') };
-}
-function targetName(target: ModelTarget): string {
-    return target.name || target.model || target.id;
 }
 
 export function ModelMenu({ models, choice, open, disabled, onOpenChange, onSelect, onManage }: {
@@ -32,8 +29,8 @@ export function ModelMenu({ models, choice, open, disabled, onOpenChange, onSele
         {choice.state === 'missing' && <div className="ttia-menu-item is-missing" role="menuitemradio" aria-checked="true" aria-disabled="true" title={tr('bindingMissing')}>
             <span className="ttia-menu-label">{choice.label}</span><span className="ttia-menu-detail">{tr('modelUnavailable')}</span><Icon name="check" />
         </div>}
-        {models.map(target => <MenuRadio key={target.id} checked={target.id === choice.target?.id} label={targetName(target)}
-            title={targetName(target)} onSelect={() => onSelect(target)} />)}
+        {models.map(target => <MenuRadio key={modelTargetKey(target)} checked={target === choice.target} label={modelTargetLabel(target)}
+            title={modelTargetLabel(target)} onSelect={() => onSelect(target)} />)}
         {models.length === 0 && <div className="ttia-model-empty" role="menuitem" aria-disabled="true">
             <p>{tr('noModels')}</p><span>{tr('noModelsNote')}</span>
         </div>}

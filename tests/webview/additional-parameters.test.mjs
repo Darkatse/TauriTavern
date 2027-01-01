@@ -176,3 +176,28 @@ test('Custom Caption uses its own source bucket and actual model', async () => {
     expect(request.custom_include_body).toBe('model_seen: caption-model');
     expect(request.custom_include_headers).toBe('X-Phase: live');
 });
+
+test('the JSON editor does not replace custom parameters it cannot read', async () => {
+    openai.initOpenAI();
+    const { installGenerationParamsPanel } = (await load('scripts/tauri/generation-params/panel.js'));
+    installGenerationParamsPanel();
+    const { document } = window;
+    const parameters = openai.getAdditionalParametersForSource();
+    parameters.include_body = '{"seed": 1}';
+    const button = document.querySelector('.tt-gp-mode');
+    const text = document.querySelector('.tt-gp-json-text');
+    button.click();
+    await expect.poll(() => text.value).toContain('"seed"');
+
+    const unreadable = 'dice: {{roll:20}}';
+    parameters.include_body = unreadable;
+    text.value = '{"seed": 2}';
+    button.click();
+    await expect.poll(() => document.querySelector('.tt-gp-json-status').textContent).toContain('Additional Parameters');
+    expect(parameters.include_body).toBe(unreadable);
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+
+    await script.eventSource.emit(script.event_types.ADDITIONAL_PARAMETERS_EDITED);
+    await expect.poll(() => button.getAttribute('aria-expanded')).toBe('false');
+    expect(parameters.include_body).toBe(unreadable);
+});

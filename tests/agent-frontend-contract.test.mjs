@@ -122,24 +122,8 @@ test('Agent System settings use the extension store and publish changes', async 
 
 
 
-test('Agent generation router refreshes Model Target LLM connection before Agent Mode options', async () => {
-    const currentTarget = {
-        schemaVersion: 1,
-        kind: 'tauritavern.modelTarget',
-        id: 'Writer Target',
-        mode: 'cc',
-        name: 'Writer model',
-        api: 'custom_claude_messages',
-        model: 'claude-3-7-sonnet',
-        'api-url': 'https://example.test/v1',
-        secretRef: {
-            key: 'api_key_custom',
-            id: 'secret-current',
-            labelSnapshot: 'Current custom key',
-        },
-    };
-    const savedConnections = [];
-    const window = installWindow({
+test('Agent generation router reads the context policy of the active Profile', async () => {
+    installWindow({
         extension: {
             store: {
                 async tryGetJson() {
@@ -154,11 +138,6 @@ test('Agent generation router refreshes Model Target LLM connection before Agent
                         },
                     };
                 },
-            },
-        },
-        llmConnections: {
-            async save({ connection }) {
-                savedConnections.push(connection);
             },
         },
         agent: {
@@ -182,22 +161,11 @@ test('Agent generation router refreshes Model Target LLM connection before Agent
                 },
                 async resolveSystemPrompt({ profileId }) {
                     assert.equal(profileId, 'writer');
-                    assert.equal(savedConnections.length, 1);
                     return { agentSystemPrompt: 'Resolved Agent System Prompt.' };
                 },
             },
         },
     });
-    window.SillyTavern = {
-        getContext: () => ({
-            extensionSettings: {
-                connectionManager: {
-                    modelTargets: [currentTarget],
-                },
-            },
-        }),
-    };
-
     const router = await importFresh('src/scripts/tauritavern/agent/agent-generation-router.js');
 
     const options = await router.getAgentGenerationOptions({
@@ -205,8 +173,6 @@ test('Agent generation router refreshes Model Target LLM connection before Agent
         mainApi: 'openai',
     });
 
-    assert.equal(savedConnections.length, 1);
-    assert.equal(savedConnections[0].auth.secretRef.id, 'secret-current');
     assert.deepEqual(options.agentContextPolicy, {
         initialChatHistoryMessages: 4,
         includeActivatedWorldInfo: false,

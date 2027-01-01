@@ -105,5 +105,6 @@
     "Lorebook import failed": "Lorebook import failed",
     "Character imported; lorebook import failed": "Character imported; lorebook import failed",
     "Also deleted lorebook \"${0}\"": "Also deleted lorebook \"${0}\"",
-    "Character deleted; lorebook cleanup failed": "Character deleted; lorebook cleanup failed"
+    "Character deleted; lorebook cleanup failed": "Character deleted; lorebook cleanup failed",
+    "Export preset with connection": "Export preset with connection"
 }

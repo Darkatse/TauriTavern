@@ -37,6 +37,28 @@ export function previewRequest(previewChatCompletion) {
     return queued;
 }
 
+/** Marks the fields of a body that carry the chat, whatever the provider calls them. */
+const CHAT_PROBE = '__tauritavern_chat_probe__';
+
+/**
+ * The request body the app builds by itself: without the chat, which only a send assembles, and
+ * without the user's Additional Parameters.
+ * @param {(payload: object) => Promise<{ endpoint: string, requestRaw: string }>} previewChatCompletion
+ * @returns {Promise<{ endpoint: string, body: Record<string, unknown>, chatKeys: string[] }>}
+ */
+export async function previewBaseBody(previewChatCompletion) {
+    if (main_api !== 'openai') {
+        throw new Error('request_preview.chat_completion_required: A request preview needs the Chat Completion API');
+    }
+    const probe = ['system', 'user'].map(role => ({ role, content: CHAT_PROBE }));
+    const { generate_data: payload } = await createCurrentGenerationParameters('normal', probe);
+    const { endpoint, requestRaw } = await previewChatCompletion({
+        ...JSON.parse(JSON.stringify(payload)), custom_include_body: '', custom_exclude_body: '',
+    });
+    const body = JSON.parse(requestRaw);
+    return { endpoint, body, chatKeys: Object.keys(body).filter(key => JSON.stringify(body[key]).includes(CHAT_PROBE)) };
+}
+
 async function waitUntilNothingGenerates() {
     const isSending = () => is_send_press || is_group_generating;
     for (;;) {

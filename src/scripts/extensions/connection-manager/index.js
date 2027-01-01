@@ -1,6 +1,6 @@
 import { DOMPurify, Fuse } from '../../../lib.js';
 
-import { activateSendButtons, deactivateSendButtons, event_types, eventSource, main_api, online_status, saveSettingsDebounced, withConnectionValidationSuspended } from '../../../script.js';
+import { activateSendButtons, deactivateSendButtons, event_types, eventSource, flushSettings, main_api, online_status, saveSettingsDebounced, withConnectionValidationSuspended } from '../../../script.js';
 import { extension_settings, getContext, renderExtensionTemplateAsync } from '../../extensions.js';
 import { callGenericPopup, Popup, POPUP_RESULT, POPUP_TYPE } from '../../popup.js';
 import { SlashCommand } from '../../slash-commands/SlashCommand.js';
@@ -12,14 +12,20 @@ import { enumTypes, SlashCommandEnumValue } from '../../slash-commands/SlashComm
 import { SlashCommandClosure } from '../../slash-commands/SlashCommandClosure.js';
 import { SlashCommandParser } from '../../slash-commands/SlashCommandParser.js';
 import { SlashCommandScope } from '../../slash-commands/SlashCommandScope.js';
-import { collapseSpaces, getUniqueName, isFalseBoolean, isTrueBoolean, uuidv4, waitUntilCondition } from '../../utils.js';
+import { collapseSpaces, getUniqueName, isFalseBoolean, isTrueBoolean, isValidUrl, uuidv4, waitUntilCondition } from '../../utils.js';
 import { t } from '../../i18n.js';
-import { getSecretLabelById, resolveSecretKey, SECRET_KEYS } from '../../secrets.js';
+import { getActiveSecretId, getSecretLabelById, resolveSecretKey, SECRET_KEYS } from '../../secrets.js';
+import { oai_settings, setConnectionOwner } from '../../openai.js';
 import { connectCurrentApi } from '../../slash-commands.js';
 import { performFuzzySearch } from '/scripts/power-user.js';
 import { StreamingDisplay } from '/scripts/streaming-display.js';
 import { ConnectionManagerRequestService } from '../shared.js';
-import { modelTargetSupportsReverseProxy } from '../../tauritavern/agent/model-target-llm-connection.js';
+import { createRowMenu, FOLDED_CLASS } from '../../tauri/compact-rows/row-menu.js';
+import { installChannelModels } from './channel-models.js';
+import { installModelRow, renderChannelOptions } from './model-row.js';
+import { applyRequestHints, claimRequestHints, getCustomEndpoint, isEndpointInUse, recordRequestHints } from './request-hints.js';
+import { modelTargetModels, modelTargetSource, modelTargetSupportsReverseProxy } from '../../tauritavern/agent/model-target-llm-connection.js';
+import { asConnectionProfile, connectModelList, currentModel, isSuperseded, listModels, notifyModelsChanged, resolveModel, selectModel, subscribeModels, supersededError } from '../../tauritavern/model-list.js';
 import { formatReasoning } from '/scripts/reasoning.js';
 
 const MODULE_NAME = 'connection-manager';
@@ -32,7 +38,9 @@ const CONNECTION_ITEM_KIND = {
     PROFILE: 'profile',
     MODEL_TARGET: 'modelTarget',
 };
-const CREATE_MODEL_TARGET_RESULT = POPUP_RESULT.CUSTOM1;
+
+/** @type {ReturnType<typeof installChannelModels>} The model list of the API panel. */
+let channelModels;
 
 const DEFAULT_SETTINGS = {
     profiles: [],
@@ -44,6 +52,8 @@ const DEFAULT_SETTINGS = {
 let profileApplicationVersion = 0;
 // Profile application replays slash commands; serialize those replays so only the newest profile validates.
 let profileApplicationQueue = Promise.resolve();
+// While a profile replays, its /preset may set the connection fields the profile does not record.
+let isApplyingProfile = false;
 
 // Commands that can record an empty value into the profile
 const ALLOW_EMPTY = [
@@ -169,10 +179,10 @@ function getNamedArguments(args = {}) {
 }
 
 /** @type {() => SlashCommandEnumValue[]} */
-const profilesProvider = () => [
-    new SlashCommandEnumValue(NONE),
-    ...extension_settings.connectionManager.profiles.map(p => new SlashCommandEnumValue(p.name, null, enumTypes.name, enumIcons.server)),
-];
+const connectionsProvider = () => listModels().map(({ name }) => new SlashCommandEnumValue(name, null, enumTypes.name, enumIcons.server));
+
+/** @type {() => SlashCommandEnumValue[]} */
+const profilesProvider = () => [new SlashCommandEnumValue(NONE), ...connectionsProvider()];
 
 /**
  * @typedef {Object} ConnectionProfile
@@ -198,6 +208,7 @@ const profilesProvider = () => [
  * @property {string} [secret-id] Secret ID
  * @property {string} [regex-preset] Regex Preset ID
  * @property {string[]} [exclude] Commands to exclude
+ * @property {Record<string, string>} [adapterHints] Additional Parameters of a Custom endpoint (request-hints.js)
  */
 
 /**
@@ -208,59 +219,21 @@ const profilesProvider = () => [
  * @property {string} mode Mode of the model target
  * @property {string} name Name of the model target
  * @property {string} [api] API
- * @property {string} [model] Model
+ * @property {string} [model] Model; the default one of a channel with several
+ * @property {string[]} [models] Every model of a channel with several
  * @property {string} [proxy] Proxy Preset
  * @property {string} [custom-api-format] Custom API Format
  * @property {string} [api-url] Server URL
  * @property {{key:string, id:string, labelSnapshot?:string}} [secretRef] Secret reference
- * @property {{claudePromptCaching?:string, openaiResponsesMode?:string}} [adapterHints] Native adapter opt-ins
+ * @property {Record<string, string>} [adapterHints] Native adapter opt-ins, prompt post-processing and Additional Parameters
  */
 
 /**
  * @typedef {Object} ConnectionManagerItemRef
  * @property {string} kind Item kind
  * @property {string} id Item identifier
+ * @property {string} [model] The channel's selected model; its default when omitted
  */
-
-/**
- * Builds a stable select option value for a managed item.
- * @param {string} kind Item kind
- * @param {string} id Item identifier
- * @returns {string}
- */
-function makeItemOptionValue(kind, id) {
-    if (kind === CONNECTION_ITEM_KIND.PROFILE) {
-        // Keep legacy profile option values as raw IDs; shared consumers and slash commands read this DOM contract directly.
-        return id;
-    }
-
-    if (kind === CONNECTION_ITEM_KIND.MODEL_TARGET) {
-        return `${kind}:${id}`;
-    }
-
-    throw new Error(`Unknown connection manager item kind: ${kind}`);
-}
-
-/**
- * Parses a managed item select option value.
- * @param {string} value Option value
- * @returns {ConnectionManagerItemRef|null}
- */
-function parseItemOptionValue(value) {
-    if (!value) {
-        return null;
-    }
-
-    const separatorIndex = value.indexOf(':');
-    if (separatorIndex === -1) {
-        return { kind: CONNECTION_ITEM_KIND.PROFILE, id: value };
-    }
-
-    return {
-        kind: value.slice(0, separatorIndex),
-        id: value.slice(separatorIndex + 1),
-    };
-}
 
 /**
  * Gets the selected managed item reference, migrating legacy selectedProfile on read.
@@ -281,22 +254,74 @@ function getSelectedItemRef() {
 }
 
 /**
- * Sets the selected managed item while preserving selectedProfile's legacy meaning.
+ * Sets the selected managed item. `selectedProfile`, which extensions read, only ever names a profile in use.
  * @param {ConnectionManagerItemRef|null} ref Selected item
  */
 function setSelectedItemRef(ref) {
-    extension_settings.connectionManager.selectedItem = ref ? { kind: ref.kind, id: ref.id } : null;
-    if (!ref) {
-        extension_settings.connectionManager.selectedProfile = null;
-    } else if (ref.kind === CONNECTION_ITEM_KIND.PROFILE) {
-        extension_settings.connectionManager.selectedProfile = ref.id;
-    }
+    extension_settings.connectionManager.selectedItem = ref ? { kind: ref.kind, id: ref.id, ...(ref.model ? { model: ref.model } : {}) } : null;
+    extension_settings.connectionManager.selectedProfile = ref?.kind === CONNECTION_ITEM_KIND.PROFILE ? ref.id : null;
+}
+
+/** @type {Promise<unknown>} */
+let connectionWrites = Promise.resolve();
+
+/**
+ * Changes the saved connections and stores them at once, not debounced: Agents read them from the saved settings.
+ * What could not be stored is undone, so that the panel does not offer what Agents do not have.
+ * @param {() => () => void} change Makes the change and returns what undoes it
+ * @returns {Promise<void>} Rejects when the change was not stored
+ */
+function storeConnections(change) {
+    const write = connectionWrites.then(async () => {
+        const selectedBefore = getSelectedItemRef();
+        const undo = change();
+        const selectedByChange = getSelectedItemRef();
+        try {
+            await flushSettings(true);
+        } catch (error) {
+            undo();
+            // Unless the user selected something else meanwhile.
+            if (getSelectedItemRef() === selectedByChange) setSelectedItemRef(selectedBefore);
+            notifyModelsChanged();
+            throw error;
+        }
+    });
+    // One at a time: undoing a change must not take a later one with it.
+    connectionWrites = write.catch(() => {});
+    return write;
 }
 
 /**
- * Resolves a managed item reference.
+ * Edits a saved model target.
+ * @param {LlmModelTarget} target Model target
+ * @param {() => void} edit Changes the target in place
+ * @returns {Promise<void>} Rejects when the target stays as it was
+ */
+async function storeModelTarget(target, edit) {
+    /** @type {LlmModelTarget} */
+    let previous;
+    await storeConnections(() => {
+        previous = structuredClone(target);
+        edit();
+        return () => replaceContents(target, previous);
+    });
+    await eventSource.emit(event_types.MODEL_TARGET_UPDATED, previous, target);
+}
+
+/**
+ * Gives an object the contents of another one. References to it stay valid.
+ * @param {object} target Changed in place
+ * @param {object} contents Contents to take over
+ */
+function replaceContents(target, contents) {
+    Object.keys(target).forEach(key => delete target[key]);
+    Object.assign(target, contents);
+}
+
+/**
+ * Resolves a managed item reference. A channel comes with the model the reference selects.
  * @param {ConnectionManagerItemRef|null} ref Item reference
- * @returns {{kind:string, item:ConnectionProfile|LlmModelTarget}|null}
+ * @returns {{kind:string, item:ConnectionProfile|LlmModelTarget, model?:string}|null}
  */
 function resolveItemRef(ref) {
     if (!ref) {
@@ -310,7 +335,11 @@ function resolveItemRef(ref) {
 
     if (ref.kind === CONNECTION_ITEM_KIND.MODEL_TARGET) {
         const item = extension_settings.connectionManager.modelTargets.find(t => t.id === ref.id);
-        return item ? { kind: ref.kind, item } : null;
+        if (!item) {
+            return null;
+        }
+        const models = modelTargetModels(item);
+        return { kind: ref.kind, item, model: models.includes(ref.model) ? ref.model : models[0] };
     }
 
     throw new Error(`Unknown connection manager item kind: ${ref.kind}`);
@@ -318,19 +347,24 @@ function resolveItemRef(ref) {
 
 /**
  * Resolves the currently selected managed item.
- * @returns {{kind:string, item:ConnectionProfile|LlmModelTarget}|null}
+ * @returns {{kind:string, item:ConnectionProfile|LlmModelTarget, model?:string}|null}
  */
 function getSelectedItem() {
     return resolveItemRef(getSelectedItemRef());
 }
 
 /**
- * Gets the currently selected option value if the referenced item still exists.
- * @returns {string}
+ * Whether the selected item decides the connection, so that presets leave it alone: a saved
+ * model, or a profile that records both the API and the model. Other profiles rely on their
+ * preset for the rest.
+ * @returns {boolean}
  */
-function getSelectedOptionValue() {
+function selectionOwnsConnection() {
     const selected = getSelectedItem();
-    return selected ? makeItemOptionValue(selected.kind, selected.item.id) : '';
+    if (!selected || selected.item.mode !== 'cc' || isApplyingProfile) {
+        return false;
+    }
+    return selected.kind === CONNECTION_ITEM_KIND.MODEL_TARGET || Boolean(selected.item.api && selected.item.model);
 }
 
 /**
@@ -341,34 +375,43 @@ function normalizeConnectionManagerSettings() {
     if (!settings.selectedItem && settings.selectedProfile) {
         settings.selectedItem = { kind: CONNECTION_ITEM_KIND.PROFILE, id: settings.selectedProfile };
     }
-    if (settings.selectedItem?.kind === CONNECTION_ITEM_KIND.PROFILE) {
-        settings.selectedProfile = settings.selectedItem.id;
-    }
+    // Also when it was left behind by an earlier version.
+    setSelectedItemRef(settings.selectedItem);
 }
+
+/**
+ * Finds a saved connection by its ID or name. A profile's name goes first, as before there were channels.
+ * @param {string} value ID or name
+ * @returns {TauriTavernModel | undefined}
+ */
+function findConnection(value) {
+    const entries = listModels();
+    return entries.find(({ id }) => id === value)
+        ?? entries.find(({ channel, name }) => !channel && name === value)
+        ?? entries.find(({ name }) => name === value);
+}
+
+/**
+ * What /profile returns for an entry, and takes back. Channels go by their ID, which a rename does not change.
+ * @param {TauriTavernModel} entry
+ */
+const commandValue = ({ id, name, channel }) => channel ? id : name;
 
 /**
  * Finds the best match for the search value.
  * @param {string} value Search value
- * @returns {ConnectionProfile|null} Best match or null
+ * @returns {TauriTavernModel | undefined}
  */
-function findProfileByName(value) {
-    // Try to find exact match
-    const profile = extension_settings.connectionManager.profiles.find(p => p.name === value);
-
-    if (profile) {
-        return profile;
+function findBestConnection(value) {
+    const exact = findConnection(value);
+    if (exact) {
+        return exact;
     }
 
-    // Try to find fuzzy match
     const fuse = new Fuse(extension_settings.connectionManager.profiles, { keys: ['name'] });
     const results = fuse.search(value);
 
-    if (results.length === 0) {
-        return null;
-    }
-
-    const bestMatch = results[0];
-    return bestMatch.item;
+    return results.length === 0 ? undefined : findConnection(results[0].item.id);
 }
 
 /**
@@ -393,6 +436,10 @@ async function readProfileFromCommands(mode, profile, cleanUp = false) {
             if (result || (allowEmpty && result === '')) {
                 profile[command] = result;
                 continue;
+            }
+            if (cleanUp && command === 'secret-id') {
+                // The connection has no key. The one recorded before belongs to another connection.
+                delete profile[command];
             }
         } catch (error) {
             console.error(`Failed to execute command: ${command}`, error);
@@ -448,6 +495,19 @@ async function requireManagedCommand(command, value = '', args = {}) {
 }
 
 /**
+ * Makes the key an item was saved with the active one.
+ * @param {ConnectionProfile|LlmModelTarget} item Item being applied
+ * @param {string} id Secret ID
+ * @param {object} [args] Named arguments
+ * @returns {Promise<void>} Rejects when the connection would go on with another key
+ */
+async function useSavedKey(item, id, args = {}) {
+    if (!await executeManagedCommand('secret-id', id, args) && getActiveSecretId()) {
+        throw new Error(t`The key saved with "${item.name}" could not be used. Choose one and save the connection again.`);
+    }
+}
+
+/**
  * Sets or removes an optional target field.
  * @param {object} target Target object
  * @param {string} key Field key
@@ -476,7 +536,10 @@ function readModelTargetAdapterHints(target) {
         ...(isCustom && format === 'openai_responses' && settings.custom_openai_responses_websocket
             ? { openaiResponsesMode: 'websocket' }
             : {}),
+        // Presets leave it alone while the model is selected, so the model has to say.
+        ...(target.mode === 'cc' ? { promptPostProcessing: settings.custom_prompt_post_processing } : {}),
     };
+    recordRequestHints(target);
 }
 
 /**
@@ -489,23 +552,26 @@ function applyModelTargetAdapterHints(target) {
     settings.custom_openai_responses_websocket = target.adapterHints?.openaiResponsesMode === 'websocket';
     $('#custom_claude_prompt_caching').prop('checked', settings.custom_claude_prompt_caching);
     $('#custom_openai_responses_websocket').prop('checked', settings.custom_openai_responses_websocket);
+    // Models saved before it was recorded leave it as it is.
+    if (target.adapterHints?.promptPostProcessing !== undefined) {
+        settings.custom_prompt_post_processing = target.adapterHints.promptPostProcessing;
+        $('#custom_prompt_post_processing').val(settings.custom_prompt_post_processing);
+    }
     saveSettingsDebounced();
 }
 
+/** What makes up a channel's connection, besides its key. */
+const MODEL_TARGET_ROUTE_FIELDS = Object.freeze(['api', 'custom-api-format', 'api-url', 'proxy']);
+
 /**
- * Reads the current UI state as a model-only target.
- * @param {LlmModelTarget} target Model target to populate
+ * Reads the connection the API panel shows.
+ * @param {LlmModelTarget} target Model target to populate; its mode is set
  * @returns {Promise<void>}
  */
-async function readModelTargetFromCommands(target) {
-    const mode = main_api === 'openai' ? 'cc' : 'tc';
-
-    target.schemaVersion = MODEL_TARGET_SCHEMA_VERSION;
-    target.kind = MODEL_TARGET_KIND;
-    target.mode = mode;
+async function readModelTargetRoute(target) {
     target.api = await requireManagedCommand('api');
 
-    if (mode === 'cc') {
+    if (target.mode === 'cc') {
         setOptionalField(target, 'custom-api-format', await executeManagedCommand('custom-api-format'));
         if (modelTargetSupportsReverseProxy(target)) {
             setOptionalField(target, 'proxy', await executeManagedCommand('proxy'));
@@ -518,7 +584,25 @@ async function readModelTargetFromCommands(target) {
     }
 
     setOptionalField(target, 'api-url', await executeManagedCommand('api-url', '', { quiet: 'true' }));
+}
+
+/**
+ * Reads the current UI state as a model-only target.
+ * @param {LlmModelTarget} target Model target to populate
+ * @returns {Promise<void>}
+ */
+async function readModelTargetFromCommands(target) {
+    target.schemaVersion = MODEL_TARGET_SCHEMA_VERSION;
+    target.kind = MODEL_TARGET_KIND;
+    target.mode = main_api === 'openai' ? 'cc' : 'tc';
+    await readModelTargetRoute(target);
     target.model = await requireManagedCommand('model', '', { quiet: 'true' });
+    if (target.mode === 'cc') {
+        const models = channelModels.read();
+        setModelTargetModels(target, models.includes(target.model) ? models : [...models, target.model]);
+    } else {
+        delete target.models;
+    }
     readModelTargetAdapterHints(target);
 
     const secretKey = resolveSecretKey();
@@ -612,6 +696,7 @@ async function createConnectionProfileSnapshot() {
     };
 
     await readProfileFromCommands(mode, profile);
+    recordRequestHints(profile);
     return profile;
 }
 
@@ -622,7 +707,7 @@ async function createConnectionProfileSnapshot() {
  */
 async function createModelTarget(name) {
     if (extension_settings.connectionManager.modelTargets.some(t => t.name === name) || name === NONE) {
-        toastr.error(t`A model with the same name already exists.`);
+        toastr.error(t`A connection with the same name already exists.`);
         return null;
     }
 
@@ -667,49 +752,43 @@ async function createConnectionProfile(forceName = null) {
 }
 
 /**
- * Creates a connection-manager item from the current settings.
+ * Creates a model target from the current settings.
+ * @returns {Promise<LlmModelTarget|null>}
+ */
+async function createNamedModelTarget() {
+    const url = await executeManagedCommand('api-url', '', { quiet: 'true' });
+    // Without an address of its own, a source goes by the name its menu shows.
+    const menu = /** @type {HTMLSelectElement} */ (document.getElementById({ openai: 'chat_completion_source', textgenerationwebui: 'textgen_type' }[main_api] ?? 'main_api'));
+    const baseName = isValidUrl(url) ? new URL(url).hostname.replace(/^(api|www)\./, '') : menu.selectedOptions[0].text;
+    const suggestedName = getUniqueName(baseName, n => extension_settings.connectionManager.modelTargets.some(x => x.name === n));
+    const name = normalizeItemName(await Popup.show.input(t`New model connection`, t`Enter a name:`, suggestedName, { okButton: t`Save` }));
+    return name ? createModelTarget(name) : null;
+}
+
+/**
+ * Saves the current settings under a new name, as the same kind of item as the selected one.
+ * @param {{kind:string, item:ConnectionProfile|LlmModelTarget}} selected Item to copy the kind of
  * @returns {Promise<{kind:string, item:ConnectionProfile|LlmModelTarget}|null>}
  */
-async function createConnectionItem() {
-    const profile = await createConnectionProfileSnapshot();
-    const profileForDisplay = makeFancyProfile(profile);
-    const template = $(await renderExtensionTemplateAsync(MODULE_NAME, 'profile', { profile: profileForDisplay }));
-    bindProfileExcludeToggles(template, profile);
-
-    const suggestedName = getUniqueName(
-        collapseSpaces(`${profile.api ?? ''} ${profile.model ?? ''} - ${profile.preset ?? ''}`),
-        (n) => extension_settings.connectionManager.profiles.some(p => p.name === n),
-    );
-    const popup = new Popup(template, POPUP_TYPE.INPUT, suggestedName, {
-        customButtons: [{
-            text: t`Save Model Only`,
-            result: CREATE_MODEL_TARGET_RESULT,
-            classes: ['popup-button-ok'],
-            tooltip: t`Save only API, server URL, model, proxy, and secret.`,
-        }],
-    });
-    const name = normalizeItemName(await popup.show());
-
+async function saveConnectionItemAs({ kind, item }) {
+    const { profiles, modelTargets } = extension_settings.connectionManager;
+    const isProfile = kind === CONNECTION_ITEM_KIND.PROFILE;
+    const isNameTaken = (n) => (isProfile ? profiles : modelTargets).some(x => x.name === n);
+    const name = normalizeItemName(await Popup.show.input(t`Save connection as`, t`Enter a new name:`, getUniqueName(item.name, isNameTaken)));
     if (!name) {
         return null;
     }
-
-    const createKind = popup.result === CREATE_MODEL_TARGET_RESULT
-        ? CONNECTION_ITEM_KIND.MODEL_TARGET
-        : CONNECTION_ITEM_KIND.PROFILE;
-    if (createKind === CONNECTION_ITEM_KIND.MODEL_TARGET) {
-        const item = await createModelTarget(name);
-        return item ? { kind: CONNECTION_ITEM_KIND.MODEL_TARGET, item } : null;
+    if (!isProfile) {
+        const target = await createModelTarget(name);
+        return target ? { kind, item: target } : null;
     }
-
-    if (extension_settings.connectionManager.profiles.some(p => p.name === name) || name === NONE) {
+    if (isNameTaken(name) || name === NONE) {
         toastr.error(t`A profile with the same name already exists.`);
         return null;
     }
-
-    removeExcludedProfileFields(profile);
-    profile.name = String(name);
-    return { kind: CONNECTION_ITEM_KIND.PROFILE, item: profile };
+    const profile = { id: uuidv4(), name, exclude: structuredClone(item.exclude ?? []) };
+    await updateConnectionProfile(profile);
+    return { kind, item: profile };
 }
 
 /**
@@ -753,21 +832,20 @@ async function deleteModelTarget() {
         return false;
     }
 
-    const index = extension_settings.connectionManager.modelTargets.findIndex(t => t.id === selected.item.id);
-    if (index === -1) {
-        return false;
-    }
-
-    const target = extension_settings.connectionManager.modelTargets[index];
-    const confirm = await Popup.show.confirm(t`Are you sure you want to delete the selected model?`, target.name);
+    const target = selected.item;
+    const confirm = await Popup.show.confirm(t`Delete this connection and all its models?`, target.name);
 
     if (!confirm) {
         return false;
     }
 
-    extension_settings.connectionManager.modelTargets.splice(index, 1);
-    setSelectedItemRef(null);
-    saveSettingsDebounced();
+    await storeConnections(() => {
+        const settings = extension_settings.connectionManager;
+        const before = settings.modelTargets;
+        settings.modelTargets = before.filter(other => other !== target);
+        setSelectedItemRef(null);
+        return () => { settings.modelTargets = before; };
+    });
 
     await eventSource.emit(event_types.MODEL_TARGET_DELETED, target);
     return true;
@@ -822,16 +900,19 @@ function makeFancyModelTarget(target) {
         fields.push('proxy');
     }
 
-    result['Saved Object'] = t`Model`;
+    result['Saved Object'] = t`Model Connection`;
     for (const field of fields) {
         if (!target[field]) {
             continue;
         }
-        result[FANCY_NAMES[field]] = target[field];
+        result[FANCY_NAMES[field]] = field === 'model' ? modelTargetModels(target).join(', ') : target[field];
     }
 
     if (target.secretRef?.id) {
         result[FANCY_NAMES['secret-id']] = target.secretRef.labelSnapshot || getSecretLabelById(target.secretRef.id) || target.secretRef.id;
+    }
+    if (target.adapterHints?.promptPostProcessing) {
+        result[FANCY_NAMES['prompt-post-processing']] = target.adapterHints.promptPostProcessing;
     }
     if (target.adapterHints?.claudePromptCaching === 'enabled') {
         result['Claude Prompt Caching'] = t`Enabled`;
@@ -860,24 +941,34 @@ function assertModelTargetCanApply(target) {
 }
 
 /**
- * Applies a model target without changing preset or prompt-formatting settings.
+ * Stops the application in progress, which must neither finish nor connect.
+ * @returns {number} The version of the application that may follow
+ */
+function abortApplication() {
+    ConnectionManagerSpinner.abort();
+    return ++profileApplicationVersion;
+}
+
+/**
+ * Applies a model target without changing the preset. The only prompt setting it changes is
+ * the post-processing its endpoint was saved with.
  * @param {LlmModelTarget} target Model target
+ * @param {string} model The channel's model to use
  * @returns {Promise<void>}
  */
-async function applyModelTarget(target) {
+async function applyModelTarget(target, model) {
     if (!target) {
         return;
     }
     assertModelTargetCanApply(target);
 
-    const applicationVersion = ++profileApplicationVersion;
-    ConnectionManagerSpinner.abort();
+    const applicationVersion = abortApplication();
     const previousApplication = profileApplicationQueue;
     const application = (async () => {
         await previousApplication;
 
         if (applicationVersion !== profileApplicationVersion) {
-            throw new Error('Model target application aborted');
+            throw supersededError();
         }
 
         const spinner = new ConnectionManagerSpinner();
@@ -885,6 +976,7 @@ async function applyModelTarget(target) {
 
         try {
             await withConnectionValidationSuspended('Model target application', async () => {
+                const endpointBefore = getCustomEndpoint();
                 await requireManagedCommand('api', target.api);
 
                 if (target.api === 'vertexai') {
@@ -906,9 +998,13 @@ async function applyModelTarget(target) {
                     // A missing route field is part of the target snapshot, not an instruction to keep a previous proxy/server URL.
                     await executeManagedCommand('api-url', '', { connect: 'false', quiet: 'true', clear: 'true' });
                 }
+                // Right after the route: if a later step fails, the previous endpoint's headers must not stay on this one.
+                applyRequestHints(target, endpointBefore);
+                // Before the key, which may be gone: the panel must not show the previous model as this item's.
+                await requireManagedCommand('model', model, { quiet: 'true' });
 
                 if (target.secretRef?.id) {
-                    await requireManagedCommand('secret-id', target.secretRef.id, { key: target.secretRef.key, quiet: 'true' });
+                    await useSavedKey(target, target.secretRef.id, { key: target.secretRef.key });
                 }
 
                 if (modelTargetSupportsReverseProxy(target)) {
@@ -918,16 +1014,15 @@ async function applyModelTarget(target) {
                         await requireManagedCommand('proxy', NO_PROXY_PRESET);
                     }
                 }
-
-                await requireManagedCommand('model', target.model, { quiet: 'true' });
             });
         } finally {
             spinner.stop();
         }
 
-        if (applicationVersion === profileApplicationVersion) {
-            connectCurrentApi();
+        if (applicationVersion !== profileApplicationVersion) {
+            throw supersededError();
         }
+        connectCurrentApi();
     })();
 
     profileApplicationQueue = application.catch(() => {});
@@ -945,26 +1040,35 @@ async function applyConnectionProfile(profile) {
     }
 
     // Abort in-flight replay work and let the queued latest application own the final validation.
-    const applicationVersion = ++profileApplicationVersion;
-    ConnectionManagerSpinner.abort();
+    const applicationVersion = abortApplication();
     const previousApplication = profileApplicationQueue;
     const application = (async () => {
         await previousApplication;
 
         if (applicationVersion !== profileApplicationVersion) {
-            throw new Error('Profile application aborted');
+            throw supersededError();
         }
 
         const mode = profile.mode;
         const commands = mode === 'cc' ? CC_COMMANDS : TC_COMMANDS;
         const spinner = new ConnectionManagerSpinner();
         spinner.start();
+        isApplyingProfile = true;
 
         try {
             await withConnectionValidationSuspended('Connection profile application', async () => {
+                let endpointBefore = getCustomEndpoint();
                 for (const command of commands) {
+                    if (command === 'custom-api-format') {
+                        // The preset is loaded by now, possibly with an endpoint and its parameters.
+                        endpointBefore = getCustomEndpoint();
+                    }
+                    if (command === 'model') {
+                        // The route is complete. If a later step fails, the previous endpoint's headers must not stay on it.
+                        applyRequestHints(profile, endpointBefore);
+                    }
                     if (spinner.isAborted() || applicationVersion !== profileApplicationVersion) {
-                        throw new Error('Profile application aborted');
+                        throw supersededError();
                     }
 
                     const argument = profile[command];
@@ -974,7 +1078,11 @@ async function applyConnectionProfile(profile) {
                     }
 
                     if (command === 'api') {
-                        await requireManagedCommand('api', argument);
+                        await requireManagedCommand(command, argument);
+                        continue;
+                    }
+                    if (command === 'secret-id') {
+                        await useSavedKey(profile, argument);
                         continue;
                     }
 
@@ -992,13 +1100,15 @@ async function applyConnectionProfile(profile) {
                 }
             });
         } finally {
+            isApplyingProfile = false;
             spinner.stop();
         }
 
-        if (applicationVersion === profileApplicationVersion) {
-            // Validate only after all profile fields, including custom format and secret id, have settled.
-            connectCurrentApi();
+        if (applicationVersion !== profileApplicationVersion) {
+            throw supersededError();
         }
+        // Validate only after all profile fields, including custom format and secret id, have settled.
+        connectCurrentApi();
     })();
 
     // Keep later applications queued even when an older replay is aborted or fails.
@@ -1014,99 +1124,151 @@ async function applyConnectionProfile(profile) {
 async function updateConnectionProfile(profile) {
     profile.mode = main_api === 'openai' ? 'cc' : 'tc';
     await readProfileFromCommands(profile.mode, profile, true);
+    recordRequestHints(profile);
+}
+
+/**
+ * Sets the models of a channel. The first one is its default.
+ * @param {LlmModelTarget} target Model target
+ * @param {string[]} models Model IDs
+ */
+function setModelTargetModels(target, models) {
+    target.model = models[0];
+    if (models.length > 1) {
+        target.models = models;
+    } else {
+        delete target.models;
+    }
+}
+
+/**
+ * Points the selection at the model in use after the selected target's models changed.
+ * @param {LlmModelTarget} target Changed target
+ */
+function selectModelInUse(target) {
+    if (getSelectedItem()?.item !== target) {
+        return;
+    }
+    const model = channelModels.current();
+    setSelectedItemRef({
+        kind: CONNECTION_ITEM_KIND.MODEL_TARGET,
+        id: target.id,
+        model: modelTargetModels(target).includes(model) ? model : target.model,
+    });
+}
+
+/** Brings everything that shows the selected item in line with it. */
+async function refreshSelection() {
+    notifyModelsChanged();
+    const hasSelection = Boolean(getSelectedItem());
+    for (const id of ['update_connection_profile', 'save_as_connection_profile', 'edit_connection_profile', 'reload_connection_profile', 'delete_connection_profile']) {
+        document.getElementById(id).classList.toggle('disabled', !hasSelection);
+    }
+    const owned = selectionOwnsConnection();
+    const bindToggle = /** @type {HTMLInputElement} */ (document.getElementById('bind_preset_to_connection'));
+    bindToggle.disabled = owned;
+    bindToggle.title = owned ? t`The selected model decides the connection` : '';
+    await renderDetailsContent(document.getElementById('connection_profile_details_content'));
+}
+
+/** Shows the selected channel's models in the API panel, or only the model in use without one. */
+function loadChannelModels() {
+    const selected = getSelectedItem();
+    if (selected?.kind === CONNECTION_ITEM_KIND.MODEL_TARGET
+        && selected.item.mode === 'cc'
+        && modelTargetSource(selected.item) === oai_settings.chat_completion_source) {
+        channelModels.load(modelTargetModels(selected.item), models => saveChannelModels(selected.item, models));
+    } else {
+        channelModels.load([], null);
+    }
+}
+
+/**
+ * Stores an edited list in its channel. The channel's other settings wait for the save button:
+ * trying another source or address must not overwrite the channel. Models of such a connection are
+ * not the channel's either, so the list waits with them.
+ * @param {LlmModelTarget} channel Channel the list belongs to
+ * @param {string[]} models Model IDs
+ * @returns {Promise<boolean>} Whether the list was stored
+ */
+async function saveChannelModels(channel, models) {
+    // With no channel selected, the list of the last one stays as a draft.
+    if (!getSelectedItem()) return false;
+    const shown = /** @type {LlmModelTarget} */ ({ mode: channel.mode });
+    await readModelTargetRoute(shown);
+    if (getSelectedItem()?.item !== channel) {
+        throw new Error(t`Another channel was selected before the list was saved.`);
+    }
+    if (MODEL_TARGET_ROUTE_FIELDS.some(field => shown[field] !== channel[field])
+        // Another key can offer other models. A channel without one uses whichever is active.
+        || (channel.secretRef && channel.secretRef.id !== getActiveSecretId())) return false;
+
+    await storeModelTarget(channel, () => {
+        setModelTargetModels(channel, models);
+        selectModelInUse(channel);
+    });
+    await refreshSelection();
+    return true;
 }
 
 /**
  * Updates a model target from the current settings.
  * @param {LlmModelTarget} target Model target
+ * @param {string} [name] New name
  * @returns {Promise<void>}
  */
-async function updateModelTarget(target) {
-    await readModelTargetFromCommands(target);
+async function updateModelTarget(target, name = target.name) {
+    // A setting that cannot be read must not leave the saved item half updated.
+    const updated = { ...structuredClone(target), name };
+    await readModelTargetFromCommands(updated);
+    await storeModelTarget(target, () => {
+        replaceContents(target, updated);
+        selectModelInUse(target);
+    });
+    if (target.mode === 'cc' && getSelectedItem()?.item === target) {
+        // The list in the panel is the saved one now.
+        loadChannelModels();
+    }
 }
 
 /**
  * Edits a model target name and optionally refreshes its captured model route.
  * @param {LlmModelTarget} target Model target
- * @returns {Promise<LlmModelTarget|null>}
+ * @returns {Promise<void>}
  */
 async function editModelTarget(target) {
     const template = $(await renderExtensionTemplateAsync(MODULE_NAME, 'view', { profile: makeFancyModelTarget(target) }));
-    const nameHeading = $('<h3 data-i18n="Model name:"></h3>');
-    nameHeading.text(t`Model name:`);
+    const nameHeading = $('<h3 data-i18n="Connection name:"></h3>');
+    nameHeading.text(t`Connection name:`);
     template.append(nameHeading);
     const popup = new Popup(template, POPUP_TYPE.INPUT, target.name, {
         customButtons: [{
             text: t`Save and Update`,
             classes: ['popup-button-ok'],
             result: POPUP_RESULT.CUSTOM1,
-            tooltip: t`Rename and refresh the saved model route from the current connection settings.`,
+            tooltip: t`Renames the connection and saves the current settings in it.`,
         }],
     });
 
     let newName = await popup.show();
     newName = normalizeItemName(newName);
     if (!newName) {
-        return null;
+        return;
     }
 
-    if (target.name !== newName && extension_settings.connectionManager.modelTargets.some(t => t.name === newName)) {
-        toastr.error(t`A model with the same name already exists.`);
-        return null;
+    const isRenamed = target.name !== newName;
+    if (isRenamed && extension_settings.connectionManager.modelTargets.some(t => t.name === newName)) {
+        toastr.error(t`A connection with the same name already exists.`);
+        return;
     }
 
-    const oldTarget = structuredClone(target);
     if (popup.result === POPUP_RESULT.CUSTOM1) {
-        await updateModelTarget(target);
+        await updateModelTarget(target, newName);
+    } else if (isRenamed) {
+        await storeModelTarget(target, () => { target.name = newName; });
     }
-    if (target.name !== newName) {
-        target.name = newName;
-        toastr.success(t`Model renamed.`);
-    }
-
-    return oldTarget;
-}
-
-/**
- * Renders the connection profile details.
- * @param {HTMLSelectElement} profiles Select element containing connection profiles
- */
-function renderConnectionProfiles(profiles) {
-    profiles.innerHTML = '';
-    const noneOption = document.createElement('option');
-    const selectedValue = getSelectedOptionValue();
-
-    noneOption.value = '';
-    noneOption.textContent = NONE;
-    noneOption.selected = !selectedValue;
-    profiles.appendChild(noneOption);
-
-    const profileGroup = document.createElement('optgroup');
-    profileGroup.label = t`Connection Profiles`;
-    for (const profile of extension_settings.connectionManager.profiles.slice().sort((a, b) => a.name.localeCompare(b.name))) {
-        const value = makeItemOptionValue(CONNECTION_ITEM_KIND.PROFILE, profile.id);
-        const option = document.createElement('option');
-        option.value = value;
-        option.textContent = profile.name;
-        option.selected = value === selectedValue;
-        profileGroup.appendChild(option);
-    }
-    if (profileGroup.children.length > 0) {
-        profiles.appendChild(profileGroup);
-    }
-
-    const modelTargetGroup = document.createElement('optgroup');
-    modelTargetGroup.label = t`Models`;
-    for (const target of extension_settings.connectionManager.modelTargets.slice().sort((a, b) => a.name.localeCompare(b.name))) {
-        const value = makeItemOptionValue(CONNECTION_ITEM_KIND.MODEL_TARGET, target.id);
-        const option = document.createElement('option');
-        option.value = value;
-        option.textContent = target.name;
-        option.selected = value === selectedValue;
-        modelTargetGroup.appendChild(option);
-    }
-    if (modelTargetGroup.children.length > 0) {
-        profiles.appendChild(modelTargetGroup);
+    if (isRenamed) {
+        toastr.success(t`Connection renamed.`);
     }
 }
 
@@ -1132,7 +1294,7 @@ async function renderDetailsContent(detailsContent) {
         const template = await renderExtensionTemplateAsync(MODULE_NAME, 'view', { profile: makeFancyModelTarget(selected.item) });
         detailsContent.innerHTML = template;
     } else {
-        detailsContent.textContent = t`No profile selected`;
+        detailsContent.textContent = t`No connection selected`;
     }
 }
 
@@ -1199,13 +1361,13 @@ async function generateStreamCallback(args, value) {
             deactivateSendButtons();
         }
 
-        let effectiveProfileId = context.extensionSettings.connectionManager.selectedProfile;
+        let effectiveProfileId = currentModel()?.id;
         const profiles = context.extensionSettings.connectionManager.profiles;
 
         if (profileIdOrName) {
-            const profile = profiles.find(p => p.id === profileIdOrName);
-            if (profile) {
-                effectiveProfileId = profile.id;
+            const connection = findConnection(profileIdOrName);
+            if (connection) {
+                effectiveProfileId = connection.id;
             } else {
                 const fuseResults = performFuzzySearch('profile', profiles, [{ name: 'name', weight: 10 }], profileIdOrName);
                 if (fuseResults.length > 0) {
@@ -1340,133 +1502,227 @@ export async function init() {
         }
     }
     normalizeConnectionManagerSettings();
+    const { profiles: savedProfiles, modelTargets: savedTargets } = extension_settings.connectionManager;
+    if (claimRequestHints([...savedProfiles, ...savedTargets], getSelectedItem()?.item)) {
+        saveSettingsDebounced();
+    }
 
-    const container = document.getElementById('rm_api_block');
     const settings = await renderExtensionTemplateAsync(MODULE_NAME, 'settings');
-    container.insertAdjacentHTML('afterbegin', settings);
+    // The API type decides everything below it, the channels offered first included.
+    document.getElementById('main-API-selector-block').insertAdjacentHTML('afterend', settings);
 
     /** @type {HTMLSelectElement} */
     // @ts-ignore
     const profiles = document.getElementById('connection_profiles');
-    renderConnectionProfiles(profiles);
+    const byId = (/** @type {string} */ id) => document.getElementById(id);
+    setConnectionOwner(selectionOwnsConnection);
 
-    function toggleProfileSpecificButtons() {
-        const hasSelection = Boolean(getSelectedItem());
-        const profileSpecificButtons = ['update_connection_profile', 'edit_connection_profile', 'reload_connection_profile', 'delete_connection_profile'];
-        profileSpecificButtons.forEach(id => document.getElementById(id).classList.toggle('disabled', !hasSelection));
-    }
-    toggleProfileSpecificButtons();
-
-    async function applyDropdownSelection() {
-        const selectedOption = profiles.selectedOptions[0];
-        if (!selectedOption) {
-            await eventSource.emit(event_types.CONNECTION_PROFILE_LOADED, NONE);
-            return;
-        }
-
-        const selectedRef = parseItemOptionValue(selectedOption.value);
-        setSelectedItemRef(selectedRef);
-        saveSettingsDebounced();
-        await renderDetailsContent(detailsContent);
-
-        toggleProfileSpecificButtons();
-
-        // None option selected
-        if (!selectedRef) {
-            await eventSource.emit(event_types.CONNECTION_PROFILE_LOADED, NONE);
-            return;
-        }
-
-        const selected = resolveItemRef(selectedRef);
-        if (!selected) {
-            console.log(`Connection Manager item not found: ${selectedRef.kind}:${selectedRef.id}`);
-            return;
-        }
-
-        if (selected.kind === CONNECTION_ITEM_KIND.PROFILE) {
-            await applyConnectionProfile(selected.item);
-            await eventSource.emit(event_types.CONNECTION_PROFILE_LOADED, selected.item.name);
-        } else if (selected.kind === CONNECTION_ITEM_KIND.MODEL_TARGET) {
-            await applyModelTarget(selected.item);
-            await eventSource.emit(event_types.MODEL_TARGET_LOADED, selected.item.name);
-        }
+    /** The less frequent actions, for the ⋯ menus of this row and of the model row. */
+    function getManageMenuItems() {
+        const disabledReason = getSelectedItem() ? undefined : t`No connection selected`;
+        return [
+            { label: t`Edit connection`, icon: 'pencil', disabledReason, onSelect: () => byId('edit_connection_profile').click() },
+            { label: t`Reload connection`, icon: 'recycle', disabledReason, onSelect: () => byId('reload_connection_profile').click() },
+            { label: t`Delete connection`, icon: 'trash-can', danger: true, separatorBefore: true, disabledReason, onSelect: () => byId('delete_connection_profile').click() },
+        ];
     }
 
-    let selectionApplication = Promise.resolve();
-    profiles.addEventListener('change', () => {
-        selectionApplication = applyDropdownSelection();
-        selectionApplication.catch(error => console.error('Connection Manager: failed to apply the selection', error));
+    const viewButton = byId('view_connection_profile');
+    profiles.parentElement.classList.add('tt-sel-row');
+    for (const button of [viewButton, byId('edit_connection_profile'), byId('reload_connection_profile'), byId('delete_connection_profile')]) {
+        button.classList.add(FOLDED_CLASS);
+    }
+    profiles.parentElement.append(createRowMenu({
+        id: 'connection_profile_menu',
+        subjectId: 'connection_profiles_label',
+        items: () => [
+            { label: t`Show details`, icon: 'circle-info', pressed: viewButton.classList.contains('active'), onSelect: () => viewButton.click() },
+            ...getManageMenuItems(),
+        ],
+    }));
+    installModelRow({
+        onSelect: selectFromMenu,
+        saveButton: byId('update_connection_profile'),
+        items: () => [
+            { label: t`Save connection as`, icon: 'file-circle-plus', disabledReason: getSelectedItem() ? undefined : t`No connection selected`, onSelect: () => byId('save_as_connection_profile').click() },
+            { label: t`New model connection`, icon: 'plus', onSelect: () => byId('create_connection_profile').click() },
+            ...getManageMenuItems(),
+        ],
     });
 
+    let selectionApplication = Promise.resolve();
+    connectModelList({
+        settings: () => extension_settings.connectionManager,
+        selected: getSelectedItem,
+        select: async (id) => {
+            const application = applySelection(id);
+            selectionApplication = application;
+            await application;
+            if (selectionApplication !== application) {
+                throw supersededError();
+            }
+        },
+    });
+    subscribeModels(() => renderChannelOptions(profiles));
+    await refreshSelection();
+    // The menus put the current API type first.
+    eventSource.on(event_types.MAIN_API_CHANGED, notifyModelsChanged);
+    // Edited Additional Parameters belong to the item whose connection they were entered for.
+    eventSource.on(event_types.ADDITIONAL_PARAMETERS_EDITED, () => {
+        const selected = getSelectedItem();
+        if (selected && isEndpointInUse(selected.item)) {
+            recordRequestHints(selected.item);
+        }
+    });
+
+    channelModels = installChannelModels({
+        useModel: model => requireManagedCommand('model', model, { quiet: 'true' }),
+        onModelInUse: (model) => {
+            const selected = getSelectedItem();
+            if (selected?.kind === CONNECTION_ITEM_KIND.MODEL_TARGET && selected.model !== model && modelTargetModels(selected.item).includes(model)) {
+                setSelectedItemRef({ kind: selected.kind, id: selected.item.id, model });
+                saveSettingsDebounced();
+                void refreshSelection();
+            }
+        },
+        onSourceChanged: loadChannelModels,
+    });
+    loadChannelModels();
+
+    /** Applies an item; the panel shows it even when a step fails. */
+    async function applyItem(/** @type {{kind:string, item:any, model?:string}} */ { kind, item, model }) {
+        const isProfile = kind === CONNECTION_ITEM_KIND.PROFILE;
+        try {
+            await (isProfile ? applyConnectionProfile(item) : applyModelTarget(item, model));
+        } finally {
+            await refreshSelection();
+            loadChannelModels();
+        }
+        await eventSource.emit(isProfile ? event_types.CONNECTION_PROFILE_LOADED : event_types.MODEL_TARGET_LOADED, item.name);
+    }
+
+    /** Stores a new item and selects it. */
+    async function addConnectionItem(/** @type {{kind:string, item:any}} */ { kind, item }) {
+        const isProfile = kind === CONNECTION_ITEM_KIND.PROFILE;
+        const items = extension_settings.connectionManager[isProfile ? 'profiles' : 'modelTargets'];
+        await storeConnections(() => {
+            items.push(item);
+            setSelectedItemRef({ kind, id: item.id, ...(isProfile ? {} : { model: channelModels.current() }) });
+            return () => items.splice(items.indexOf(item), 1);
+        });
+        await eventSource.emit(isProfile ? event_types.CONNECTION_PROFILE_CREATED : event_types.MODEL_TARGET_CREATED, item);
+        await eventSource.emit(isProfile ? event_types.CONNECTION_PROFILE_LOADED : event_types.MODEL_TARGET_LOADED, item.name);
+        await refreshSelection();
+        loadChannelModels();
+    }
+
+    /** Selects and applies an item, or none. */
+    async function applySelection(/** @type {string | null} */ id) {
+        const applicationVersion = abortApplication();
+        // Leaving a channel saved before its post-processing was recorded: record it first.
+        const left = getSelectedItem();
+        if (left?.kind === CONNECTION_ITEM_KIND.MODEL_TARGET && left.item.mode === 'cc'
+            && left.item.adapterHints?.promptPostProcessing === undefined
+            && modelTargetSource(left.item) === oai_settings.chat_completion_source) {
+            left.item.adapterHints = { ...left.item.adapterHints, promptPostProcessing: oai_settings.custom_prompt_post_processing };
+        }
+
+        const selected = id ? resolveModel(extension_settings.connectionManager, id) : null;
+        setSelectedItemRef(selected && {
+            kind: selected.kind,
+            id: selected.item.id,
+            ...(selected.kind === CONNECTION_ITEM_KIND.MODEL_TARGET ? { model: selected.model } : {}),
+        });
+        saveSettingsDebounced();
+        await refreshSelection();
+        if (applicationVersion !== profileApplicationVersion) {
+            throw supersededError();
+        }
+
+        if (selected) {
+            await applyItem(selected);
+        } else {
+            await eventSource.emit(event_types.CONNECTION_PROFILE_LOADED, NONE);
+        }
+    }
+
+    /** Tells the user what failed. A selection that a later one replaced did not. */
+    function reportFailure(/** @type {any} */ error, /** @type {string} */ title) {
+        if (isSuperseded(error)) return;
+        console.error(`Connection Manager: ${title}`, error);
+        toastr.error(String(error?.message ?? error), title);
+    }
+
+    /** Selects what a menu shows and reports a failure. */
+    function selectFromMenu(/** @type {string} */ id) {
+        const selection = selectModel(id || null);
+        selection.catch(error => reportFailure(error, t`Could not apply everything this item saves`));
+        return selection;
+    }
+    profiles.addEventListener('change', () => selectFromMenu(profiles.value));
+
+    /** Runs what a button does, and reports a failure under the given title. */
+    function onClick(/** @type {HTMLElement} */ button, /** @type {string} */ failure, /** @type {() => Promise<void>} */ action) {
+        button.addEventListener('click', () => {
+            action().catch(error => reportFailure(error, failure));
+        });
+    }
+
     const reloadButton = document.getElementById('reload_connection_profile');
-    reloadButton.addEventListener('click', async () => {
+    onClick(reloadButton, t`Could not apply everything this item saves`, async () => {
         const selected = getSelectedItem();
         if (!selected) {
             console.log('No profile selected');
             return;
         }
-        if (selected.kind === CONNECTION_ITEM_KIND.PROFILE) {
-            await applyConnectionProfile(selected.item);
-            await eventSource.emit(event_types.CONNECTION_PROFILE_LOADED, selected.item.name);
-            toastr.success(t`Connection profile reloaded`, '', { timeOut: 1500 });
-        } else if (selected.kind === CONNECTION_ITEM_KIND.MODEL_TARGET) {
-            await applyModelTarget(selected.item);
-            await eventSource.emit(event_types.MODEL_TARGET_LOADED, selected.item.name);
-            toastr.success(t`Model reloaded`, '', { timeOut: 1500 });
-        }
-        await renderDetailsContent(detailsContent);
+        await applyItem(selected);
+        toastr.success(selected.kind === CONNECTION_ITEM_KIND.PROFILE ? t`Connection profile reloaded` : t`Connection reloaded`, '', { timeOut: 1500 });
     });
 
     const createButton = document.getElementById('create_connection_profile');
-    createButton.addEventListener('click', async () => {
-        const created = await createConnectionItem();
-        if (!created) {
-            return;
+    onClick(createButton, t`The connections were not changed`, async () => {
+        const item = await createNamedModelTarget();
+        if (item) {
+            await addConnectionItem({ kind: CONNECTION_ITEM_KIND.MODEL_TARGET, item });
         }
-
-        if (created.kind === CONNECTION_ITEM_KIND.PROFILE) {
-            extension_settings.connectionManager.profiles.push(created.item);
-            setSelectedItemRef({ kind: CONNECTION_ITEM_KIND.PROFILE, id: created.item.id });
-            await eventSource.emit(event_types.CONNECTION_PROFILE_CREATED, created.item);
-            await eventSource.emit(event_types.CONNECTION_PROFILE_LOADED, created.item.name);
-        } else if (created.kind === CONNECTION_ITEM_KIND.MODEL_TARGET) {
-            extension_settings.connectionManager.modelTargets.push(created.item);
-            setSelectedItemRef({ kind: CONNECTION_ITEM_KIND.MODEL_TARGET, id: created.item.id });
-            await eventSource.emit(event_types.MODEL_TARGET_CREATED, created.item);
-            await eventSource.emit(event_types.MODEL_TARGET_LOADED, created.item.name);
-        }
-
-        saveSettingsDebounced();
-        renderConnectionProfiles(profiles);
-        await renderDetailsContent(detailsContent);
-        toggleProfileSpecificButtons();
     });
 
+    onClick(byId('save_as_connection_profile'), t`The connections were not changed`, async () => {
+        const selected = getSelectedItem();
+        const created = selected ? await saveConnectionItemAs(selected) : null;
+        if (created) {
+            await addConnectionItem(created);
+        }
+    });
+
+    /** Saves the current settings in the selected item. */
+    async function saveSelected(/** @type {{kind:string, item:any}} */ { kind, item }) {
+        if (kind === CONNECTION_ITEM_KIND.PROFILE) {
+            const oldItem = structuredClone(item);
+            await updateConnectionProfile(item);
+            saveSettingsDebounced();
+            await eventSource.emit(event_types.CONNECTION_PROFILE_UPDATED, oldItem, item);
+            await eventSource.emit(event_types.CONNECTION_PROFILE_LOADED, item.name);
+        } else {
+            await updateModelTarget(item);
+            await eventSource.emit(event_types.MODEL_TARGET_LOADED, item.name);
+        }
+        await refreshSelection();
+    }
+
     const updateButton = document.getElementById('update_connection_profile');
-    updateButton.addEventListener('click', async () => {
+    onClick(updateButton, t`The connections were not changed`, async () => {
         const selected = getSelectedItem();
         if (!selected) {
             console.log('No profile selected');
             return;
         }
-        const oldItem = structuredClone(selected.item);
-        if (selected.kind === CONNECTION_ITEM_KIND.PROFILE) {
-            await updateConnectionProfile(selected.item);
-            await eventSource.emit(event_types.CONNECTION_PROFILE_UPDATED, oldItem, selected.item);
-            await eventSource.emit(event_types.CONNECTION_PROFILE_LOADED, selected.item.name);
-            toastr.success(t`Connection profile updated`, '', { timeOut: 1500 });
-        } else if (selected.kind === CONNECTION_ITEM_KIND.MODEL_TARGET) {
-            await updateModelTarget(selected.item);
-            await eventSource.emit(event_types.MODEL_TARGET_UPDATED, oldItem, selected.item);
-            await eventSource.emit(event_types.MODEL_TARGET_LOADED, selected.item.name);
-            toastr.success(t`Model updated`, '', { timeOut: 1500 });
-        }
-        await renderDetailsContent(detailsContent);
-        saveSettingsDebounced();
+        await saveSelected(selected);
+        toastr.success(selected.kind === CONNECTION_ITEM_KIND.PROFILE ? t`Connection profile updated` : t`Connection saved`, '', { timeOut: 1500 });
     });
 
     const deleteButton = document.getElementById('delete_connection_profile');
-    deleteButton.addEventListener('click', async () => {
+    onClick(deleteButton, t`The connections were not changed`, async () => {
         const selected = getSelectedItem();
         let deleted = false;
         if (selected?.kind === CONNECTION_ITEM_KIND.MODEL_TARGET) {
@@ -1483,27 +1739,19 @@ export async function init() {
         if (!deleted) {
             return;
         }
-        renderConnectionProfiles(profiles);
-        await renderDetailsContent(detailsContent);
-        toggleProfileSpecificButtons();
+        await refreshSelection();
     });
 
     const editButton = document.getElementById('edit_connection_profile');
-    editButton.addEventListener('click', async () => {
+    onClick(editButton, t`The connections were not changed`, async () => {
         const selected = getSelectedItem();
         if (!selected) {
             console.log('No profile selected');
             return;
         }
         if (selected.kind === CONNECTION_ITEM_KIND.MODEL_TARGET) {
-            const oldTarget = await editModelTarget(selected.item);
-            if (!oldTarget) {
-                return;
-            }
-            saveSettingsDebounced();
-            await eventSource.emit(event_types.MODEL_TARGET_UPDATED, oldTarget, selected.item);
-            renderConnectionProfiles(profiles);
-            await renderDetailsContent(detailsContent);
+            await editModelTarget(selected.item);
+            await refreshSelection();
             return;
         }
 
@@ -1567,8 +1815,7 @@ export async function init() {
 
         saveSettingsDebounced();
         await eventSource.emit(event_types.CONNECTION_PROFILE_UPDATED, oldProfile, profile);
-        renderConnectionProfiles(profiles);
-        await renderDetailsContent(detailsContent);
+        await refreshSelection();
     });
 
     /** @type {HTMLElement} */
@@ -1582,11 +1829,11 @@ export async function init() {
 
     SlashCommandParser.addCommandObject(SlashCommand.fromProps({
         name: 'profile',
-        helpString: 'Switch to a connection profile or return the name of the current profile in no argument is provided. Use <code>&lt;None&gt;</code> to switch to no profile.',
-        returns: 'name of the profile',
+        helpString: 'Switch to a connection profile or a saved model, or return the current one if no argument is provided. Use <code>&lt;None&gt;</code> to switch to no profile.',
+        returns: 'name of the profile, or ID of the saved model',
         unnamedArgumentList: [
             SlashCommandArgument.fromProps({
-                description: 'Name of the connection profile',
+                description: 'Name of the connection profile, or name or ID of the saved model',
                 enumProvider: profilesProvider,
                 isRequired: false,
             }),
@@ -1610,31 +1857,25 @@ export async function init() {
         ],
         callback: async (args, value) => {
             if (!value || typeof value !== 'string') {
-                const selectedProfile = extension_settings.connectionManager.selectedProfile;
-                const profile = extension_settings.connectionManager.profiles.find(p => p.id === selectedProfile);
-                if (!profile) {
-                    return NONE;
-                }
-                return profile.name;
+                const current = currentModel();
+                return current ? commandValue(current) : NONE;
             }
 
             if (value === NONE) {
-                profiles.selectedIndex = 0;
-                profiles.dispatchEvent(new Event('change'));
+                selectFromMenu('');
                 return NONE;
             }
 
-            const profile = findProfileByName(value);
+            const connection = findBestConnection(value);
 
-            if (!profile) {
+            if (!connection) {
                 return '';
             }
 
-            profiles.selectedIndex = Array.from(profiles.options).findIndex(o => o.value === makeItemOptionValue(CONNECTION_ITEM_KIND.PROFILE, profile.id));
-            profiles.dispatchEvent(new Event('change'));
+            const selection = selectFromMenu(connection.id);
 
             if (!isFalseBoolean(String(args?.await))) {
-                await selectionApplication;
+                await selection;
 
                 // We should also await the connection to be established
                 const parsedTimeout = parseInt(args?.timeout?.toString());
@@ -1644,7 +1885,7 @@ export async function init() {
                 }
             }
 
-            return profile.name;
+            return commandValue(connection);
         },
     }));
 
@@ -1675,32 +1916,22 @@ export async function init() {
             if (!profile) {
                 return '';
             }
-            extension_settings.connectionManager.profiles.push(profile);
-            setSelectedItemRef({ kind: CONNECTION_ITEM_KIND.PROFILE, id: profile.id });
-            saveSettingsDebounced();
-            renderConnectionProfiles(profiles);
-            await renderDetailsContent(detailsContent);
-            await eventSource.emit(event_types.CONNECTION_PROFILE_CREATED, profile);
+            await addConnectionItem({ kind: CONNECTION_ITEM_KIND.PROFILE, item: profile });
             return profile.name;
         },
     }));
 
     SlashCommandParser.addCommandObject(SlashCommand.fromProps({
         name: 'profile-update',
-        helpString: 'Update the selected connection profile.',
+        helpString: 'Update the selected connection profile or saved model.',
         callback: async () => {
-            const selectedProfile = extension_settings.connectionManager.selectedProfile;
-            const profile = extension_settings.connectionManager.profiles.find(p => p.id === selectedProfile);
-            if (!profile) {
-                toastr.warning(t`No profile selected`);
+            const selected = getSelectedItem();
+            if (!selected) {
+                toastr.warning(t`No connection selected`);
                 return '';
             }
-            const oldProfile = structuredClone(profile);
-            await updateConnectionProfile(profile);
-            await renderDetailsContent(detailsContent);
-            saveSettingsDebounced();
-            await eventSource.emit(event_types.CONNECTION_PROFILE_UPDATED, oldProfile, profile);
-            return profile.name;
+            await saveSelected(selected);
+            return commandValue(currentModel());
         },
     }));
 
@@ -1716,20 +1947,8 @@ export async function init() {
             }),
         ],
         callback: async (_args, value) => {
-            if (!value || typeof value !== 'string') {
-                const selectedProfile = extension_settings.connectionManager.selectedProfile;
-                const profile = extension_settings.connectionManager.profiles.find(p => p.id === selectedProfile);
-                if (!profile) {
-                    return '';
-                }
-                return JSON.stringify(profile);
-            }
-
-            const profile = findProfileByName(value);
-            if (!profile) {
-                return '';
-            }
-            return JSON.stringify(profile);
+            const connection = !value || typeof value !== 'string' ? currentModel() : findBestConnection(value);
+            return connection ? JSON.stringify(asConnectionProfile(resolveModel(extension_settings.connectionManager, connection.id))) : '';
         },
     }));
 
@@ -1745,7 +1964,7 @@ export async function init() {
                 name: 'profile',
                 description: t`connection profile ID to use for generation`,
                 typeList: [ARGUMENT_TYPE.STRING],
-                enumProvider: commonEnumProviders.connectionProfiles(),
+                enumProvider: connectionsProvider,
             }),
             SlashCommandNamedArgument.fromProps({
                 name: 'reasoning',

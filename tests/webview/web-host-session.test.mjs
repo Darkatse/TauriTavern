@@ -28,6 +28,16 @@ for (const identity of [HOSTS.windows, HOSTS.android]) {
         const invoke = window.__TAURI__.core.invoke;
         (await load('scripts/extensions.js')).extension_settings.webHostSession = { enabled: true };
         expect(await main.saveSettings()).toBe(true);
+        // A failed save is not forgotten: what reads the settings next must not get the old ones.
+        const { handle } = fixture.backend;
+        const { error } = window.toastr;
+        window.toastr.error = () => {};
+        fixture.backend.handle = request => request.url === '/api/settings/save' ? { status: 500, headers: {}, body: '{}' } : handle(request);
+        expect(await main.saveSettings()).toBe(false);
+        await expect(main.flushSettings()).rejects.toThrow();
+        fixture.backend.handle = handle;
+        window.toastr.error = error;
+        await main.flushSettings();
         await invoke('update_tauritavern_settings', { dto: { dynamic_theme: { day_theme: 'Dark Lite' } } });
         await invoke('update_tauritavern_settings', { dto: { dynamic_theme: { night_theme: 'Dark Lite' } } });
         const { extension, mcp } = window.__TAURITAVERN__.api;

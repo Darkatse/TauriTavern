@@ -36,6 +36,7 @@ function installCurrentChatRef(chatRef) {
 
 function createFakeCommitScript(cleanUpMessage, saveCalls = []) {
     const script = {
+        async flushSettings() {},
         chat: [],
         cleanUpMessage,
         async saveReply({ type, getMessage, reasoning = '' }) {
@@ -66,6 +67,7 @@ function createFakeStreamingCommitScript() {
     const renders = [];
     const events = [];
     const script = {
+        async flushSettings() {},
         chat: [],
         event_types: {
             MESSAGE_RECEIVED: 'message_received',
@@ -352,23 +354,8 @@ test('api.agent.profiles publishes profile change events after successful mutati
 
 
 
-test('api.agent.startRunWithPromptSnapshot refreshes Model Target LLM connection before starting run', async () => {
+test('api.agent.startRunWithPromptSnapshot keeps the chat ID as given and follows the run', async () => {
     const sequence = [];
-    const savedConnections = [];
-    const currentTarget = {
-        schemaVersion: 1,
-        kind: 'tauritavern.modelTarget',
-        id: 'Writer Target',
-        mode: 'cc',
-        name: 'Writer model',
-        api: 'custom_claude_messages',
-        model: 'claude-3-7-sonnet',
-        'api-url': 'https://example.test/v1',
-        secretRef: {
-            key: 'api_key_custom',
-            id: 'secret-current',
-        },
-    };
     const { agent } = await installHarness({
         safeInvoke: async (command, args) => {
             sequence.push(command);
@@ -393,14 +380,14 @@ test('api.agent.startRunWithPromptSnapshot refreshes Model Target LLM connection
             }
             if (command === 'start_agent_run') {
                 assert.equal(args.dto.stableChatId, ' stable-chat-1\n');
-                return { runId: 'run-model-target' };
+                return { runId: 'run-writer' };
             }
             if (command === 'read_agent_run_events') {
                 return {
                     events: [{
                         id: 'evt-terminal',
                         seq: 1,
-                        runId: 'run-model-target',
+                        runId: 'run-writer',
                         type: 'run_completed',
                         payload: {},
                     }],
@@ -412,22 +399,6 @@ test('api.agent.startRunWithPromptSnapshot refreshes Model Target LLM connection
     globalThis.window.__TAURI__ = {
         core: { Channel: class { constructor(onmessage) { this.onmessage = onmessage; } } },
     };
-    globalThis.window.__TAURITAVERN__.api.llmConnections = {
-        async save({ connection }) {
-            sequence.push('llm_connections.save');
-            savedConnections.push(connection);
-        },
-    };
-    globalThis.window.SillyTavern = {
-        getContext: () => ({
-            extensionSettings: {
-                connectionManager: {
-                    modelTargets: [currentTarget],
-                },
-            },
-        }),
-    };
-
     const handle = await agent.startRunWithPromptSnapshot({
         chatRef: { kind: 'character', characterId: 'char-1', fileName: 'Char.json' },
         stableChatId: ' stable-chat-1\n',
@@ -441,10 +412,7 @@ test('api.agent.startRunWithPromptSnapshot refreshes Model Target LLM connection
         },
     });
 
-    assert.deepEqual(handle, { runId: 'run-model-target' });
-    assert.equal(savedConnections.length, 1);
-    assert.equal(savedConnections[0].auth.secretRef.id, 'secret-current');
-    assert.ok(sequence.indexOf('llm_connections.save') < sequence.indexOf('start_agent_run'));
+    assert.deepEqual(handle, { runId: 'run-writer' });
     await waitFor(() => sequence.includes('stream_agent_run_live_projection'));
     await waitFor(() => sequence.includes('read_agent_run_events'));
 });

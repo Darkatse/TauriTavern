@@ -1,9 +1,11 @@
 import { chatCompletionSources, textCompletionTypes } from '../../tauri/main/adapters/st/host-availability.js';
 import { isMainApiAvailable } from '../../tauri/main/adapters/st/main-api-selector-option-parking.js';
-import { CONNECT_API_MAP, createModelIcon, getRequestHeaders } from '../../script.js';
+import { CONNECT_API_MAP, createModelIcon, getRequestHeaders, substituteParams } from '../../script.js';
 import { extension_settings, openThirdPartyExtensionMenu } from '../extensions.js';
 import { t } from '../i18n.js';
 import { applyAdditionalParametersToRequest, oai_settings, POLLINATIONS_ENDPOINT, proxies, ZAI_ENDPOINT } from '../openai.js';
+import { SECRET_KEYS, secret_state } from '../secrets.js';
+import { asConnectionProfile, channelProfiles, resolveModel, subscribeModels } from '../tauritavern/model-list.js';
 import { textgen_types, textgenerationwebui_settings } from '../textgen-settings.js';
 import { getTokenCountAsync } from '../tokenizers.js';
 import { createThumbnail, isValidUrl } from '../utils.js';
@@ -296,6 +298,26 @@ function getApiEndpointKey(apiMap) {
 }
 
 /**
+ * The Additional Parameters a saved connection adds to its requests. Without a record the request says nothing about them.
+ * @param {import('./connection-manager/index.js').ConnectionProfile} profile
+ */
+function getEndpointParameters({ adapterHints }) {
+    if (adapterHints?.customIncludeHeaders === undefined) {
+        return {};
+    }
+    const substitute = (/** @type {string} */ value) => substituteParams(value ?? '');
+    return {
+        custom_include_headers: substitute(adapterHints.customIncludeHeaders),
+        custom_include_body: substitute(adapterHints.customIncludeBody),
+        custom_exclude_body: substitute(adapterHints.customExcludeBody),
+        custom_claude_prompt_caching: adapterHints.claudePromptCaching === 'enabled',
+    };
+}
+
+const isServiceAccount = (/** @type {string | undefined} */ secretId) => Boolean(
+    secretId && secret_state[SECRET_KEYS.VERTEXAI_SERVICE_ACCOUNT]?.some(({ id }) => id === secretId));
+
+/**
  * It uses the profiles to send a generate request to the API.
  */
 export class ConnectionManagerRequestService {
@@ -362,6 +384,8 @@ export class ConnectionManagerRequestService {
                         secret_id: profile['secret-id'],
                         custom_url: profile['api-url'],
                         vertexai_region: profile['api-url'],
+                        // The backend looks the key up by mode, and takes Express without one.
+                        vertexai_auth_mode: isServiceAccount(profile['secret-id']) ? 'full' : undefined,
                         zai_endpoint: profile['api-url'],
                         siliconflow_endpoint: profile['api-url'],
                         minimax_endpoint: profile['api-url'],
@@ -370,6 +394,7 @@ export class ConnectionManagerRequestService {
                         reverse_proxy: proxyPreset?.url,
                         proxy_password: proxyPreset?.password,
                         custom_prompt_post_processing: profile['prompt-post-processing'],
+                        ...getEndpointParameters(profile),
                         ...overridePayload,
                     }, {
                         presetName: includePreset ? profile.preset : undefined,
@@ -424,7 +449,7 @@ export class ConnectionManagerRequestService {
     }
 
     /**
-     * Respects allowed types.
+     * Respects allowed types. Saved models (`api.models`) come after the profiles, in the same shape.
      * @returns {import('./connection-manager/index.js').ConnectionProfile[]}
      */
     static getSupportedProfiles() {
@@ -433,18 +458,19 @@ export class ConnectionManagerRequestService {
             throw new Error('Connection Manager is not available');
         }
 
-        const profiles = context.extensionSettings.connectionManager.profiles;
-        return profiles.filter((p) => this.isProfileSupported(p));
+        const { connectionManager } = context.extensionSettings;
+        return [...connectionManager.profiles, ...channelProfiles(connectionManager)].filter((p) => this.isProfileSupported(p));
     }
 
     /**
-     * Return profile data given the profile ID
+     * Return profile data given the profile ID, or the ID of a saved model (`api.models`)
      * @param {string} profileId
      * @returns {import('./connection-manager/index.js').ConnectionProfile?} [profile]
      * @throws {Error}
      */
     static getProfile(profileId) {
-        const profile = SillyTavern.getContext().extensionSettings.connectionManager.profiles.find((p) => p.id === profileId);
+        const resolved = resolveModel(SillyTavern.getContext().extensionSettings.connectionManager, String(profileId));
+        const profile = resolved && asConnectionProfile(resolved);
         if (!profile) throw new Error(`Profile not found (ID: ${profileId})`);
         return profile;
     }
@@ -558,7 +584,7 @@ export class ConnectionManagerRequestService {
         defaultOption.dataset.i18n = 'Select a Connection Profile';
         dropdown.append(defaultOption);
 
-        const profiles = context.extensionSettings.connectionManager.profiles;
+        const profiles = this.getSupportedProfiles();
 
         // Create optgroups using document.createElement
         const groups = {};
@@ -603,12 +629,12 @@ export class ConnectionManagerRequestService {
             }
         }
 
-        const selectedProfile = profiles.find((p) => p.id === initialSelectedProfileId);
+        const selectedProfile = resolveModel(context.extensionSettings.connectionManager, String(initialSelectedProfileId ?? ''));
         if (selectedProfile) {
-            dropdown.val(selectedProfile.id);
+            dropdown.val(asConnectionProfile(selectedProfile).id);
         }
 
-        context.eventSource.on(context.eventTypes.CONNECTION_PROFILE_CREATED, async (profile) => {
+        const handleCreated = async (profile) => {
             const isSupported = this.isProfileSupported(profile);
             if (!isSupported) {
                 return;
@@ -619,11 +645,13 @@ export class ConnectionManagerRequestService {
             option.value = profile.id;
             option.textContent = profile.name;
             group.appendChild(option);
+            // Groups without entries are not in the menu yet.
+            if (!group.parentElement) dropdown.append(group);
 
             await onCreate(profile);
-        });
+        };
 
-        context.eventSource.on(context.eventTypes.CONNECTION_PROFILE_UPDATED, async (oldProfile, newProfile) => {
+        const handleUpdated = async (oldProfile, newProfile) => {
             const currentSelected = dropdown.val();
             const isSelectedProfile = currentSelected === oldProfile.id;
             await unUpdate(oldProfile, newProfile);
@@ -646,15 +674,16 @@ export class ConnectionManagerRequestService {
             option.value = newProfile.id;
             option.textContent = newProfile.name;
             group.appendChild(option);
+            if (!group.parentElement) dropdown.append(group);
 
             if (isSelectedProfile) {
                 // Ackchyually, we don't need to reselect but what if id changes? It is not possible for now I couldn't stop myself.
                 dropdown.val(newProfile.id);
                 dropdown.trigger('change');
             }
-        });
+        };
 
-        context.eventSource.on(context.eventTypes.CONNECTION_PROFILE_DELETED, async (profile) => {
+        const handleDeleted = async (profile) => {
             const currentSelected = dropdown.val();
             const isSelectedProfile = currentSelected === profile.id;
             if (!this.isProfileSupported(profile)) {
@@ -673,11 +702,34 @@ export class ConnectionManagerRequestService {
             }
 
             await onDelete(profile);
+        };
+
+        context.eventSource.on(context.eventTypes.CONNECTION_PROFILE_CREATED, handleCreated);
+        context.eventSource.on(context.eventTypes.CONNECTION_PROFILE_UPDATED, handleUpdated);
+        context.eventSource.on(context.eventTypes.CONNECTION_PROFILE_DELETED, handleDeleted);
+
+        // One change of a channel can add, change and remove several models.
+        const readChannelProfiles = () => new Map(channelProfiles(context.extensionSettings.connectionManager).map(p => [p.id, p]));
+        let known = readChannelProfiles();
+        subscribeModels(async () => {
+            const before = known;
+            known = readChannelProfiles();
+            for (const [id, profile] of known) {
+                const old = before.get(id);
+                if (!old) {
+                    await handleCreated(profile);
+                } else if (JSON.stringify(old) !== JSON.stringify(profile)) {
+                    await handleUpdated(old, profile);
+                }
+            }
+            for (const [id, profile] of before) {
+                if (!known.has(id)) await handleDeleted(profile);
+            }
         });
 
         dropdown.on('change', async () => {
             const profileId = dropdown.val();
-            const profile = context.extensionSettings.connectionManager.profiles.find((p) => p.id === profileId);
+            const profile = this.getSupportedProfiles().find((p) => p.id === profileId);
             await onChange(profile);
         });
     }

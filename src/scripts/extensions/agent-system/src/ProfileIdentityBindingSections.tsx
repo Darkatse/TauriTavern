@@ -1,4 +1,5 @@
 import type { AgentSystemPanelController } from './AgentSystemPanelController';
+import { modelTargetKey, modelTargetLabel } from './model-target-connection';
 import { isBuiltinProfile, type AgentSystemPanelSnapshot, type Tr } from './AgentSystemPanelContract';
 import {
     availablePresetOptions,
@@ -64,7 +65,7 @@ export function ProfileBindingSection({ snapshot, controller, tr }: ProfileSecti
     const builtin = isBuiltinProfile(draft);
     const presetOptionsWithSelected = availablePresetOptions(presetOptions, draft);
     const selectedTarget = selectedModelTarget(modelTargets, draft);
-    const selectedTargetId = selectedTarget?.id || '';
+    const selectedTargetKey = selectedTarget ? modelTargetKey(selectedTarget) : '';
     const externalModelBinding = hasExternalModelBinding(draft, modelTargets);
     const warnings = profileConfigurationWarnings({
         draft,
@@ -137,13 +138,13 @@ export function ProfileBindingSection({ snapshot, controller, tr }: ProfileSecti
                     <label className="ttas-field">
                         <span>{tr('savedModel')}</span>
                         <select
-                            value={selectedTargetId}
+                            value={selectedTargetKey}
                             disabled={builtin}
                             onChange={(event) => controller.setModelTarget(event.target.value)}
                         >
                             {externalModelBinding && <option value="">{modelSummaryLabel(draft, modelTargets, tr)}</option>}
                             {modelTargets.map((target) => (
-                                <option key={target.id} value={target.id}>{target.name || target.model}</option>
+                                <option key={modelTargetKey(target)} value={modelTargetKey(target)}>{modelTargetLabel(target)}</option>
                             ))}
                         </select>
                     </label>
@@ -159,7 +160,7 @@ export function ProfileBindingSection({ snapshot, controller, tr }: ProfileSecti
                     <div className="ttas-binding-summary ttas-span-2">
                         <i className="fa-solid fa-plug-circle-check"></i>
                         <div>
-                            <strong>{selectedTarget.name || selectedTarget.model}</strong>
+                            <strong>{modelTargetLabel(selectedTarget)}</strong>
                             <div className="ttas-tool-badge-row">
                                 {modelTargetBadges(selectedTarget).map((badge) => (
                                     <span key={badge}>{badge}</span>

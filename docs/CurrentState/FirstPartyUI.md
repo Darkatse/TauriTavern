@@ -76,7 +76,7 @@ Production 与 development 共用 `rspack.config.js` 的 `createRspackConfigs(mo
 - `host-api.ts` 集中访问 `window.__TAURITAVERN__` 和 SillyTavern context。
 - Panel、Timeline 与 Skill Manager 各自拥有 feature-local contract、controller/model 和 React presentation。
 - `i18n.ts` 负责翻译与插值，消息 key 由静态 catalog 推导类型。
-- `chat-input-toggle.ts` 与 `embedded-assets-buttons.ts` 是接入上游 DOM 的原生适配器，不创建额外 React root。
+- `chat-input-toggle.ts`、`embedded-assets-buttons.ts` 与 `preset-agent-row.ts` 是接入上游 DOM 的原生适配器，不创建额外 React root；`preset-agent-row.ts` 与主入口共用同一个 `AgentSystemEntryController`。
 
 ### In-App Assistant
 

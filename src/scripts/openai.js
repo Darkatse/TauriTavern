@@ -517,7 +517,7 @@ export const settingsToUpdate = {
     top_a: ['#top_a_openai', 'top_a_openai', false, false],
     min_p: ['#min_p_openai', 'min_p_openai', false, false],
     repetition_penalty: ['#repetition_penalty_openai', 'repetition_penalty_openai', false, false],
-    max_context_unlocked: ['#oai_max_context_unlocked', 'max_context_unlocked', true, false],
+    max_context_unlocked: ['', 'max_context_unlocked', true, false],
     openai_model: ['#model_openai_select', 'openai_model', false, true],
     claude_model: ['#model_claude_select', 'claude_model', false, true],
     openrouter_model: ['#model_openrouter_select', 'openrouter_model', false, true],
@@ -726,7 +726,7 @@ const default_settings = {
     tool_reasoning_mode: tool_reasoning_modes.DISABLED,
     reverse_proxy: '',
     chat_completion_source: chat_completion_sources.OPENAI,
-    max_context_unlocked: false,
+    max_context_unlocked: true,
     show_external_models: false,
     proxy_password: '',
     assistant_prefill: '',
@@ -921,7 +921,7 @@ function getAdditionalParametersStore(settings = oai_settings) {
     return settings.additional_parameters_by_source;
 }
 
-function getAdditionalParametersSourceKey(settings = oai_settings) {
+export function getAdditionalParametersSourceKey(settings = oai_settings) {
     if (settings.chat_completion_source !== chat_completion_sources.CUSTOM) {
         return settings.chat_completion_source || chat_completion_sources.OPENAI;
     }
@@ -960,6 +960,17 @@ export function getAdditionalParametersForSource(
     }
 
     return entry;
+}
+
+/**
+ * Stores what the user edited in the Additional Parameters of the current source.
+ * @param {{ include_body?: string, exclude_body?: string, include_headers?: string }} fields
+ * @returns {Promise<void>}
+ */
+export async function editAdditionalParameters(fields) {
+    Object.assign(getAdditionalParametersForSource(oai_settings), fields);
+    await eventSource.emit(event_types.ADDITIONAL_PARAMETERS_EDITED);
+    saveSettingsDebounced();
 }
 
 function getLegacyAdditionalParameters(settings) {
@@ -4861,11 +4872,11 @@ export async function createGenerationParameters(settings, model, type, messages
 /**
  * @param {string} type
  * @param {ChatCompletionMessage[]} messages
- * @param {import('../script.js').AdditionalRequestOptions & { toolData?: object|null }} options
+ * @param {import('../script.js').AdditionalRequestOptions & { toolData?: object|null; model?: string }} options
  * @returns {Promise<object>}
  */
-export function createCurrentGenerationParameters(type, messages, { jsonSchema = null, allowToolCalls = true, toolData = undefined } = {}) {
-    return createGenerationParameters(oai_settings, getChatCompletionModel(oai_settings), type, messages, { jsonSchema, allowToolCalls, toolData });
+export function createCurrentGenerationParameters(type, messages, { jsonSchema = null, allowToolCalls = true, toolData = undefined, model = getChatCompletionModel(oai_settings) } = {}) {
+    return createGenerationParameters(oai_settings, model, type, messages, { jsonSchema, allowToolCalls, toolData });
 }
 
 /**
@@ -4873,17 +4884,17 @@ export function createCurrentGenerationParameters(type, messages, { jsonSchema =
  * @param {string} type Request type (impersonate, quiet, continue, etc)
  * @param {ChatCompletionMessage[]} messages Array of chat completion messages
  * @param {AbortSignal?} signal Abort signal for request cancellation
- * @param {import('../script.js').AdditionalRequestOptions & { toolData?: object|null }} options Additional request options
+ * @param {import('../script.js').AdditionalRequestOptions & { toolData?: object|null; model?: string }} options Additional request options; `model` replaces the model in use
  * @returns {Promise<unknown>}
  * @throws {Error}
  */
-async function sendOpenAIRequest(type, messages, signal, { jsonSchema = null, allowToolCalls = true, toolData = undefined, legacyMcpToolRound = null, showErrors = true } = {}) {
+async function sendOpenAIRequest(type, messages, signal, { jsonSchema = null, allowToolCalls = true, toolData = undefined, legacyMcpToolRound = null, model = undefined, showErrors = true } = {}) {
     // Provide default abort signal
     if (!signal) {
         signal = new AbortController().signal;
     }
 
-    const { generate_data, stream, canMultiSwipe } = await createCurrentGenerationParameters(type, messages, { jsonSchema, allowToolCalls, toolData });
+    const { generate_data, stream, canMultiSwipe } = await createCurrentGenerationParameters(type, messages, { jsonSchema, allowToolCalls, toolData, model });
     if (generate_data.reverse_proxy) {
         await validateReverseProxy();
     }
@@ -6692,6 +6703,58 @@ export function getChatCompletionPreset(settings = oai_settings) {
     return structuredClone(presetBody);
 }
 
+/** @type {() => boolean} */
+let isConnectionOwned = () => false;
+
+/**
+ * Registers who can own the connection. While it is owned, presets neither load nor save one.
+ * @param {() => boolean} isOwned
+ */
+export function setConnectionOwner(isOwned) {
+    isConnectionOwned = isOwned;
+}
+
+/** Connection settings that no saved model or profile records. They stay with the preset while one is selected. */
+const PRESET_ROUTING_KEYS = new Set([
+    'openrouter_use_fallback', 'openrouter_providers', 'openrouter_quantizations', 'openrouter_allow_fallbacks', 'openrouter_middleout',
+    'nanogpt_provider', 'nanogpt_payg_override',
+    'azure_base_url', 'azure_deployment_name', 'azure_api_version',
+    'aws_bedrock_region', 'aws_bedrock_use_custom_template', 'aws_bedrock_custom_template', 'aws_bedrock_custom_response_path', 'aws_bedrock_custom_stream_path',
+    'workers_ai_account_id', 'vertexai_express_project_id',
+]);
+
+/**
+ * Whether presets carry the connection: loading one applies it, saving one records it.
+ * @param {string} [presetKey] Asks about one connection setting only
+ */
+function presetsCarryConnection(presetKey) {
+    return oai_settings.bind_preset_to_connection && (!isConnectionOwned() || PRESET_ROUTING_KEYS.has(presetKey));
+}
+
+/** @type {{ newName: string, preset: object } | null} The preset being renamed, before its old entry goes away. */
+let renamedPreset = null;
+
+/**
+ * Replaces the connection fields of a preset about to be saved with the ones it already stores.
+ * @param {string} name Preset name
+ * @param {object} presetBody Changed in place
+ */
+function keepStoredConnection(name, presetBody) {
+    // A rename overwrites an empty placeholder; a new name starts from the loaded preset.
+    const stored = (renamedPreset?.newName === name ? renamedPreset.preset : null)
+        ?? openai_settings[openai_setting_names[name]]
+        ?? openai_settings[openai_setting_names[oai_settings.preset_settings_openai]]
+        ?? {};
+    for (const [presetKey, [, , , isConnection]] of Object.entries(settingsToUpdate)) {
+        if (!isConnection || presetsCarryConnection(presetKey)) continue;
+        if (Object.hasOwn(stored, presetKey)) {
+            presetBody[presetKey] = structuredClone(stored[presetKey]);
+        } else {
+            delete presetBody[presetKey];
+        }
+    }
+}
+
 /**
  * Persist a settings preset with the given name
  *
@@ -6701,7 +6764,8 @@ export function getChatCompletionPreset(settings = oai_settings) {
  * @returns {Promise<void>}
  */
 async function saveOpenAIPreset(name, settings, triggerUi = true) {
-    const presetBody = getChatCompletionPreset(settings);
+    const presetBody = getChatCompletionPreset(settings === oai_settings ? getSettingsToStore() : settings);
+    keepStoredConnection(name, presetBody);
     const savePresetSettings = await fetch('/api/presets/save', {
         method: 'POST',
         headers: getRequestHeaders(),
@@ -6714,6 +6778,7 @@ async function saveOpenAIPreset(name, settings, triggerUi = true) {
 
     if (savePresetSettings.ok) {
         const data = await savePresetSettings.json();
+        renamedPreset = null;
 
         if (Object.keys(openai_setting_names).includes(data.name)) {
             oai_settings.preset_settings_openai = data.name;
@@ -6963,13 +7028,30 @@ async function onPresetImportFileChange(e) {
     }
 }
 
-async function onExportPresetClick() {
+/**
+ * Downloads the selected preset as a preset file.
+ * @param {object} [options]
+ * @param {boolean} [options.includeConnection] Whether the file keeps the connection fields stored
+ *   in the preset. When omitted, the user is asked after the sensitive-field check.
+ */
+export async function exportOpenAIPreset({ includeConnection } = {}) {
     if (!oai_settings.preset_settings_openai) {
         toastr.error(t`No preset selected`);
         return;
     }
 
     const preset = structuredClone(openai_settings[openai_setting_names[oai_settings.preset_settings_openai]]);
+    const removeConnectionData = () => {
+        for (const [, [, settingName, , isConnection]] of Object.entries(settingsToUpdate)) {
+            if (isConnection) {
+                delete preset[settingName];
+            }
+        }
+    };
+    // Removed first, so the sensitive-field check only asks about fields the file keeps.
+    if (includeConnection === false) {
+        removeConnectionData();
+    }
 
     const fieldValues = sensitiveFields
         .filter(field => hasSensitiveFieldValue(preset[field]))
@@ -6991,15 +7073,11 @@ async function onExportPresetClick() {
         }
     }
 
-    const exportConnectionTemplate = $(await renderTemplateAsync('exportPreset'));
-    await new Popup(exportConnectionTemplate, POPUP_TYPE.TEXT).show();
-
-    const removeConnectionData = exportConnectionTemplate.find('input[name="export_connection_data"]:checked').val() === 'false';
-    if (removeConnectionData) {
-        for (const [, [, settingName, , isConnection]] of Object.entries(settingsToUpdate)) {
-            if (isConnection) {
-                delete preset[settingName];
-            }
+    if (includeConnection === undefined) {
+        const exportConnectionTemplate = $(await renderTemplateAsync('exportPreset'));
+        await new Popup(exportConnectionTemplate, POPUP_TYPE.TEXT).show();
+        if (exportConnectionTemplate.find('input[name="export_connection_data"]:checked').val() === 'false') {
+            removeConnectionData();
         }
     }
 
@@ -7159,12 +7237,13 @@ function onSettingsPresetChange() {
     }).finally(async () => {
         if (oai_settings.preset_settings_openai !== presetName) return;
 
-        if (oai_settings.bind_preset_to_connection) {
+        const carriesConnection = presetsCarryConnection();
+        if (carriesConnection) {
             $('.model_custom_select').empty();
         }
 
         for (const [key, [selector, setting, isCheckbox, isConnection]] of Object.entries(settingsToUpdate)) {
-            if (isConnection && !oai_settings.bind_preset_to_connection) {
+            if (isConnection && !presetsCarryConnection(key)) {
                 continue;
             }
 
@@ -7175,6 +7254,7 @@ function onSettingsPresetChange() {
             }
 
             if (preset[key] !== undefined) {
+                modelLimits.delete(setting);
                 if (isCheckbox) {
                     updateCheckbox(selector, preset[key]);
                 } else {
@@ -7188,9 +7268,15 @@ function onSettingsPresetChange() {
         if (oai_settings.bind_preset_to_connection) {
             applySavedModelProviders('#openrouter_providers_chat', oai_settings.openrouter_providers);
             applySavedModelProviders('#nanogpt_provider', [oai_settings.nanogpt_provider]);
+        }
+        if (carriesConnection) {
             syncChatCompletionSourceSelector();
             applyCustomModelOptionsToAllSources();
             $('#chat_completion_source').trigger('change');
+        } else {
+            limitPresetToModel();
+        }
+        if (oai_settings.bind_preset_to_connection) {
             $('#openrouter_quantizations_chat').trigger('change');
         }
 
@@ -7611,6 +7697,58 @@ function getWorkersAiMaxContext(model, isUnlocked) {
     return contextLength || max_8k;
 }
 
+/** The settings a model's limits can replace, with their sliders. */
+const MODEL_LIMITED_SETTINGS = Object.freeze({
+    temp_openai: '#temp_openai',
+    pres_pen_openai: '#pres_pen_openai',
+    freq_pen_openai: '#freq_pen_openai',
+});
+
+/** @type {Map<string, { wanted: number, applied: number }>} What the user or the preset set, while a limit stands in for it. */
+const modelLimits = new Map();
+
+/**
+ * The value the user or the preset set. A limit that stands in for it belongs to the model in use.
+ * @param {string} key
+ * @returns {number}
+ */
+function getWantedValue(key) {
+    const limit = modelLimits.get(key);
+    // Changed since then: the new value counts.
+    return limit && limit.applied === oai_settings[key] ? limit.wanted : oai_settings[key];
+}
+
+/**
+ * Remembers what the limits of the model in use replaced.
+ * @param {string} key
+ * @param {number} wanted
+ */
+function rememberModelLimit(key, wanted) {
+    if (oai_settings[key] === wanted) {
+        modelLimits.delete(key);
+    } else {
+        modelLimits.set(key, { wanted, applied: oai_settings[key] });
+    }
+}
+
+/** The settings as the user and the preset set them: a limit of the model in use is not stored. */
+export function getSettingsToStore() {
+    return { ...oai_settings, ...Object.fromEntries([...modelLimits.keys()].map(key => [key, getWantedValue(key)])) };
+}
+
+/** Holds the values of a preset to the limits of the model in use, which the preset leaves alone. */
+function limitPresetToModel() {
+    for (const [key, selector] of Object.entries(MODEL_LIMITED_SETTINGS)) {
+        const slider = $(selector);
+        const wanted = oai_settings[key];
+        const applied = Math.max(Number(slider.attr('min')), Math.min(Number(slider.attr('max')), wanted));
+        if (!Number.isFinite(applied) || applied === wanted) continue;
+        slider.val(applied).trigger('input', { source: 'preset' });
+        oai_settings[key] = applied;
+        rememberModelLimit(key, wanted);
+    }
+}
+
 async function onModelChange() {
     biasCache = undefined;
     let value = String($(this).val() || '');
@@ -7853,6 +7991,15 @@ async function onModelChange() {
         }
         console.log('Workers AI model changed to', value);
         oai_settings.workers_ai_model = value;
+    }
+
+    // The user decides the context length, whatever an older preset or upstream's table says.
+    oai_settings.max_context_unlocked = true;
+
+    // Each model's limits start from what the user set, not from what the previous model left of it.
+    const wantedValues = Object.keys(MODEL_LIMITED_SETTINGS).map(key => /** @type {const} */ ([key, getWantedValue(key)]));
+    for (const [key, wanted] of wantedValues) {
+        oai_settings[key] = wanted;
     }
 
     if ([chat_completion_sources.MAKERSUITE, chat_completion_sources.VERTEXAI].includes(oai_settings.chat_completion_source)) {
@@ -8189,6 +8336,10 @@ async function onModelChange() {
         $('#temp_openai').attr('max', claude_max_temp).val(oai_settings.temp_openai).trigger('input');
     }
 
+    for (const [key, wanted] of wantedValues) {
+        rememberModelLimit(key, wanted);
+    }
+
     saveSettingsDebounced();
     updateFeatureSupportFlags();
     eventSource.emit(event_types.CHATCOMPLETION_MODEL_CHANGED, value);
@@ -8464,7 +8615,11 @@ function toggleChatCompletionForms() {
     setToolReasoningControls();
 }
 
-async function testApiConnection() {
+/**
+ * Sends a short message with the settings in the API panel and reports whether a reply came.
+ * @param {string} [model] The model in use when omitted
+ */
+export async function testApiConnection(model = getChatCompletionModel()) {
     // Check if the previous request is still in progress
     if (is_send_press) {
         toastr.info(t`Please wait for the previous request to complete.`);
@@ -8472,12 +8627,12 @@ async function testApiConnection() {
     }
 
     try {
-        const reply = await sendOpenAIRequest('quiet', [{ 'role': 'user', 'content': 'Hi' }], new AbortController().signal);
+        const reply = await sendOpenAIRequest('quiet', [{ 'role': 'user', 'content': 'Hi' }], new AbortController().signal, { model });
         console.log(reply);
-        toastr.success(t`API connection successful!`);
+        toastr.success(t`API connection successful!`, model);
     }
     catch (err) {
-        toastr.error(t`Could not get a reply from API. Check your connection settings / API key and try again.`);
+        toastr.error(t`Could not get a reply from API. Check your connection settings / API key and try again.`, model);
     }
 }
 
@@ -8504,18 +8659,15 @@ async function onCustomizeParametersClick() {
     const parameters = getAdditionalParametersForSource(oai_settings);
 
     template.find('#custom_include_body').val(parameters.include_body).on('input', function () {
-        parameters.include_body = String($(this).val());
-        saveSettingsDebounced();
+        void editAdditionalParameters({ include_body: String($(this).val()) });
     });
 
     template.find('#custom_exclude_body').val(parameters.exclude_body).on('input', function () {
-        parameters.exclude_body = String($(this).val());
-        saveSettingsDebounced();
+        void editAdditionalParameters({ exclude_body: String($(this).val()) });
     });
 
     template.find('#custom_include_headers').val(parameters.include_headers).on('input', function () {
-        parameters.include_headers = String($(this).val());
-        saveSettingsDebounced();
+        void editAdditionalParameters({ include_headers: String($(this).val()) });
     });
 
     await callGenericPopup(template, POPUP_TYPE.TEXT, '', { wide: true, large: true });
@@ -9128,7 +9280,7 @@ export function initOpenAI() {
         helpString: 'Sets a proxy preset by name.',
     }));
 
-    $('#test_api_button').on('click', testApiConnection);
+    $('#test_api_button').on('click', () => testApiConnection());
 
     $('#temp_openai').on('input', function () {
         oai_settings.temp_openai = Number($(this).val());
@@ -9147,6 +9299,13 @@ export function initOpenAI() {
         $('#pres_pen_counter_openai').val(Number($(this).val()).toFixed(2));
         saveSettingsDebounced();
     });
+
+    for (const [key, selector] of Object.entries(MODEL_LIMITED_SETTINGS)) {
+        // Once edited, a limit no longer stands in for it, even when the same number is entered again.
+        $(selector).on('input', () => {
+            if (modelLimits.get(key)?.applied !== oai_settings[key]) modelLimits.delete(key);
+        });
+    }
 
     $('#top_p_openai').on('input', function () {
         oai_settings.top_p_openai = Number($(this).val());
@@ -9261,6 +9420,12 @@ export function initOpenAI() {
         saveSettingsDebounced();
     });
 
+    eventSource.on(event_types.PRESET_RENAMED_BEFORE, ({ apiId, oldName, newName }) => {
+        if (apiId === 'openai') {
+            renamedPreset = { newName, preset: structuredClone(openai_settings[openai_setting_names[oldName]]) };
+        }
+    });
+
     $('#update_oai_preset').on('click', async function () {
         const name = oai_settings.preset_settings_openai;
         try {
@@ -9342,14 +9507,6 @@ export function initOpenAI() {
         forceCharacterEditorTokenize();
         updateFeatureSupportFlags();
         eventSource.emit(event_types.CHATCOMPLETION_SOURCE_CHANGED, oai_settings.chat_completion_source);
-    });
-
-    $('#oai_max_context_unlocked').on('input', function (_e, data) {
-        oai_settings.max_context_unlocked = !!$(this).prop('checked');
-        if (data?.source !== 'preset') {
-            $('#chat_completion_source').trigger('change');
-        }
-        saveSettingsDebounced();
     });
 
     $('#openai_show_external_models').on('input', function () {
@@ -9826,7 +9983,7 @@ export function initOpenAI() {
     $('#openai_logit_bias_new_entry').on('click', createNewLogitBiasEntry);
     $('#openai_logit_bias_import_file').on('input', onLogitBiasPresetImportFileChange);
     $('#openai_preset_import_file').on('input', onPresetImportFileChange);
-    $('#export_oai_preset').on('click', onExportPresetClick);
+    $('#export_oai_preset').on('click', () => exportOpenAIPreset());
     $('#openai_logit_bias_import_preset').on('click', onLogitBiasPresetImportClick);
     $('#openai_logit_bias_export_preset').on('click', onLogitBiasPresetExportClick);
     $('#openai_logit_bias_delete_preset').on('click', onLogitBiasPresetDeleteClick);

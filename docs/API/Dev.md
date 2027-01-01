@@ -177,6 +177,7 @@ const next = await dev.requestInspector.preview();
 | --- | --- | --- |
 | `getLogView(id)` | `Promise<LlmApiLogView>` | 读取单条已记录请求的结构化请求/响应视图（`ExchangeView`） |
 | `preview()` | `Promise<RequestPreview>` | 给出下一次发送的请求与它的组成，不发送，也不写聊天记录 |
+| `previewBaseBody()` | `Promise<{ endpoint, body, chatKeys }>` | 给出当前设置得出的请求体，不含 Additional Parameters。聊天以占位内容代替，`chatKeys` 是承载它的顶层字段。不需要打开聊天 |
 
 ### 语义
 

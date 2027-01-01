@@ -3,9 +3,7 @@ import { expect, rs, test } from '@rstest/core';
 import {
     type AgentModelTarget,
     type AgentModelTargetChange,
-    startModelTargetLlmConnectionSync,
     subscribeModelTargetChanges,
-    syncSavedModelTargetLlmConnections,
 } from './model-target-connection';
 
 const EVENT_TYPES = Object.freeze({
@@ -55,79 +53,16 @@ function sampleTarget(overrides: Partial<AgentModelTarget> = {}): AgentModelTarg
     };
 }
 
-function installHost(targets: AgentModelTarget[]): {
-    eventSource: TestEventSource;
-    savedConnections: TauriTavernLlmConnectionDefinition[];
-    deletedConnections: string[];
-    errors: string[];
-} {
-    const eventSource = new TestEventSource();
-    const savedConnections: TauriTavernLlmConnectionDefinition[] = [];
-    const deletedConnections: string[] = [];
-    const errors: string[] = [];
-
-    rs.stubGlobal('SillyTavern', {
-        getContext: () => ({
-            extensionSettings: { connectionManager: { modelTargets: targets } },
-            eventSource,
-            eventTypes: EVENT_TYPES,
-        }),
-    });
-    rs.stubGlobal('__TAURITAVERN__', {
-        api: {
-            llmConnections: {
-                save: ({ connection }: { connection: TauriTavernLlmConnectionDefinition }) => {
-                    savedConnections.push(structuredClone(connection));
-                    return Promise.resolve();
-                },
-                delete: ({ connectionId }: { connectionId: string }) => {
-                    deletedConnections.push(connectionId);
-                    return Promise.resolve();
-                },
-            },
-        },
-    });
-    rs.stubGlobal('toastr', { error: (message: string) => errors.push(message) });
-
-    return { eventSource, savedConnections, deletedConnections, errors };
-}
-
-test('Model Target sync and UI changes use the context-owned event source', async () => {
+test('the panel follows Model Target changes on the context-owned event source until it unsubscribes', async () => {
     const target = sampleTarget();
-    const updatedTarget = sampleTarget({
-        secretRef: {
-            key: 'api_key_custom',
-            id: 'secret-rotated',
-            labelSnapshot: 'Rotated custom key',
-        },
-    });
-    const host = installHost([target]);
-    const observedChanges: AgentModelTargetChange[] = [];
-    const stopSync = startModelTargetLlmConnectionSync();
-    const unsubscribeChanges = subscribeModelTargetChanges(change => observedChanges.push(change));
+    const eventSource = new TestEventSource();
+    rs.stubGlobal('SillyTavern', { getContext: () => ({ eventSource, eventTypes: EVENT_TYPES }) });
+    const changes: AgentModelTargetChange[] = [];
+    const unsubscribe = subscribeModelTargetChanges(change => changes.push(change));
 
-    try {
-        await syncSavedModelTargetLlmConnections();
-        expect(host.savedConnections.at(-1)?.auth.secretRef?.id).toBe('secret-custom');
-
-        await host.eventSource.emit(EVENT_TYPES.MODEL_TARGET_UPDATED, target, updatedTarget);
-        expect(host.savedConnections.at(-1)?.auth.secretRef?.id).toBe('secret-rotated');
-        expect(observedChanges.at(-1)?.type).toBe('updated');
-
-        await host.eventSource.emit(EVENT_TYPES.MODEL_TARGET_DELETED, updatedTarget);
-        expect(observedChanges.at(-1)?.type).toBe('deleted');
-        expect(host.deletedConnections).toEqual([]);
-        expect(host.errors).toEqual([]);
-    } finally {
-        unsubscribeChanges();
-        stopSync();
-    }
-});
-
-test('startup sync invalidates a stale connection when materialization fails', async () => {
-    const host = installHost([sampleTarget({ secretRef: { key: 'api_key_custom', id: '' } })]);
-    rs.spyOn(console, 'warn').mockImplementation(() => undefined);
-    await syncSavedModelTargetLlmConnections();
-    expect(host.savedConnections).toEqual([]);
-    expect(host.deletedConnections).toEqual(['model-target-writer-target']);
+    await eventSource.emit(EVENT_TYPES.MODEL_TARGET_UPDATED, target, sampleTarget({ name: 'Renamed' }));
+    await eventSource.emit(EVENT_TYPES.MODEL_TARGET_DELETED, target);
+    unsubscribe();
+    await eventSource.emit(EVENT_TYPES.MODEL_TARGET_CREATED, target);
+    expect(changes.map(change => change.type)).toEqual(['updated', 'deleted']);
 });

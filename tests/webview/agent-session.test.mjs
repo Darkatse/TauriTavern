@@ -111,6 +111,7 @@ test('Session send snapshots explicit/empty local and user global before await; 
         const sessions = createAgentSessionsApi({
             promptAssembly: { buildSnapshot: buildPromptAssemblySnapshot },
             attachAssemblyBridge() {},
+            async flushSettings() {},
             async safeInvoke(command, { dto } = {}) {
                 switch (command) {
                     case 'load_agent_session_profile':

@@ -83,6 +83,7 @@ export const event_types = {
     CONNECTION_PROFILE_DELETED: 'connection_profile_deleted',
     CONNECTION_PROFILE_UPDATED: 'connection_profile_updated',
     MODEL_TARGET_LOADED: 'model_target_loaded',
+    ADDITIONAL_PARAMETERS_EDITED: 'additional_parameters_edited',
     MODEL_TARGET_CREATED: 'model_target_created',
     MODEL_TARGET_DELETED: 'model_target_deleted',
     MODEL_TARGET_UPDATED: 'model_target_updated',
