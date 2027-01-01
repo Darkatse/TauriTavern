@@ -146,10 +146,15 @@ export function createChatDomAdapter({
 
     /** @param {HTMLElement} element @param {number} messageId */
     function setMessageId(element, messageId) {
-        element.setAttribute('mesid', String(messageId));
+        const mesid = String(messageId);
+        // Differs only after an extension renumbered a mounted message.
+        if (element.getAttribute('mesid') === mesid) {
+            return;
+        }
+        element.setAttribute('mesid', mesid);
         const display = element.querySelector('.mesIDDisplay');
         if (display instanceof HTMLElement) {
-            display.textContent = `#${messageId}`;
+            display.textContent = `#${mesid}`;
         }
     }
 

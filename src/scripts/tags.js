@@ -2575,10 +2575,9 @@ function registerTagsSlashCommands() {
  */
 export function applyCharacterTagsToMessageDivs({ mesIds = [] } = {}) {
     try {
-        const ids = Array.isArray(mesIds) ? mesIds : (mesIds == null ? [] : [mesIds]);
-        const messages = ids.length > 0
-            ? $('#chat > ' + ids.map(id => `.mes[mesid="${id}"]`).join(', #chat > '))
-            : $('#chat').children('.mes');
+        const ids = new Set([mesIds ?? []].flat().map(String));
+        const messages = $('#chat').children('.mes')
+            .filter((_, element) => ids.size === 0 || ids.has(element.getAttribute('mesid')));
 
         // Clear existing tags
         messages.each(function () {
