@@ -3,6 +3,7 @@
 import { invoke } from '../../../../tauri-bridge.js';
 import { createSameOriginIframeLogCapture } from './same-origin-iframe-log-capture.js';
 import { trimFrontendLogEntriesInPlace } from './frontend-log-retention.js';
+import { createWindowLogCapture } from './window-log-capture.js';
 
 const CONSOLE_CAPTURE_STORAGE_KEY = 'tt:devConsoleCapture';
 
@@ -62,10 +63,6 @@ function detectLogTargetFromStack(stackLines) {
     return DEFAULT_LOG_TARGET;
 }
 
-function detectCurrentLogTarget() {
-    return DEFAULT_LOG_TARGET;
-}
-
 /**
  * @param {unknown} error
  */
@@ -89,8 +86,7 @@ let lastForwardedId = 0;
 // An unloading page captures nothing: its logs cannot reach the backend, and subscribers must not run during teardown.
 let pageUnloading = false;
 
-/** @type {Partial<Record<keyof Console, (...args: any[]) => void>> | null} */
-let originalConsole = null;
+const mainWindowLogs = createWindowLogCapture({ push, formatConsoleArgs, getTarget: detectLogTargetFromError });
 let consoleCaptureEnabled = readConsoleCaptureBootstrapFlag();
 
 function readConsoleCaptureBootstrapFlag() {
@@ -107,8 +103,7 @@ function writeConsoleCaptureBootstrapFlag(enabled) {
     try {
         globalThis.localStorage?.setItem(CONSOLE_CAPTURE_STORAGE_KEY, enabled ? '1' : '0');
     } catch (error) {
-        const warnFn = originalConsole?.warn ?? console.warn;
-        warnFn('TauriTavern: Failed to persist dev console capture flag:', error);
+        console.warn('TauriTavern: Failed to persist dev console capture flag:', error);
     }
 }
 
@@ -119,8 +114,7 @@ function notify(entry) {
             handler(entry);
         } catch (error) {
             // Keep capture running, but make the failure visible.
-            const errorFn = originalConsole?.error ?? console.error;
-            errorFn('TauriTavern: frontend log subscriber failed:', error);
+            mainWindowLogs.reportFailure('TauriTavern: frontend log subscriber failed:', error);
         }
     }
 }
@@ -228,8 +222,7 @@ function formatConsoleArgPreview(value, budget) {
         }
         return truncateString(`${ctorName}{${keys.join(',')}}`, budget);
     } catch (error) {
-        const errorFn = originalConsole?.error ?? console.error;
-        errorFn('TauriTavern: Failed to format console log args:', error);
+        mainWindowLogs.reportFailure('TauriTavern: Failed to format console log args:', error);
         return '[LogFormatError]';
     }
 }
@@ -309,17 +302,6 @@ function scheduleFlush() {
     }, FLUSH_INTERVAL_MS);
 }
 
-/** @param {unknown} error */
-function reportFlushError(error) {
-    const errorFn = originalConsole?.error;
-    if (typeof errorFn === 'function') {
-        errorFn('TauriTavern: Failed to forward frontend logs:', error);
-        return;
-    }
-
-    console.error('TauriTavern: Failed to forward frontend logs:', error);
-}
-
 async function flushPending() {
     if (!backendForwardingEnabled) {
         return;
@@ -341,7 +323,7 @@ async function flushPending() {
         const last = /** @type {FrontendLogEntry} */ (batch[batch.length - 1]);
         lastForwardedId = last.id;
     } catch (error) {
-        reportFlushError(error);
+        mainWindowLogs.reportFailure('TauriTavern: Failed to forward frontend logs:', error);
     }
 }
 
@@ -352,108 +334,16 @@ const iframeLogCapture = createSameOriginIframeLogCapture({
 });
 export const captureIframeLogs = iframeLogCapture.capture;
 
-function captureWindowErrors() {
-    globalThis.addEventListener('error', (event) => {
-        const message = String(event?.message || 'Unknown error');
-        const errorStack = event?.error && typeof event.error === 'object' ? event.error.stack : null;
-        const errorMessage = event?.error && typeof event.error === 'object' ? event.error.message : null;
-        const details = typeof errorStack === 'string'
-            ? `\n${errorStack}`
-            : typeof errorMessage === 'string'
-                ? `\n${errorMessage}`
-                : '';
-        push('error', `${message}${details}`, detectLogTargetFromError(event?.error));
-    });
-
-    globalThis.addEventListener('unhandledrejection', (event) => {
-        const reason = event?.reason;
-        const stack = reason && typeof reason === 'object' ? reason.stack : null;
-        const message = reason && typeof reason === 'object' ? reason.message : null;
-        if (typeof stack === 'string' && stack) {
-            push('error', `Unhandled rejection: ${stack}`, detectLogTargetFromError(reason));
-            return;
-        }
-        if (typeof message === 'string' && message) {
-            push('error', `Unhandled rejection: ${message}`, detectLogTargetFromError(reason));
-            return;
-        }
-        push('error', `Unhandled rejection: ${String(reason)}`, detectLogTargetFromError(reason));
-    });
-}
-
-function patchConsole() {
-    if (originalConsole) {
-        return;
-    }
-
-    originalConsole = {
-        debug: console.debug?.bind(console),
-        log: console.log?.bind(console),
-        info: console.info?.bind(console),
-        warn: console.warn?.bind(console),
-        error: console.error?.bind(console),
-    };
-
-    if (originalConsole.debug) {
-        console.debug = (...args) => {
-            originalConsole?.debug?.(...args);
-            push('debug', formatConsoleArgs(args), detectCurrentLogTarget());
-        };
-    }
-
-    if (originalConsole.log) {
-        console.log = (...args) => {
-            originalConsole?.log?.(...args);
-            push('info', formatConsoleArgs(args), detectCurrentLogTarget());
-        };
-    }
-
-    if (originalConsole.info) {
-        console.info = (...args) => {
-            originalConsole?.info?.(...args);
-            push('info', formatConsoleArgs(args), detectCurrentLogTarget());
-        };
-    }
-
-    if (originalConsole.warn) {
-        console.warn = (...args) => {
-            originalConsole?.warn?.(...args);
-            push('warn', formatConsoleArgs(args), detectCurrentLogTarget());
-        };
-    }
-
-    if (originalConsole.error) {
-        console.error = (...args) => {
-            originalConsole?.error?.(...args);
-            push('error', formatConsoleArgs(args), detectCurrentLogTarget());
-        };
-    }
-}
-
-function restoreConsole() {
-    if (!originalConsole) {
-        return;
-    }
-
-    if (originalConsole.debug) console.debug = originalConsole.debug;
-    if (originalConsole.log) console.log = originalConsole.log;
-    if (originalConsole.info) console.info = originalConsole.info;
-    if (originalConsole.warn) console.warn = originalConsole.warn;
-    if (originalConsole.error) console.error = originalConsole.error;
-
-    originalConsole = null;
-}
-
 export function installFrontendLogCapture() {
     globalThis.addEventListener('pagehide', (event) => {
         if (!event.persisted) {
             pageUnloading = true;
         }
     });
-    captureWindowErrors();
+    mainWindowLogs.captureErrors(window);
 
     if (consoleCaptureEnabled) {
-        patchConsole();
+        mainWindowLogs.patchConsole(window);
     }
 }
 
@@ -473,13 +363,13 @@ export function setFrontendConsoleCaptureEnabled(enabled) {
     writeConsoleCaptureBootstrapFlag(consoleCaptureEnabled);
 
     if (consoleCaptureEnabled) {
-        patchConsole();
+        mainWindowLogs.patchConsole(window);
         iframeLogCapture.captureAll();
         scheduleFlush();
         return;
     }
 
-    restoreConsole();
+    mainWindowLogs.restoreConsole();
     iframeLogCapture.restoreConsoles();
 }
 
