@@ -102,6 +102,7 @@ src/
 - 组装模块依赖并执行初始化。
 - 确保只 bootstrap 一次。
 - 在后端就绪后再次尝试 patch 运行时补丁（处理加载时序问题）。
+- 统一发现页面中的 iframe。需要装进每个同源 iframe 的能力（请求拦截、下载、日志捕获、运行时兼容）都在这里接入，并在 iframe 每次加载后重新安装。
 - 维护对第三方可见的宿主 ABI（`window.__TAURITAVERN__`）与请求追踪 header。
 
 ### 4.2 `context.js`

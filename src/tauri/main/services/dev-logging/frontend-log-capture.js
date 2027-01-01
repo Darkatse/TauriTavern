@@ -350,6 +350,7 @@ const iframeLogCapture = createSameOriginIframeLogCapture({
     formatConsoleArgs,
     isConsoleCaptureEnabled: () => consoleCaptureEnabled,
 });
+export const captureIframeLogs = iframeLogCapture.capture;
 
 function captureWindowErrors() {
     globalThis.addEventListener('error', (event) => {
@@ -450,7 +451,6 @@ export function installFrontendLogCapture() {
         }
     });
     captureWindowErrors();
-    iframeLogCapture.install();
 
     if (consoleCaptureEnabled) {
         patchConsole();
@@ -474,13 +474,13 @@ export function setFrontendConsoleCaptureEnabled(enabled) {
 
     if (consoleCaptureEnabled) {
         patchConsole();
-        iframeLogCapture.scan();
+        iframeLogCapture.captureAll();
         scheduleFlush();
         return;
     }
 
     restoreConsole();
-    iframeLogCapture.restore();
+    iframeLogCapture.restoreConsoles();
 }
 
 export function getFrontendLogEntries() {
