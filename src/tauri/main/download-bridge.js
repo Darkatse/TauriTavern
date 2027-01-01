@@ -5,20 +5,13 @@ const IMAGE_EXTENSIONS = { jpeg: 'jpg', 'svg+xml': 'svg' };
 export function createDownloadBridge({
     deliverBlob,
     deliverRemoteFile,
+    originalFetch,
     notifyDownloadResult,
     notifyDownloadError,
     confirmImageDownload = null,
     fallbackName = 'download.bin',
 }) {
     const patchStateByWindow = new WeakMap();
-    const trackedBlobUrls = new Map();
-
-    function isBlobLike(value) {
-        return !!value
-            && typeof value === 'object'
-            && typeof value.arrayBuffer === 'function'
-            && typeof value.type === 'string';
-    }
 
     function getPatchState(targetWindow) {
         const state = patchStateByWindow.get(targetWindow);
@@ -30,8 +23,6 @@ export function createDownloadBridge({
             currentDocument: null,
             documentListener: null,
             contextMenuListener: null,
-            patchedCreateObjectURL: null,
-            patchedRevokeObjectURL: null,
             patchedAnchorClick: null,
         };
         patchStateByWindow.set(targetWindow, nextState);
@@ -84,18 +75,14 @@ export function createDownloadBridge({
         return anchorElement instanceof targetWindow.HTMLAnchorElement ? anchorElement : null;
     }
 
-    async function readHrefAsBlob(targetWindow, href) {
-        const response = await targetWindow.fetch(href);
+    async function readDownloadBlob(targetWindow, href) {
+        // The page may revoke a Blob URL or remove its iframe right after the click.
+        const response = await (href.startsWith('blob:') ? originalFetch(href) : targetWindow.fetch(href));
         if (!response?.ok) {
             throw new Error(`Failed to read download payload: ${response?.status || 'unknown error'}`);
         }
 
         return response.blob();
-    }
-
-    function readDownloadBlob(targetWindow, href) {
-        const trackedBlob = href.startsWith('blob:') ? trackedBlobUrls.get(href) : null;
-        return trackedBlob ? Promise.resolve(trackedBlob) : readHrefAsBlob(targetWindow, href);
     }
 
     function resolveSameOriginDownloadUrl(targetWindow, href) {
@@ -226,57 +213,20 @@ export function createDownloadBridge({
             return;
         }
 
-        let urlApi;
         let targetDocument;
         try {
-            urlApi = targetWindow.URL;
             targetDocument = targetWindow.document;
         } catch {
             return;
         }
 
-        if (!urlApi || !targetDocument) {
+        if (!targetDocument) {
             return;
         }
 
         const state = getPatchState(targetWindow);
-        const currentCreateObjectURL = urlApi.createObjectURL;
-        const currentRevokeObjectURL = urlApi.revokeObjectURL;
         const anchorPrototype = targetWindow.HTMLAnchorElement?.prototype;
         const currentAnchorClick = anchorPrototype?.click;
-
-        if (typeof currentCreateObjectURL === 'function' && state.patchedCreateObjectURL !== currentCreateObjectURL) {
-            const delegateCreateObjectURL = currentCreateObjectURL.bind(urlApi);
-            const patchedCreateObjectURL = function patchedCreateObjectURL(value) {
-                const objectUrl = delegateCreateObjectURL(value);
-                if (typeof objectUrl === 'string' && objectUrl.startsWith('blob:') && isBlobLike(value)) {
-                    trackedBlobUrls.set(objectUrl, value);
-                }
-                return objectUrl;
-            };
-
-            try {
-                urlApi.createObjectURL = patchedCreateObjectURL;
-                state.patchedCreateObjectURL = patchedCreateObjectURL;
-            } catch {
-                // Ignore non-writable URL bindings.
-            }
-        }
-
-        if (typeof currentRevokeObjectURL === 'function' && state.patchedRevokeObjectURL !== currentRevokeObjectURL) {
-            const delegateRevokeObjectURL = currentRevokeObjectURL.bind(urlApi);
-            const patchedRevokeObjectURL = function patchedRevokeObjectURL(objectUrl) {
-                trackedBlobUrls.delete(String(objectUrl || ''));
-                return delegateRevokeObjectURL(objectUrl);
-            };
-
-            try {
-                urlApi.revokeObjectURL = patchedRevokeObjectURL;
-                state.patchedRevokeObjectURL = patchedRevokeObjectURL;
-            } catch {
-                // Ignore non-writable URL bindings.
-            }
-        }
 
         if (typeof currentAnchorClick === 'function' && state.patchedAnchorClick !== currentAnchorClick) {
             const delegateAnchorClick = currentAnchorClick;

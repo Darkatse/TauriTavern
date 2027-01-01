@@ -334,8 +334,9 @@ export function bootstrapTauriMain() {
         }
     };
 
+    const originalFetch = window.fetch.bind(window);
     const interceptors = createInterceptors({
-        originalFetch: window.fetch.bind(window),
+        originalFetch,
         canHandleRequest,
         toUrl,
         routeRequest,
@@ -343,6 +344,7 @@ export function bootstrapTauriMain() {
     const downloadBridge = createDownloadBridge({
         deliverBlob,
         deliverRemoteFile,
+        originalFetch,
         notifyDownloadResult: showExportSuccessToast,
         notifyDownloadError: showExportFailureToast,
         // Android WebView has no image context menu, so the bridge supplies that default action.
