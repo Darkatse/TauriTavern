@@ -325,6 +325,8 @@ export async function serveGenerationStream({
             void pumpStream();
         },
         async cancel() {
+            // Enqueuing into a cancelled stream throws.
+            controllerRef = null;
             await closeStream({ cancelUpstream: true });
         },
     });

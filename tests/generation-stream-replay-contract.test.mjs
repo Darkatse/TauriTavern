@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { jsonResponse } from '../src/tauri/main/http-utils.js';
 import { createRouteRegistry } from '../src/tauri/main/router.js';
-import { consumeGenerationStream } from '../src/tauri/main/services/ai/generation-stream.js';
+import { consumeGenerationStream, serveGenerationStream } from '../src/tauri/main/services/ai/generation-stream.js';
 
 function installBrowserShims() {
     globalThis.window ??= {};
@@ -113,4 +113,31 @@ test('generation stream advances afterSeq and closes the Rust session', async ()
         'close_generation_stream',
     ]);
     assert.equal(streamCalls[0].args.streamId, streamCalls[3].args.streamId);
+});
+
+test('cancelling the response closes the Rust session while a frame is pending', async () => {
+    const commands = [];
+    const chunkReported = Promise.withResolvers();
+    let finished = 0;
+    const response = await serveGenerationStream({
+        start: async () => {},
+        safeInvoke: async (command) => {
+            commands.push(command);
+            if (command === 'read_generation_stream') {
+                return commands.length === 1
+                    ? { events: [{ type: 'chunk', seq: 1, data: '{"choices":[]}' }], status: 'running' }
+                    : new Promise(() => {});
+            }
+        },
+        lifecycle: {
+            reportStreamChunk: () => chunkReported.resolve(),
+            finish: () => { finished += 1; },
+        },
+    });
+
+    await chunkReported.promise;
+    await response.body.cancel();
+
+    assert.equal(commands.at(-1), 'close_generation_stream');
+    assert.equal(finished, 1);
 });
