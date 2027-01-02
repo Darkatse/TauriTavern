@@ -89,6 +89,17 @@ impl StableDiffusionRepository for HttpStableDiffusionRepository {
             "workersai/models" => workers_ai_models(&self.http_clients, &request).await,
             "workersai/generate" => workers_ai_generate(&self.http_clients, &request, cancel).await,
 
+            // NanoGPT (cloud chain)
+            "nanogpt/models" | "nanogpt/generate" => {
+                nanogpt_request(
+                    &self.http_clients,
+                    &request,
+                    cancel,
+                    "https://nano-gpt.com/api",
+                )
+                .await
+            }
+
             // DrawThings (local chain)
             "drawthings/ping" => drawthings_ping(&self.http_clients, &request.body).await,
             "drawthings/get-model" => {
@@ -1332,6 +1343,92 @@ async fn sdcpp_generate(
     Ok(json_response(200, value))
 }
 
+async fn nanogpt_request(
+    http_clients: &HttpClientPool,
+    request: &SdRouteRequest,
+    mut cancel: watch::Receiver<bool>,
+    api_base: &str,
+) -> Result<SdRouteResponse, DomainError> {
+    let api_key = match &request.credentials {
+        SdRouteCredentials::NanoGpt { api_key } if !api_key.trim().is_empty() => api_key,
+        _ => return Ok(text(400, "NanoGPT API key is required")),
+    };
+    // Keep cancellation active until the response body has finished downloading.
+    let operation = async {
+        let client = http_clients.client(HttpClientProfile::ImageGenerationNoRedirect)?;
+        let models = request.path.trim().trim_start_matches('/') == "nanogpt/models";
+        // These are the endpoints and payload used by SillyTavern's NanoGPT integration.
+        let builder = if models {
+            client.get(format!("{api_base}/models"))
+        } else {
+            client
+                .post(format!("{api_base}/generate-image"))
+                .json(&request.body)
+        };
+        let response = builder
+            .header("x-api-key", api_key)
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .header(reqwest::header::USER_AGENT, "Mozilla/5.0")
+            .send()
+            .await
+            .map_err(upstream::request_failure)?;
+        if !response.status().is_success() {
+            // Provider error bodies can include prompts or credentials; do not expose them.
+            return Ok(text(
+                500,
+                format!(
+                    "NanoGPT returned an error (HTTP {}).",
+                    response.status().as_u16()
+                ),
+            ));
+        }
+        let data = serde_json::from_slice::<Value>(&upstream::read_body(response).await?)
+            .map_err(invalid_json)?;
+        if models {
+            let entries: Vec<&Value> = match data.pointer("/models/image") {
+                Some(Value::Object(models)) => models.values().collect(),
+                Some(Value::Array(models)) => models.iter().collect(),
+                _ => {
+                    return Ok(text(
+                        500,
+                        "NanoGPT returned an invalid image model catalog.",
+                    ));
+                }
+            };
+            let mut options = Vec::with_capacity(entries.len());
+            for entry in entries {
+                let (Some(model), Some(name)) = (
+                    entry.get("model").and_then(Value::as_str),
+                    entry.get("name").and_then(Value::as_str),
+                ) else {
+                    return Ok(text(
+                        500,
+                        "NanoGPT returned an invalid image model catalog.",
+                    ));
+                };
+                options.push(json!({ "value": model, "text": name }));
+            }
+            Ok(json_response(200, Value::Array(options)))
+        } else {
+            let Some(image) = data
+                .pointer("/data/0/b64_json")
+                .and_then(Value::as_str)
+                .filter(|image| !image.is_empty())
+            else {
+                return Ok(text(500, "NanoGPT returned JSON without image data."));
+            };
+            Ok(json_response(200, json!({ "image": image })))
+        }
+    };
+    if *cancel.borrow() {
+        return Err(DomainError::generation_cancelled_by_user());
+    }
+    tokio::select! {
+        result = operation => result,
+        _ = cancel.changed() => Err(DomainError::generation_cancelled_by_user()),
+    }
+}
+
 fn workers_ai_api_key(request: &SdRouteRequest) -> Result<&str, SdRouteResponse> {
     match &request.credentials {
         SdRouteCredentials::WorkersAi { api_key } => {
@@ -1342,7 +1439,9 @@ fn workers_ai_api_key(request: &SdRouteRequest) -> Result<&str, SdRouteResponse>
                 Ok(api_key)
             }
         }
-        SdRouteCredentials::None => Err(text(400, "Cloudflare Workers AI API key is required")),
+        SdRouteCredentials::None | SdRouteCredentials::NanoGpt { .. } => {
+            Err(text(400, "Cloudflare Workers AI API key is required"))
+        }
     }
 }
 
@@ -1691,6 +1790,9 @@ async fn drawthings_generate(
 
     Ok(json_response(200, value))
 }
+
+#[cfg(test)]
+mod nanogpt_tests;
 
 #[cfg(test)]
 mod tests {
