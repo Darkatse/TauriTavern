@@ -94,7 +94,7 @@
 由 `src/tauri/main/share-target-bridge.js` 安装：
 
 - `window.__TAURITAVERN_NATIVE_SHARE__ = { push(payload), subscribe(handler) }`
-  - `push()`：注入分享 payload，`{ kind: 'url', url }` 或 `{ kind: 'png', id, name }`（分享 id 与显示名，`id` 交给 `api.characterCards.stageSharedFile`）。
+  - `push()`：注入分享/打开 payload，`{ kind: 'url', url }`、`{ kind: 'png', id, name }` 或 `{ kind: 'json', id, name }`（分享 id 与显示名，`png` 交给 `api.characterCards.stageSharedFile`，`json` 交给 `api.characterCards.readSharedJsonFile` 后按内容自动分发到角色卡、世界书或 Chat Completion 预设导入，无法识别时明确报错）。
   - `subscribe()`：订阅消费；若早到则进入 backlog，首次订阅会 drain backlog。
 
 ### 3.5 上游库兼容全局（Public）
@@ -124,7 +124,8 @@ ESM `/scripts/secrets.js` 的 `writeSecret`、`deleteSecret`、`readSecretState`
   - `api.chat`：TauriTavern 独有的聊天/记忆类扩展 API（聊天摘要、元数据、历史分页、稳定存储、后端定位、纯文本检索）。
     - 详细签名与示例见：`docs/API/Chat.md`。
   - `api.characterCards`（Project，第一方使用）：把角色卡放进宿主暂存，以及接管卡内的世界书。
-    - `pickFiles({ multiple? })`、`stageFromUrl(url)`、`stageSharedFile(uri, name)`（仅 Android）得到 `StagedFile { path, name }`，交给 `processDroppedFiles` 导入，规则见[文件导入与导出](CurrentState/FileTransfer.md)。`pickFiles` 取消时返回 `null`；`stageFromUrl` 只接受角色卡。
+    - `pickFiles({ multiple? })`、`stageFromUrl(url)`、`stageSharedFile(id, name, format?)`（仅 Android，支持 `'png' | 'json'`）得到 `StagedFile { path, name }`，交给 `processDroppedFiles` 导入，规则见[文件导入与导出](CurrentState/FileTransfer.md)。`pickFiles` 取消时返回 `null`；`stageFromUrl` 只接受角色卡。
+    - `readSharedJsonFile(id, name)`（仅 Android）：暂存 Android 分享/打开的 JSON 文件并读回为 `File`，随即清理暂存。
     - `contentFromUrl(url)` 接受 URL 或站点 ID，返回 `{ kind, file }`：`character` 为 `StagedFile`，`lorebook` 为 `File`。
     - 世界书接管，参数为头像文件名：
       - `adoptLorebook(avatar)`：按角色当前的绑定，接管卡内世界书。

@@ -113,19 +113,29 @@ pub async fn pick_import_files(
     Ok(Some(staged))
 }
 
-/// The share target forwards only PNG cards, so the file is staged as PNG.
+/// Stages an Android shared or viewed file (PNG or JSON) under its Kotlin-validated format.
 #[cfg(target_os = "android")]
 #[tauri::command]
 pub async fn stage_shared_file(
     app: AppHandle,
     id: String,
     name: String,
+    format: Option<String>,
 ) -> Result<StagedFileResult, CommandError> {
+    let extension = match format.as_deref().map(str::trim) {
+        None | Some("") | Some("png") => "png",
+        Some("json") => "json",
+        Some(other) => {
+            return Err(CommandError::BadRequest(format!(
+                "Unsupported shared file format: {other}"
+            )));
+        }
+    };
     let file = PickedFile {
         name,
         source: PickedSource::ContentUri(file_transfer::take_shared_uri(&app, &id).await?),
     };
-    stage_selected_file(&app, PickKind::CharacterCard, "png", file).await
+    stage_selected_file(&app, PickKind::CharacterCard, extension, file).await
 }
 
 #[tauri::command]
